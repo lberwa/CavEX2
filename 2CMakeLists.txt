@@ -1,0 +1,453 @@
+cmake_minimum_required(VERSION 3.14)
+
+project(cavex C CXX)
+
+add_compile_definitions(SPLITSCREEN=2 MULTIPLAYER)
+if(MSVC)
+	add_compile_options(/O2 /Zi)
+else()
+	add_compile_options(-O3 -g)
+endif()
+
+# Dieses CMakeLists.txt ist ausschliesslich fuer den PC-Build.
+# Der Wii-Build verwendet das Makefile direkt.
+option(IS_PC_BUILD "PC-Build (Linux/macOS) — immer ON wenn dieses CMake verwendet wird" ON)
+
+option(TEST_MULTIPLAYER_INPUT "Hardcoded 2-player input mapping (PC test)" OFF)
+if(TEST_MULTIPLAYER_INPUT)
+	add_compile_definitions(TEST_MULTIPLAYER_INPUT)
+endif()
+
+find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
+find_package(glfw3 3.3 REQUIRED)
+find_package(OpenGL REQUIRED)
+# Optional: CPython zum Einbetten (fuer den "Server"-Menuepunkt, run_python.c).
+# Wenn vorhanden -> WITH_PYTHON, sonst faellt cavex_run_python_file auf den
+# leeren Stub zurueck (Build funktioniert trotzdem).
+if(NOT CMAKE_CROSSCOMPILING)
+	find_package(Python3 COMPONENTS Development.Embed)
+endif()
+find_package(GLEW REQUIRED)
+
+if(UNIX AND NOT APPLE)
+	find_package(ALSA REQUIRED)
+	set(CAVEX_AUDIO_SOURCES
+		source/sound/pc_sound/src/hostapi/alsa/pa_linux_alsa.c
+		source/sound/pc_sound/src/os/unix/pa_unix_hostapis.c
+		source/sound/pc_sound/src/os/unix/pa_pthread_util.c
+		source/sound/pc_sound/src/os/unix/pa_unix_util.c)
+elseif(APPLE)
+	set(CAVEX_AUDIO_SOURCES
+		source/sound/pc_sound/src/hostapi/coreaudio/pa_mac_core.c
+		source/sound/pc_sound/src/hostapi/coreaudio/pa_mac_core_blocking.c
+		source/sound/pc_sound/src/hostapi/coreaudio/pa_mac_core_utilities.c
+		source/sound/pc_sound/src/os/unix/pa_unix_hostapis.c
+		source/sound/pc_sound/src/os/unix/pa_pthread_util.c
+		source/sound/pc_sound/src/os/unix/pa_unix_util.c)
+	set(CAVEX_AUDIO_LIBS
+		"-framework CoreAudio" "-framework AudioToolbox"
+		"-framework AudioUnit" "-framework CoreFoundation"
+		"-framework CoreServices")
+elseif(WIN32)
+	set(CAVEX_AUDIO_SOURCES
+		source/sound/pc_sound/src/hostapi/wasapi/pa_win_wasapi.c
+		source/sound/pc_sound/src/hostapi/wmme/pa_win_wmme.c
+		source/sound/pc_sound/src/os/win/pa_win_coinitialize.c
+		source/sound/pc_sound/src/os/win/pa_win_hostapis.c
+		source/sound/pc_sound/src/os/win/pa_win_util.c
+		source/sound/pc_sound/src/os/win/pa_win_version.c
+		source/sound/pc_sound/src/os/win/pa_win_waveformat.c)
+	set(CAVEX_AUDIO_LIBS winmm ole32 uuid ws2_32)
+else()
+	message(FATAL_ERROR "Unsupported desktop platform")
+endif()
+
+add_executable(cavex
+				source/block/aabb.c
+				source/block/block_bed.c
+				source/block/block_bedrock.c
+				source/block/block_bookshelf.c
+				source/block/block_button.c
+				source/block/block_bricks.c
+				source/block/block_brown_mushroom.c
+				source/block/block_brown_mushroom_block.c
+				source/block/block_cactus.c
+				source/block/block_cake.c
+				source/block/block_cast_block.c
+				source/block/block_chest.c
+				source/block/block_clay.c
+				source/block/block_cobblestone.c
+				source/block/block_cobweb.c
+				source/block/block_command_block.c
+				source/block/block_ender_chest.c
+				source/block/block_gobweb.c
+				source/block/block_crops.c
+				source/block/block_dead_bush.c
+				source/block/block_dirt.c
+				source/block/block_dispenser.c
+				source/block/block_door.c
+				source/block/block_double_slab.c
+				source/block/block_double_wooden_slab.c
+				source/block/block_farmland.c
+				source/block/block_fence.c
+				source/block/block_fire.c
+				source/block/block_flower.c
+				source/block/block_furnace.c
+				source/block/block_glass.c
+				source/block/block_glass_pane.c
+				source/block/block_glowstone.c
+				source/block/block_grass.c
+				source/block/block_mycelium.c
+				source/block/block_waterlily.c
+				source/block/block_gravel.c
+				source/block/block_ice.c
+				source/block/block_iron_bars.c
+				source/block/block_iron_chest.c
+				source/block/block_jukebox.c
+				source/block/block_record_cat.c
+				source/block/block_end_portal_frame.c
+				source/block/block_end_stone.c
+				source/block/block_ladder.c
+				source/block/block_lava.c
+				source/block/block_leaves.c
+				source/block/block_lever.c
+				source/block/block_lit_redstone_lamp.c
+				source/block/block_log.c
+				source/block/block_melon.c
+				source/block/block_melon_stem.c
+				source/block/block_pumpkin_stem.c
+				source/block/block_vine.c
+				source/block/block_fence_gate.c
+				source/block/block_minecart.c
+				source/block/block_netherrack.c
+				source/block/block_nether_brick.c
+				source/block/block_nether_brick_fence.c
+				source/block/block_nether_brick_stairs.c
+				source/block/block_nether_wart.c
+				source/block/block_enchanting_table.c
+				source/block/block_brewing_stand.c
+				source/block/block_noteblock.c
+				source/block/block_obsidian.c
+				source/block/block_ore.c
+				source/block/block_piston.c
+				source/block/block_planks.c
+				source/block/block_portal.c
+				source/block/block_pressure_plate.c
+				source/block/block_pumpkin.c
+				source/block/block_rail.c
+				source/block/block_red_mushroom.c
+				source/block/block_red_mushroom_block.c
+				source/block/block_redstone_lamp.c
+				source/block/block_redstone_wire.c
+				source/block/block_repeater.c
+				source/block/block_reed.c
+				source/block/block_rose.c
+				source/block/block_sand.c
+				source/block/block_sandstone.c
+				source/block/block_sandstone_stairs.c
+				source/block/block_sapling.c
+				source/block/blocks.c
+				source/block/block_sign.c
+				source/block/block_slab.c
+				source/block/block_snow.c
+				source/block/block_spawner.c
+				source/block/block_sponge.c
+				source/block/block_stonebrick.c
+				source/block/block_stairs.c
+				source/block/block_brick_stairs.c
+				source/block/block_emerald_ore.c
+				source/block/block_stone_brick_stairs.c
+				source/block/block_stone.c
+				source/block/block_tallgrass.c
+				source/block/block_tnt.c
+				source/block/block_torch.c
+				source/block/block_trapdoor.c
+				source/block/block_tripwire.c
+				source/block/block_tripwire_hook.c
+				source/block/block_tree2d.c
+				source/block/block_water.c
+				source/block/block_wooden_slab.c
+				source/block/block_wool.c
+				source/block/block_workbench.c
+				source/block/block_tree2d.c
+				source/block/face_occlusion.c
+				source/block/block_cauldron.c
+
+				source/entity/entity.c
+				source/entity/entity_local_player.c
+				source/entity/entity_item.c
+				source/entity/entity_monster.c
+				source/entity/entity_minecart.c
+				source/entity/entity_boat.c
+				source/entity/entity_fishing_hook.c
+
+				source/cNBT/buffer.c
+				source/cNBT/nbt_loading.c
+				source/cNBT/nbt_parsing.c
+				source/cNBT/nbt_treeops.c
+				source/cNBT/nbt_util.c
+
+				source/cubiomes/biomenoise.c
+				source/cubiomes/biomes.c
+				source/cubiomes/finders.c
+				source/cubiomes/generator.c
+				source/cubiomes/layers.c
+				source/cubiomes/noise.c
+				source/cubiomes/quadbase.c
+				source/cubiomes/cubiomes_util.c
+
+				source/game/gui/screen_ingame.c
+				source/game/gui/creative_inventory_list.c
+				source/game/gui/screen_inventory_creative.c
+				source/game/gui/screen_game_menu.c
+				source/game/gui/screen_game_settings.c
+				source/game/gui/screen_load_world.c
+				source/game/gui/screen_generate_world.c
+				source/game/gui/screen_select_world.c
+				source/game/gui/screen_new_world.c
+				source/game/gui/screen_inventory.c
+				source/game/gui/screen_iron_chest.c
+				source/game/gui/screen_crafting.c
+				source/game/gui/screen_furnace.c
+				source/game/gui/screen_brewing_stand.c
+				source/game/gui/screen_chest.c
+				source/game/gui/screen_enchanting_table.c
+				source/game/gui/screen_sign.c
+				source/game/gui/screen_keyboard.c
+				source/game/gui/screen_pause.c
+				source/game/gui/screen_mainmenu.c
+				source/game/gui/screen_players.c
+				source/game/gui/screen_server.c
+				source/game/gui/screen_controllers.c
+				source/game/gui/screen_main_settings.c
+				source/game/gui/screen.c
+				source/game/camera.c
+				source/game/game_state.c
+
+				source/item/window_container.c
+				source/item/inventory.c
+				source/item/items.c
+				source/item/tool.c
+				source/item/recipe.c
+				source/item/items/item_sugarcane.c
+				source/item/items/item_porkchop.c
+				source/item/items/item_porkchop_cooked.c
+				source/item/items/item_door_wood.c
+				source/item/items/item_door_iron.c
+				source/item/items/item_apple.c
+				source/item/items/item_apple_golden.c
+				source/item/items/item_fish.c
+				source/item/items/item_fish_cooked.c
+				source/item/items/item_bread.c
+				source/item/items/item_mushroom_stew.c
+				source/item/items/item_egg_creeper.c
+				source/item/items/item_egg_pig.c
+				source/item/items/item_egg_sheep.c
+				source/item/items/item_flint_steel.c
+				source/item/items/item_melon.c
+				source/item/items/item_melon_seeds.c
+				source/item/items/item_pumpkin_seeds.c
+				source/item/items/item_seeds.c
+				source/item/items/item_bed.c
+				source/item/items/item_bucket_lava.c
+				source/item/items/item_bucket_water.c
+				source/item/items/item_bucket.c
+				source/item/items/item_minecart.c
+				source/item/items/item_boat.c
+				source/item/items/item_motor.c
+				source/item/items/item_milk_bucket.c
+				source/item/items/item_fishing_rod.c
+				source/item/items/item_compass.c
+				source/item/items/item_clock.c
+				source/item/items/item_record_13.c
+				source/item/items/item_redstone.c
+				source/item/items/item_emerald.c
+				source/item/items/item_lapis_lazuli.c
+				source/item/items/item_cocoa.c
+
+				source/network/client_interface.c
+				source/network/complex_block_archive.c
+				source/network/level_archive.c
+				source/network/region_archive.c
+				source/network/server_interface.c
+				source/network/server_local.c
+				source/network/server_world.c
+				source/network/gen_world.c
+				source/network/inventory_logic.c
+				source/network/inventory_player.c
+				source/network/inventory_crafting.c
+				source/network/inventory_dispenser.c
+				source/network/inventory_furnace.c
+				source/network/inventory_brewing_stand.c
+				source/network/inventory_chest.c
+				source/network/inventory_ender_chest.c
+				source/network/inventory_iron_chest.c
+				source/network/inventory_sign.c
+				source/network/inventory_enchanting_table.c
+				source/network/server_comunication.c
+
+				source/graphics/gfx_util.c
+				source/graphics/gui_util.c
+				source/graphics/render_block.c
+				source/graphics/render_item.c
+				source/graphics/render_model.c
+				#source/graphics/render_monster.c
+				source/graphics/texture_atlas.c
+				source/graphics/render_entity.c
+
+				source/platform/displaylist.c
+				source/platform/gfx.c
+				source/platform/input.c
+				source/platform/thread.c
+				source/platform/time.c
+				source/platform/texture.c
+				source/platform/pc/pc_input.c
+
+				source/chunk_mesher.c
+				source/chunk.c
+				source/daytime.c
+				source/lighting.c
+				source/main.c
+				source/stack.c
+				source/util.c
+				source/world.c
+				source/config.c
+				source/particle.c
+				source/sound/sound.c
+				source/run_python.c
+				source/boot/boot.c
+
+				source/lodepng/lodepng.c
+
+				source/parson/parson.c
+
+				# Recast/Detour-Kernbibliotheken fuer die voxelbasierte Mob-Navigation.
+				# Demo, Tests, DebugUtils und TileCache bleiben ausserhalb des Spiel-Binaries.
+				source/recastnavigation/Recast/Source/Recast.cpp
+				source/recastnavigation/Recast/Source/RecastAlloc.cpp
+				source/recastnavigation/Recast/Source/RecastArea.cpp
+				source/recastnavigation/Recast/Source/RecastAssert.cpp
+				source/recastnavigation/Recast/Source/RecastContour.cpp
+				source/recastnavigation/Recast/Source/RecastFilter.cpp
+				source/recastnavigation/Recast/Source/RecastLayers.cpp
+				source/recastnavigation/Recast/Source/RecastMesh.cpp
+				source/recastnavigation/Recast/Source/RecastMeshDetail.cpp
+				source/recastnavigation/Recast/Source/RecastRasterization.cpp
+				source/recastnavigation/Recast/Source/RecastRegion.cpp
+				source/recastnavigation/Detour/Source/DetourAlloc.cpp
+				source/recastnavigation/Detour/Source/DetourAssert.cpp
+				source/recastnavigation/Detour/Source/DetourCommon.cpp
+				source/recastnavigation/Detour/Source/DetourNavMesh.cpp
+				source/recastnavigation/Detour/Source/DetourNavMeshBuilder.cpp
+				source/recastnavigation/Detour/Source/DetourNavMeshQuery.cpp
+				source/recastnavigation/Detour/Source/DetourNode.cpp
+				source/entity/mob_navigation.cpp
+
+				source/sound/pc_sound/src/common/pa_allocation.c
+				source/sound/pc_sound/src/common/pa_converters.c
+				source/sound/pc_sound/src/common/pa_cpuload.c
+				source/sound/pc_sound/src/common/pa_debugprint.c
+				source/sound/pc_sound/src/common/pa_dither.c
+				source/sound/pc_sound/src/common/pa_process.c
+				source/sound/pc_sound/src/common/pa_ringbuffer.c
+				source/sound/pc_sound/src/common/pa_stream.c
+				source/sound/pc_sound/src/common/pa_trace.c
+				source/sound/pc_sound/src/common/pa_front.c
+
+				${CAVEX_AUDIO_SOURCES}
+			)
+
+# PA_USE_ALSA=1 ist noetig, damit PortAudio das ALSA-Backend registriert
+# (pa_unix_hostapis.c nimmt PaAlsa_Initialize nur bei #if PA_USE_ALSA in die
+# Initializer-Liste auf). Ohne das Makro gibt es 0 Host-APIs -> 0 Geraete ->
+# Pa_GetDefaultOutputDevice() == -1 -> "Device unavailable".
+target_compile_definitions(cavex PRIVATE PLATFORM_PC CGLM_ALL_UNALIGNED)
+if(UNIX AND NOT APPLE)
+	target_compile_definitions(cavex PRIVATE PA_USE_ALSA=1)
+elseif(WIN32)
+	target_compile_definitions(cavex PRIVATE PA_USE_WASAPI=1 PA_USE_WMME=1)
+endif()
+target_include_directories(cavex PRIVATE
+	source
+	source/cubiomes
+	source/sound/pc_sound/include
+	source/sound/pc_sound/src/common
+	source/sound/pc_sound/src/os/win
+	source/sound/pc_sound/src/hostapi/wasapi
+	source/sound/pc_sound/src/hostapi/wmme
+	source/recastnavigation/Recast/Include
+	source/recastnavigation/Detour/Include)
+if(NOT MSVC)
+	target_compile_options(cavex PRIVATE -fwrapv)
+endif()
+
+set_target_properties(
+	cavex PROPERTIES
+	C_STANDARD 99
+	CXX_STANDARD 98
+	CXX_STANDARD_REQUIRED ON
+	CXX_EXTENSIONS OFF
+)
+
+set_property(TARGET cavex PROPERTY INTERPROCEDURAL_OPTIMIZATION False)
+
+if(NOT WIN32)
+	find_package(PkgConfig QUIET)
+	if(PkgConfig_FOUND)
+		pkg_check_modules(MPG123 QUIET libmpg123)
+	endif()
+	if(NOT MPG123_FOUND)
+		find_path(MPG123_INCLUDE_DIRS mpg123.h)
+		find_library(MPG123_LIBRARIES NAMES mpg123)
+	endif()
+else()
+	# The cross pkg-config result points at the host/debug import paths and
+	# produces an unusable -lmpg123 link. MP3 playback is optional on Windows.
+	set(CAVEX_NO_MPG123 ON)
+	set(MPG123_INCLUDE_DIRS "")
+	set(MPG123_LIBRARIES "")
+endif()
+if(NOT MPG123_INCLUDE_DIRS OR NOT MPG123_LIBRARIES)
+	if(UNIX AND NOT APPLE)
+		message(FATAL_ERROR "libmpg123 is required on Linux (install libmpg123-dev)")
+	else()
+		message(STATUS "libmpg123 not found: background MP3 music disabled")
+		set(CAVEX_NO_MPG123 ON)
+	endif()
+endif()
+if(NOT CAVEX_NO_MPG123)
+	target_include_directories(cavex PRIVATE ${MPG123_INCLUDE_DIRS})
+endif()
+target_link_libraries(cavex ${CMAKE_THREAD_LIBS_INIT} ZLIB::ZLIB ${ALSA_LIBRARIES} ${CAVEX_AUDIO_LIBS} glfw GLEW::GLEW OpenGL::GL ${MPG123_LIBRARIES})
+if(CAVEX_NO_MPG123)
+	target_compile_definitions(cavex PRIVATE CAVEX_NO_MPG123=1)
+endif()
+if(NOT WIN32 AND NOT APPLE)
+	target_link_libraries(cavex m)
+endif()
+
+if(IS_PC_BUILD)
+    add_executable(test_world
+        source/network/test_world.c
+        source/network/gen_world.c
+    )
+    target_include_directories(test_world PRIVATE source source/cubiomes)
+    set_target_properties(test_world PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_world PRIVATE WGEN_TESTING=1)
+	if(NOT WIN32)
+		target_link_libraries(test_world m)
+	endif()
+endif()
+
+# CPython einbetten (nur wenn gefunden). init_pc.py ruft CavEX-Funktionen ueber
+# ctypes anhand der aus run_python.c uebergebenen Adressen auf.
+if(Python3_FOUND)
+	target_compile_definitions(cavex PRIVATE WITH_PYTHON)
+	target_include_directories(cavex PRIVATE ${Python3_INCLUDE_DIRS})
+	target_link_libraries(cavex ${Python3_LIBRARIES})
+	message(STATUS "cavex: Python-Embedding aktiv (${Python3_VERSION})")
+else()
+	target_compile_definitions(cavex PRIVATE CAVEX_NO_PYTHON=1)
+	message(STATUS "cavex: kein Python-Embedding (Python3 Development.Embed nicht gefunden)")
+endif()

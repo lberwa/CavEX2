@@ -1,0 +1,87 @@
+/*
+	Copyright (c) 2023 ByteBit/xtreme8000
+
+	This file is part of CavEX.
+
+	CavEX is free software: you can redistribute it and/or modify
+	it under the terms of the GNU General Public License as published by
+	the Free Software Foundation, either version 3 of the License, or
+	(at your option) any later version.
+
+	CavEX is distributed in the hope that it will be useful,
+	but WITHOUT ANY WARRANTY; without even the implied warranty of
+	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+	GNU General Public License for more details.
+
+	You should have received a copy of the GNU General Public License
+	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#ifndef PARTICLE_H
+#define PARTICLE_H
+
+#include "cglm/cglm.h"
+#include "platform/time.h"
+#include "world.h"
+
+
+
+typedef enum {
+  TEXTURE_ATLAS_TERRAIN,
+  TEXTURE_ATLAS_PARTICLES
+} particle_atlas_t;
+
+
+struct particle {
+    vec3             pos;
+    vec3             pos_old;
+    vec3             vel;
+    vec2             tex_uv;
+    float            size;
+    int              age;
+    int              lifetime;
+    uint16_t         tex;
+    bool             gravity;
+    uint8_t          r, g, b;
+    bool             ignore_light;
+    particle_atlas_t atlas;
+    enum world_dim   dim;        /* Dimension in der das Partikel lebt */
+};
+
+void particle_add(vec3 pos,
+                  vec3 vel,
+                  uint16_t tex,
+                  float size,
+                  float lifetime,
+                  bool gravity,
+                  uint8_t r,
+                  uint8_t g,
+                  uint8_t b,
+				  bool ignore_light,
+				  particle_atlas_t atlas);
+
+#ifdef PLATFORM_PC
+#define PARTICLES_AREA 8
+#define PARTICLES_VOLUME 64
+#define M_ARRAY_DEF(name, ...)                                                \
+  M_ARRAY_DEF_AS(name, M_F(name,_t), M_F(name,_it_t), __VA_ARGS__)
+M_ARRAY_DEF(array_particle, struct particle, M_POD_OPLIST)
+#endif
+
+/* Muss vor particle_add()-Aufrufen auf die aktive Dimension gesetzt werden,
+ * damit Partikel korrekt ihrer Dimension zugeordnet werden. */
+extern enum world_dim particle_spawn_dim;
+
+void particle_init(void);
+void particle_set_camera(vec3 p);
+void particle_generate_block(struct block_info* info);
+void particle_generate_side(struct block_info* info, enum side s);
+void particle_update(void);
+void particle_render(mat4 view, vec3 camera, float delta);
+void particle_generate_explosion_flash(vec3 center, float intensity);
+void particle_generate_explosion_smoke(vec3 center, float intensity);
+void particle_generate_smoke(vec3 center, float intensity);
+void particle_generate_torch(vec3 pos);
+void particle_generate_redstone_torch(vec3 center);
+void particle_generate_redstone_wire(vec3 center, uint8_t power);
+#endif
