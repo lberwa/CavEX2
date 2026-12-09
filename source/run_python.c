@@ -1,8 +1,8 @@
 /*
-	CPython, direkt in CavEX gelinkt (ein Binary, kein Overlay).
+	CPython, direkt in CavEX2 gelinkt (ein Binary, kein Overlay).
 
 	- cavex_run_python_file(path): startet CPython, reicht mode_ptr/fb_ptr aus
-	  CavEX' Grafik durch und fuehrt die Skriptdatei aus (z.B. ./init.py).
+	  CavEX2' Grafik durch und fuehrt die Skriptdatei aus (z.B. ./init.py).
 	  Wird vom "Server"-Menuepunkt aufgerufen.
 	- cavex_python_selftest(): optionaler Selbsttest (nur wenn RUN_PY_SELFTEST).
 

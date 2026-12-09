@@ -285,7 +285,7 @@ win:
 
 win-run: win
 	@command -v wine >/dev/null 2>&1 || { echo "Missing: wine"; exit 1; }
-	@cd $(WIN_BUILD) && wine ./cavex.exe
+	@cd $(WIN_BUILD) && wine ./cavex2.exe
 
 win-clean:
 	@echo "cleaning ..."
@@ -325,7 +325,7 @@ mac:
 	@cd $(MAC_BUILD) && env TMPDIR="$(CURDIR)/$(MAC_BUILD)/tmp" $(MAKE) -j$(nropt)
 
 mac-run: mac
-	@cd $(MAC_BUILD) && ./cavex
+	@cd $(MAC_BUILD) && ./cavex2
 
 mac-clean:
 	@echo "cleaning ..."
@@ -353,16 +353,17 @@ install_desktop:
 	@mkdir -p "$(INSTALL_HOME)/.local/share/applications"
 	@printf '%s\n' \
 		'[Desktop Entry]' \
-		'Name=Cavex' \
+		'Name=Cavex2' \
 		'Version=$(VERSION)' \
 		'Comment=Your favourite block game' \
-		'Exec=/usr/local/bin/cavex' \
+		'Exec=/usr/local/bin/cavex2' \
 		'Icon=$(HOME_PATH)/icon.png' \
 		'Terminal=false' \
 		'Type=Application' \
 		'Categories=Game;' \
 		'StartupNotify=true' \
-		> "$(INSTALL_HOME)/.local/share/applications/cavex.desktop"
+		> "$(INSTALL_HOME)/.local/share/applications/cavex2.desktop"
+	@rm -f "$(INSTALL_HOME)/.local/share/applications/cavex.desktop"
 
 
 pc-install: pc install_desktop
@@ -378,9 +379,9 @@ pc-install: pc install_desktop
 	@cp -r $(CAVEX_DIR)/assets "$(HOME_PATH)/"
 	@cp -r $(CAVEX_DIR)/saves "$(HOME_PATH)/"
 	@cp     $(CAVEX_DIR)/init.py "$(HOME_PATH)/init.py"
-	@cp     $(PC_BUILD)/cavex "$(INSTALL_ROOT)/cavex"
-	@chmod +x "$(INSTALL_ROOT)/cavex"
-	@ln -sfn "$(INSTALL_ROOT)/cavex" /usr/local/bin/cavex
+	@cp     $(PC_BUILD)/cavex2 "$(INSTALL_ROOT)/cavex2"
+	@chmod +x "$(INSTALL_ROOT)/cavex2"
+	@ln -sfn "$(INSTALL_ROOT)/cavex2" /usr/local/bin/cavex2
 	@cp     $(MAKEFILE_DIR)/pc-icon.png $(HOME_PATH)/icon.png
 	@chown -R "$(INSTALL_USER)" "$(HOME_PATH)"
 
@@ -394,9 +395,10 @@ uninstall:
 		echo ""; \
 		exit 1; \
 	fi
-	@rm -f /usr/local/bin/cavex
-	@rm -f "$(INSTALL_ROOT)/cavex"
+	@rm -f /usr/local/bin/cavex2
+	@rm -f "$(INSTALL_ROOT)/cavex2"
 	@rmdir "$(INSTALL_ROOT)" 2>/dev/null || true
+	@rm -f "$(INSTALL_HOME)/.local/share/applications/cavex2.desktop"
 	@rm -f "$(INSTALL_HOME)/.local/share/applications/cavex.desktop"
 	@echo "uninstallation complete; user data in $(HOME_PATH) was kept."
 

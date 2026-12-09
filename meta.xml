@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <app version="1">
-	<name>CavEX</name>
+	<name>CavEX2</name>
 	<version>Alpha 0.3.3_f3</version>
 	<release_date>29.11.2026</release_date>
 	<coder>lberwa</coder>
@@ -9,7 +9,7 @@
 Implements Beta 1.7.3.
 Works with Wiimote + Nunchuk or a Classic Controller.
 
-See https://github.com/lberwa/CavEX for more information.
+See https://github.com/lberwa/CavEX2 for more information.
 Licensed under GPLv3.
 Copyright (c) 2026 https://github.com/lberwa
 </long_description>

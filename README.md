@@ -1,8 +1,8 @@
-# CavEX
+# CavEX2
 
 [Cave Explorer](https://github.com/xtreme8000/CavEX) by [xtreme8000](https://github.com/xtreme8000) is a Wii homebrew and PC game with the goal to recreate most of the core survival aspects up until Beta 1.7.3. 
 
-*CavEX* is a fork of [fCavEX](https://github.com/jilleb/fCavEX), by [jilleb](https://github.com/jilleb), with all kinds of changes and additions. Some additions may not be from the original game and some mechanics may be different - this fork is not aiming for a 1:1 recreation. Unlike the original CavEX, this CavEX does not aim for complete save compatibility - for instance, chests and signs use an incompatible saving system with static limits and some blocks may use metadata values differently. You can copy original Minecraft worlds into the saves folder and play them, but the world generator might not generate new terrain that matches the original world.
+*CavEX2* is a fork of [fCavEX](https://github.com/jilleb/fCavEX), by [jilleb](https://github.com/jilleb), with all kinds of changes and additions. Some additions may not be from the original game and some mechanics may be different - this fork is not aiming for a 1:1 recreation. Unlike the original CavEX, this CavEX does not aim for complete save compatibility - for instance, chests and signs use an incompatible saving system with static limits and some blocks may use metadata values differently. You can copy original Minecraft worlds into the saves folder and play them, but the world generator might not generate new terrain that matches the original world.
 
 
 
@@ -50,14 +50,7 @@
 
 ### Known issues
 
-* ~~Texture orientation for blocks that have a specific "direction"~~
-	- ~~Bed placement isn't correct yet~~
-* ~~Random crashes, once in a while.~~ Maybe I'll implement an optional auto-save, to prevent some headaches and tears
-* ~~Particles already spark fire before the torch is showing, after placing a torch~~
-* ~~If you jump into water or climb down the ladder, you take damage~~
-* ~~Redstone doesn't really work~~
-* If you jump into a block, you will get stuck and won't be able to move.
-* All bugs from [bugs.md](./bugs.md)
+All bugs from [bugs.md](./bugs.md)
 
 Feel free to report a bug, but read the bugs.md before!
 
@@ -216,14 +209,14 @@ make win-clean IS_PC_BUILD=1
 __If installed:__
 
 ```bash
-cavex
+cavex2
 ```
 
 __else:__
 
 ```bash
 cd buildpc
-./cavex
+./cavex2
 ```
 
 ------------------
@@ -233,8 +226,8 @@ cd buildpc
 ### Wii:
 you can Download a ready Homebrew-App from [here](https://cavexplorer.duckdns.org). To copy the game to your `apps/` folder, it needs to look like this:
 
-```apps/cavex/
-cavex
+```apps/cavex2/
+cavex2
 ├── assets
 │   ├── terrain.png
 │   ├── particles.png
@@ -252,4 +245,4 @@ cavex
 ## Contributing
 
 Contributions, issues, and feature requests are welcome!
-If you find a bug, please open an [issue](https://github.com/lberwa/CavEX/issues).
+If you find a bug, please open an [issue](https://github.com/lberwa/CavEX2/issues).

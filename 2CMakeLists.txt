@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.14)
 
-project(cavex C CXX)
+project(cavex2 C CXX)
 
 add_compile_definitions(SPLITSCREEN=2 MULTIPLAYER)
 if(MSVC)
@@ -63,7 +63,7 @@ else()
 	message(FATAL_ERROR "Unsupported desktop platform")
 endif()
 
-add_executable(cavex
+add_executable(cavex2
 				source/block/aabb.c
 				source/block/block_bed.c
 				source/block/block_bedrock.c
@@ -362,13 +362,13 @@ add_executable(cavex
 # (pa_unix_hostapis.c nimmt PaAlsa_Initialize nur bei #if PA_USE_ALSA in die
 # Initializer-Liste auf). Ohne das Makro gibt es 0 Host-APIs -> 0 Geraete ->
 # Pa_GetDefaultOutputDevice() == -1 -> "Device unavailable".
-target_compile_definitions(cavex PRIVATE PLATFORM_PC CGLM_ALL_UNALIGNED)
+target_compile_definitions(cavex2 PRIVATE PLATFORM_PC CGLM_ALL_UNALIGNED)
 if(UNIX AND NOT APPLE)
-	target_compile_definitions(cavex PRIVATE PA_USE_ALSA=1)
+	target_compile_definitions(cavex2 PRIVATE PA_USE_ALSA=1)
 elseif(WIN32)
-	target_compile_definitions(cavex PRIVATE PA_USE_WASAPI=1 PA_USE_WMME=1)
+	target_compile_definitions(cavex22 PRIVATE PA_USE_WASAPI=1 PA_USE_WMME=1)
 endif()
-target_include_directories(cavex PRIVATE
+target_include_directories(cavex2 PRIVATE
 	source
 	source/cubiomes
 	source/sound/pc_sound/include
@@ -379,18 +379,18 @@ target_include_directories(cavex PRIVATE
 	source/recastnavigation/Recast/Include
 	source/recastnavigation/Detour/Include)
 if(NOT MSVC)
-	target_compile_options(cavex PRIVATE -fwrapv)
+	target_compile_options(cavex2 PRIVATE -fwrapv)
 endif()
 
 set_target_properties(
-	cavex PROPERTIES
+	cavex2 PROPERTIES
 	C_STANDARD 99
 	CXX_STANDARD 98
 	CXX_STANDARD_REQUIRED ON
 	CXX_EXTENSIONS OFF
 )
 
-set_property(TARGET cavex PROPERTY INTERPROCEDURAL_OPTIMIZATION False)
+set_property(TARGET cavex2 PROPERTY INTERPROCEDURAL_OPTIMIZATION False)
 
 if(NOT WIN32)
 	find_package(PkgConfig QUIET)
@@ -417,14 +417,14 @@ if(NOT MPG123_INCLUDE_DIRS OR NOT MPG123_LIBRARIES)
 	endif()
 endif()
 if(NOT CAVEX_NO_MPG123)
-	target_include_directories(cavex PRIVATE ${MPG123_INCLUDE_DIRS})
+	target_include_directories(cavex2 PRIVATE ${MPG123_INCLUDE_DIRS})
 endif()
-target_link_libraries(cavex ${CMAKE_THREAD_LIBS_INIT} ZLIB::ZLIB ${ALSA_LIBRARIES} ${CAVEX_AUDIO_LIBS} glfw GLEW::GLEW OpenGL::GL ${MPG123_LIBRARIES})
+target_link_libraries(cavex2 ${CMAKE_THREAD_LIBS_INIT} ZLIB::ZLIB ${ALSA_LIBRARIES} ${CAVEX_AUDIO_LIBS} glfw GLEW::GLEW OpenGL::GL ${MPG123_LIBRARIES})
 if(CAVEX_NO_MPG123)
-	target_compile_definitions(cavex PRIVATE CAVEX_NO_MPG123=1)
+	target_compile_definitions(cavex2 PRIVATE CAVEX_NO_MPG123=1)
 endif()
 if(NOT WIN32 AND NOT APPLE)
-	target_link_libraries(cavex m)
+	target_link_libraries(cavex2 m)
 endif()
 
 if(IS_PC_BUILD)
@@ -443,11 +443,11 @@ endif()
 # CPython einbetten (nur wenn gefunden). init_pc.py ruft CavEX-Funktionen ueber
 # ctypes anhand der aus run_python.c uebergebenen Adressen auf.
 if(Python3_FOUND)
-	target_compile_definitions(cavex PRIVATE WITH_PYTHON)
-	target_include_directories(cavex PRIVATE ${Python3_INCLUDE_DIRS})
-	target_link_libraries(cavex ${Python3_LIBRARIES})
-	message(STATUS "cavex: Python-Embedding aktiv (${Python3_VERSION})")
+	target_compile_definitions(cavex2 PRIVATE WITH_PYTHON)
+	target_include_directories(cavex2 PRIVATE ${Python3_INCLUDE_DIRS})
+	target_link_libraries(cavex2 ${Python3_LIBRARIES})
+	message(STATUS "cavex2: Python-Embedding aktiv (${Python3_VERSION})")
 else()
-	target_compile_definitions(cavex PRIVATE CAVEX_NO_PYTHON=1)
-	message(STATUS "cavex: kein Python-Embedding (Python3 Development.Embed nicht gefunden)")
+	target_compile_definitions(cavex2 PRIVATE CAVEX_NO_PYTHON=1)
+	message(STATUS "cavex2: kein Python-Embedding (Python3 Development.Embed nicht gefunden)")
 endif()
