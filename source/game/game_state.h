@@ -154,6 +154,7 @@ struct game_state {
 	int portal_ticks_display[4];
 	int spawn_x, spawn_z;
 	bool in_water;
+	bool in_lava;
 	bool paused;
 #ifdef SPLITSCREEN
 	int active_player;

@@ -256,18 +256,19 @@ void camera_physics(struct camera* c, float dt) {
 	c->ry = glm_clamp(c->ry, glm_rad(0.5F), GLM_PI - glm_rad(0.5F));
 }
 
-void camera_update(struct camera* c, bool in_water) {
+void camera_update(struct camera* c, bool in_water_or_lava) {
 	assert(c);
 
-	camera_update_viewport(c, in_water,
+	camera_update_viewport(c, in_water_or_lava,
 						   (float)gfx_width() / (float)gfx_height());
 }
 
-void camera_update_viewport(struct camera* c, bool in_water, float aspect) {
+void camera_update_viewport(struct camera* c, bool in_water_or_lava, float aspect) {
 	assert(c);
 
+	// zoom if in water or lava
 	glm_perspective(glm_rad(gstate.config.fov)
-						* (in_water ? 6.0F / 7.0F : 1.0F),
+						* (in_water_or_lava ? 6.0F / 7.0F : 1.0F),
 					aspect, 0.075F, gstate.config.render_distance,
 					c->projection);
 

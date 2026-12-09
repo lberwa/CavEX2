@@ -93,6 +93,9 @@
 #define CAMERA_DBG_PRINTF(...) ((void)0)
 #endif
 
+#define LAVA_ALPHA 0xFF
+#define WATER_ALPHA 0x80
+
 /* Checkpoint/Trace-System (FAT-sicher).
    - Hauptschleife/Python schreiben Checkpoints in einen RAM-Ringpuffer (nur
      Pointer-Stores -> kein SD-Zugriff, veraendert das Timing kaum, versteckt
@@ -689,6 +692,7 @@ int main(int argc, char **argv)
 	dict_entity_init(gstate.entities);
 	gstate.local_player = NULL;
 	gstate.in_water = false;
+	gstate.in_lava = false;
 
 	/* server_local ist ~334 KB gross (u.a. die Fluid-Arrays fuer den
 	 * Wasserfluss). Als lokale Variable waere das ein 334-KB-Stackframe in
@@ -896,20 +900,31 @@ int main(int argc, char **argv)
 				#endif
 
 				bool in_water_new = false;
+				bool in_lava_new = false;
 				struct block_data blk = world_get_block(
 					upw, floorf(gstate.camera.x),
 					floorf(gstate.camera.y + 0.1F),
 					floorf(gstate.camera.z));
-				in_water_new = blk.type == BLOCK_WATER_FLOW
-					|| blk.type == BLOCK_WATER_STILL;
-				#ifndef GFX_FANCY_LIQUIDS
+				
+					in_water_new = blk.type == BLOCK_WATER_FLOW
+												|| blk.type == BLOCK_WATER_STILL;
+					in_lava_new = blk.type == BLOCK_LAVA_FLOW
+												|| blk.type == BLOCK_LAVA_STILL;
+
+			#ifndef GFX_FANCY_LIQUIDS
 				if(gstate.in_water != in_water_new) {
-				#endif
+			#endif
 					gstate.in_water = in_water_new;
-				#ifndef GFX_FANCY_LIQUIDS
+			#ifndef GFX_FANCY_LIQUIDS
 					world_redraw_chunks(upw);
 				}
-				#endif
+				if (gstate.in_lava != in_lava_new) {
+			#endif
+					gstate.in_lava = in_lava_new;
+			#ifndef GFX_FANCY_LIQUIDS
+					world_redraw_chunks(upw);
+				}
+			#endif
 
 				{
 					vec3 origin, dir;
@@ -978,24 +993,34 @@ int main(int argc, char **argv)
 			});
 
 			bool in_water_new = false;
+			bool in_lava_new = false;
 
 			if(render_world) {
 				struct block_data blk = world_get_block(
 					upw, floorf(gstate.camera.x),
 					floorf(gstate.camera.y + 0.1F), floorf(gstate.camera.z));
-				in_water_new		
-					= blk.type == BLOCK_WATER_FLOW || blk.type == BLOCK_WATER_STILL;
-				#ifndef GFX_FANCY_LIQUIDS
+				
+				in_water_new = blk.type == BLOCK_WATER_FLOW || blk.type == BLOCK_WATER_STILL;
+				in_lava_new = blk.type == BLOCK_LAVA_FLOW || blk.type == BLOCK_LAVA_STILL;
+
+			#ifndef GFX_FANCY_LIQUIDS
 				if(gstate.in_water != in_water_new) {
-				#endif
+			#endif
 					gstate.in_water = in_water_new;	
-				#ifndef GFX_FANCY_LIQUIDS
+			#ifndef GFX_FANCY_LIQUIDS
 					world_redraw_chunks(upw);
 				}
-				#endif
+
+				if (gstate.in_lava != in_lava_new) {
+			#endif
+					gstate.in_lava = in_lava_new;
+			#ifndef GFX_FANCY_LIQUIDS
+					world_redraw_chunks(upw);
+				}
+			#endif
 			}
 
-			camera_update(&gstate.camera, gstate.in_water);
+			camera_update(&gstate.camera, gstate.in_water || gstate.in_lava);
 			if(gstate.panorama_capture.active)
 				panorama_capture_apply_camera(&gstate.camera);
 
@@ -1256,7 +1281,7 @@ int main(int argc, char **argv)
 						// Use the single-player (full-screen) aspect so the view
 						// is identical to single-player; the strip just crops it
 						// (see the cover+scissor viewport above).
-						camera_update_viewport(&gstate.camera, gstate.in_water,
+						camera_update_viewport(&gstate.camera, gstate.in_water || gstate.in_lava,
 											   (float)gfx_width()
 												   / (float)gfx_height());
 						world_pre_render(pw, &gstate.camera,
@@ -1385,7 +1410,15 @@ int main(int argc, char **argv)
 											gstate.camera.ry / GLM_PI * 256, 512,
 											512 * (float)vp_h / (float)vp_w,
 											vp_w, vp_h, 0xFF, 0xFF, 0xFF,
-											0x80);
+											WATER_ALPHA);
+					} else if (gstate.in_lava) {
+						gfx_bind_texture(&texture_lava);
+						gutil_texquad_col(0, 0,
+											-gstate.camera.rx / GLM_PI * 256,
+											gstate.camera.ry / GLM_PI * 256, 512,
+											512 * (float)vp_h / (float)vp_w,
+											vp_w, vp_h, 0xFF, 0xFF, 0xFF,
+											LAVA_ALPHA);
 					}
 
 					if(active_screen->render2D)
@@ -1499,7 +1532,14 @@ int main(int argc, char **argv)
 										gstate.camera.ry / GLM_PI * 256, 512,
 										512 * (float)gfx_height() / (float)gfx_width(),
 										gfx_width(), gfx_height(), 0xFF, 0xFF, 0xFF,
-										0x80);
+										WATER_ALPHA);
+				} else if (gstate.in_lava) {
+					gfx_bind_texture(&texture_lava);
+					gutil_texquad_col(0, 0, -gstate.camera.rx / GLM_PI * 256,
+										gstate.camera.ry / GLM_PI * 256, 512,
+										512 * (float)gfx_height() / (float)gfx_width(),
+										gfx_width(), gfx_height(), 0xFF, 0xFF, 0xFF,
+										LAVA_ALPHA);
 				}
 #ifdef SPLITSCREEN
 			}
