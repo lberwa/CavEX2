@@ -24,7 +24,9 @@
 #include "../network/server_world.h"
 
 /*
-	Water flow, modelled after Minecraft's fluid mechanics.
+	Water and lava flow, modelled after Minecraft's fluid mechanics. Both
+	fluids use this exact same automaton; lava is simply ticked 4x less often
+	by the scheduler (see server_local_tick_fluids), so it flows at 1/4 speed.
 
 	Metadata encoding (matches the fancy-liquid renderer in getSideMask):
 	  BLOCK_WATER_STILL, meta 0        -> source block (permanent)
@@ -50,8 +52,23 @@ static const int hx[4] = {1, -1, 0, 0};
 static const int hz[4] = {0, 0, 1, -1};
 static const int opp[4] = {1, 0, 3, 2};
 
-static bool water_is_water(uint8_t type) {
-	return type == BLOCK_WATER_STILL || type == BLOCK_WATER_FLOW;
+// The two block ids of the fluid currently being simulated (water or lava).
+// Every helper below works on this pair, so water and lava share one
+// implementation and behave identically -- only their tick rate differs.
+struct fluid_kind {
+	uint8_t still, flow;
+};
+
+static const struct fluid_kind fluid_water = {BLOCK_WATER_STILL, BLOCK_WATER_FLOW};
+static const struct fluid_kind fluid_lava = {BLOCK_LAVA_STILL, BLOCK_LAVA_FLOW};
+
+static bool fluid_is_any(uint8_t type) {
+	return type == BLOCK_WATER_STILL || type == BLOCK_WATER_FLOW
+		|| type == BLOCK_LAVA_STILL || type == BLOCK_LAVA_FLOW;
+}
+
+static bool water_is_water(const struct fluid_kind* f, uint8_t type) {
+	return type == f->still || type == f->flow;
 }
 
 // Can water flow into / replace this block? Air and non-fluid "place_ignore"
@@ -59,7 +76,7 @@ static bool water_is_water(uint8_t type) {
 static bool water_replaceable(uint8_t type) {
 	if(type == BLOCK_AIR)
 		return true;
-	if(water_is_water(type) || type == BLOCK_LAVA_STILL || type == BLOCK_LAVA_FLOW)
+	if(fluid_is_any(type))
 		return false;
 	const struct block* b = blocks[type];
 	return b && b->place_ignore;
@@ -70,8 +87,9 @@ static bool water_replaceable(uint8_t type) {
 // solid floor -- air, plants AND water (a lower/adjacent pool). This is why an
 // abyss with water at the bottom must NOT be treated like stone: water still
 // streams toward it and pours in.
-static bool water_below_is_hole(uint8_t below_type) {
-	return water_replaceable(below_type) || water_is_water(below_type);
+static bool water_below_is_hole(const struct fluid_kind* f,
+								uint8_t below_type) {
+	return water_replaceable(below_type) || water_is_water(f, below_type);
 }
 
 // Can the flow-direction search travel through this cell? Air/plants and, like
@@ -79,8 +97,8 @@ static bool water_below_is_hole(uint8_t below_type) {
 // the hole beyond it, so once the stream to a ravine exists the source keeps
 // feeding it instead of flooding sideways. Solids and full source blocks stop
 // the search.
-static bool water_search_passable(uint8_t type) {
-	return water_replaceable(type) || type == BLOCK_WATER_FLOW;
+static bool water_search_passable(const struct fluid_kind* f, uint8_t type) {
+	return water_replaceable(type) || type == f->flow;
 }
 
 // Queue a change only if it actually differs from the current cell. Preserves
@@ -109,8 +127,9 @@ static void water_try_set(struct server_local* s, w_coord_t x, w_coord_t y,
 // over a hole (see water_below_is_hole), i.e. a spot water could pour down.
 // Returns the step distance to it, or WATER_COST_NONE if none is reachable.
 // `came_from` is the direction index we entered from, so we never backtrack.
-static int water_drop_search(struct server_local* s, w_coord_t x, w_coord_t y,
-							 w_coord_t z, int remaining, int came_from) {
+static int water_drop_search(const struct fluid_kind* f, struct server_local* s,
+							 w_coord_t x, w_coord_t y, w_coord_t z, int remaining,
+							 int came_from) {
 	int best = WATER_COST_NONE;
 	for(int i = 0; i < 4; i++) {
 		if(came_from >= 0 && i == opp[came_from])
@@ -119,17 +138,17 @@ static int water_drop_search(struct server_local* s, w_coord_t x, w_coord_t y,
 		struct block_data n;
 		if(!server_world_get_block(AWORLD(s), nx, y, nz, &n))
 			continue;
-		if(!water_search_passable(n.type))
+		if(!water_search_passable(f, n.type))
 			continue; // stop at solids and full source blocks
 		struct block_data nb;
 		if(server_world_get_block(AWORLD(s), nx, y - 1, nz, &nb)
-		   && water_below_is_hole(nb.type)) {
+		   && water_below_is_hole(f, nb.type)) {
 			if(1 < best)
 				best = 1; // hole one step further away
 			continue;
 		}
 		if(remaining > 1) {
-			int c = water_drop_search(s, nx, y, nz, remaining - 1, i);
+			int c = water_drop_search(f, s, nx, y, nz, remaining - 1, i);
 			if(c != WATER_COST_NONE && c + 1 < best)
 				best = c + 1;
 		}
@@ -137,14 +156,19 @@ static int water_drop_search(struct server_local* s, w_coord_t x, w_coord_t y,
 	return best;
 }
 
-// One cellular-automaton step for a single water cell. Called by the fluid
-// scheduler in server_local (only for water that was woken by a nearby change),
-// NOT via the generic per-block world tick -- that keeps static oceans dormant.
+// One cellular-automaton step for a single fluid cell (water or lava). Called by
+// the fluid scheduler in server_local (only for fluid that was woken by a nearby
+// change), NOT via the generic per-block world tick -- that keeps static oceans
+// dormant.
 void block_water_flow_update(struct server_local* s, struct block_info* info) {
+	uint8_t t0 = info->block->type;
+	const struct fluid_kind* f
+		= (t0 == BLOCK_LAVA_STILL || t0 == BLOCK_LAVA_FLOW) ? &fluid_lava :
+															  &fluid_water;
 	w_coord_t x = info->x, y = info->y, z = info->z;
 	uint8_t type = info->block->type;
 	uint8_t meta = info->block->metadata;
-	bool is_source = (type == BLOCK_WATER_STILL);
+	bool is_source = (type == f->still);
 	bool is_falling = !is_source && (meta & 0x8);
 	// set when a flowing cell's level rises this tick, i.e. its feeder weakened
 	// and it is receding. Receding water must NOT spread (Minecraft doesn't), or
@@ -154,24 +178,24 @@ void block_water_flow_update(struct server_local* s, struct block_info* info) {
 	struct block_data below, above;
 	bool has_below = server_world_get_block(AWORLD(s), x, y - 1, z, &below);
 	bool has_above = server_world_get_block(AWORLD(s), x, y + 1, z, &above);
-	bool water_above = has_above && water_is_water(above.type);
+	bool water_above = has_above && water_is_water(f, above.type);
 
 	// --- infinite source formation ---------------------------------------
 	// A flowing block flanked by >=2 source blocks with solid ground (or a
 	// source) below turns into a new source block (the "2x2 infinity pool").
-	if(type == BLOCK_WATER_FLOW) {
+	if(type == f->flow) {
 		int src_neighbors = 0;
 		for(int i = 0; i < 4; i++) {
 			struct block_data n;
 			if(server_world_get_block(AWORLD(s), x + hx[i], y, z + hz[i], &n)
-			   && n.type == BLOCK_WATER_STILL)
+			   && n.type == f->still)
 				src_neighbors++;
 		}
 		bool support_below = has_below
-			&& ((!water_is_water(below.type) && !water_replaceable(below.type))
-				|| below.type == BLOCK_WATER_STILL);
+			&& ((!water_is_water(f, below.type) && !water_replaceable(below.type))
+				|| below.type == f->still);
 		if(src_neighbors >= 2 && support_below) {
-			water_try_set(s, x, y, z, BLOCK_WATER_STILL, 0);
+			water_try_set(s, x, y, z, f->still, 0);
 			return;
 		}
 	}
@@ -181,7 +205,7 @@ void block_water_flow_update(struct server_local* s, struct block_info* info) {
 		if(water_above) {
 			// fed from directly above -> this is a falling column
 			if(meta != 0x8)
-				water_try_set(s, x, y, z, BLOCK_WATER_FLOW, 0x8);
+				water_try_set(s, x, y, z, f->flow, 0x8);
 			meta = 0x8;
 			is_falling = true;
 		} else {
@@ -191,10 +215,10 @@ void block_water_flow_update(struct server_local* s, struct block_info* info) {
 				struct block_data n;
 				if(!server_world_get_block(AWORLD(s), x + hx[i], y, z + hz[i], &n))
 					continue;
-				if(n.type == BLOCK_WATER_STILL) {
+				if(n.type == f->still) {
 					if(1 < best)
 						best = 1; // a source feeds level 1
-				} else if(n.type == BLOCK_WATER_FLOW) {
+				} else if(n.type == f->flow) {
 					// a falling neighbour acts as a source on the ground
 					int nl = (n.metadata & 0x8) ? 1 : (n.metadata + 1);
 					if(nl < best)
@@ -209,7 +233,7 @@ void block_water_flow_update(struct server_local* s, struct block_info* info) {
 			}
 
 			if((uint8_t)best != meta)
-				water_try_set(s, x, y, z, BLOCK_WATER_FLOW, (uint8_t)best);
+				water_try_set(s, x, y, z, f->flow, (uint8_t)best);
 			receding = ((uint8_t)best > meta); // level rose -> feeder weakened
 			meta = (uint8_t)best;
 			is_falling = false;
@@ -227,12 +251,12 @@ void block_water_flow_update(struct server_local* s, struct block_info* info) {
 	// downward flow has priority: fall into air below (falling water column)
 	bool below_air = has_below && water_replaceable(below.type);
 	if(below_air)
-		water_try_set(s, x, y - 1, z, BLOCK_WATER_FLOW, 0x8);
+		water_try_set(s, x, y - 1, z, f->flow, 0x8);
 
 	// Horizontal spread only happens on SOLID ground. Over air the water falls;
 	// over water (a lake) it must go straight down into it like a hole, NOT keep
 	// stair-stepping across the surface -- water is not a solid floor.
-	bool below_solid = has_below && !below_air && !water_is_water(below.type);
+	bool below_solid = has_below && !below_air && !water_is_water(f, below.type);
 	if(!below_solid || out_level > WATER_MAX_LEVEL)
 		return;
 
@@ -249,14 +273,14 @@ void block_water_flow_update(struct server_local* s, struct block_info* info) {
 		cost[i] = WATER_COST_NONE;
 		nb_ok[i] = server_world_get_block(AWORLD(s), x + hx[i], y, z + hz[i],
 										  &nb_data[i]);
-		if(!nb_ok[i] || !water_search_passable(nb_data[i].type))
+		if(!nb_ok[i] || !water_search_passable(f, nb_data[i].type))
 			continue;
 		struct block_data nb;
 		if(server_world_get_block(AWORLD(s), x + hx[i], y - 1, z + hz[i], &nb)
-		   && water_below_is_hole(nb.type)) {
+		   && water_below_is_hole(f, nb.type)) {
 			cost[i] = 0; // hole directly below this neighbour
 		} else {
-			cost[i] = water_drop_search(s, x + hx[i], y, z + hz[i],
+			cost[i] = water_drop_search(f, s, x + hx[i], y, z + hz[i],
 										FLOW_SEARCH - 1, i);
 		}
 		if(cost[i] < min_cost)
@@ -270,13 +294,13 @@ void block_water_flow_update(struct server_local* s, struct block_info* info) {
 			// place only into open (air) cells, and only toward the nearest
 			// hole; if no hole is in range anywhere, flow to every open side
 			if(min_cost == WATER_COST_NONE || cost[i] == min_cost)
-				water_try_set(s, x + hx[i], y, z + hz[i], BLOCK_WATER_FLOW,
+				water_try_set(s, x + hx[i], y, z + hz[i], f->flow,
 							  out_level);
-		} else if(nb_data[i].type == BLOCK_WATER_FLOW
+		} else if(nb_data[i].type == f->flow
 				  && !(nb_data[i].metadata & 0x8)
 				  && nb_data[i].metadata > out_level) {
 			// a weaker existing flow gets pulled up to our (stronger) level
-			water_try_set(s, x + hx[i], y, z + hz[i], BLOCK_WATER_FLOW,
+			water_try_set(s, x + hx[i], y, z + hz[i], f->flow,
 						  out_level);
 		}
 	}

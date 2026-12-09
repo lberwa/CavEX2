@@ -81,8 +81,11 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
         .type = BLOCK_AIR, .metadata = 0, .sky_light = 0, .torch_light = 0,
     });
 
-    // Replace the actually-held hotbar slot with the filled bucket
 	const uint8_t pid = s->active_player_id;
+	// Creative mode: scooping removes the liquid but the bucket stays empty
+	if (s->players[pid].creative) return false;
+
+    // Replace the actually-held hotbar slot with the filled bucket
 	struct inventory* inv = &s->players[pid].inventory;
     const size_t hotbar_rel = inventory_get_hotbar(inv);             // 0..8
     const size_t slot_abs   = INVENTORY_SLOT_HOTBAR + hotbar_rel;    // absolute index

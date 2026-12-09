@@ -22,7 +22,8 @@
 #include "../../network/server_interface.h"
 #include "../../block/blocks.h"
 
-#if 0 // not used?
+// Place still lava into the placement cell, then swap back to empty bucket.
+// Return false so the engine will NOT consume the item additionally.
 static bool onItemPlace(struct server_local* s, struct item_data* it,
                         struct block_info* where, struct block_info* on,
                         enum side on_side)
@@ -46,7 +47,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
     if (!server_world_get_block(AWORLD(s), x, y, z, &bd)) return false;
     if (bd.type != BLOCK_AIR) return false;
 
-    // Place still water (reuse current light values from the AIR cell)
+    // Place still lava (reuse current light values from the AIR cell)
     server_world_set_block(s, x, y, z, (struct block_data){
         .type        = BLOCK_LAVA_STILL,
         .metadata    = 0,
@@ -54,8 +55,11 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
         .torch_light = bd.torch_light,
     });
 
-    // Swap the actually-held hotbar slot back to an empty bucket
 	const uint8_t pid = s->active_player_id;
+	// Creative mode: the bucket never runs empty
+	if (s->players[pid].creative) return false;
+
+    // Swap the actually-held hotbar slot back to an empty bucket
     struct inventory* inv = &s->players[pid].inventory;
     const size_t hotbar_rel = inventory_get_hotbar(inv);           // 0..8
     const size_t slot_abs   = INVENTORY_SLOT_HOTBAR + hotbar_rel;  // absolute index (e.g. 36..44)
@@ -75,7 +79,6 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
     // IMPORTANT: return false so the engine does NOT consume the item again
     return false;
 }
-#endif
 
 struct item item_bucket_lava = {
 	.name = "Lava Bucket",
@@ -84,8 +87,7 @@ struct item item_bucket_lava = {
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
-    // todo: add onItemPlace; find out why commented out
-	.onItemPlace = NULL, //onItemPlace,
+	.onItemPlace = onItemPlace,
 	.armor.is_armor = false,
 	.tool.type = TOOL_TYPE_ANY,
 	.render_data = {

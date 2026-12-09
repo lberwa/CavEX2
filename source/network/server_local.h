@@ -95,6 +95,8 @@ void cdbg_flush(void);
  * so it never fills past ~50% load. Without dedup the buffer overflows with
  * duplicate wakes during recession and real cells get dropped (never dry up). */
 #define FLUID_HASH_SIZE 16384
+/* Lava takes part in only every Nth fluid round -> flows N times slower. */
+#define LAVA_FLOW_SLOWDOWN 4
 
 struct complex_block_pos {
 	int x, y, z;
@@ -314,10 +316,10 @@ void server_local_queue_fluid_change(struct server_local* s, w_coord_t x,
 									 struct block_data blk);
 /* apply all queued fluid changes and reset the buffer */
 void server_local_flush_fluid_changes(struct server_local* s);
-/* wake a water cell so it re-evaluates its flow on the next fluid round */
+/* wake a water/lava cell so it re-evaluates its flow on the next fluid round */
 void server_local_schedule_fluid(struct server_local* s, w_coord_t x,
 								 w_coord_t y, w_coord_t z);
-/* process one round of scheduled water flow updates */
+/* process one round of scheduled water/lava flow updates */
 void server_local_tick_fluids(struct server_local* s);
 extern bool place_block;
 #endif

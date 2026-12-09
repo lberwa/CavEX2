@@ -238,6 +238,8 @@
 
 * you don't really sleep in a bed
 
+* stair visibility and placement bug
+
 
 
 

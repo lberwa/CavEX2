@@ -9341,7 +9341,8 @@ bool server_world_set_block(struct server_local* s, w_coord_t x, w_coord_t y, w_
 
         // wake adjacent water so it re-evaluates its flow (into a new gap, or
         // away from a block that was just placed)
-        if (nb.type == BLOCK_WATER_STILL || nb.type == BLOCK_WATER_FLOW)
+        if (nb.type == BLOCK_WATER_STILL || nb.type == BLOCK_WATER_FLOW
+            || nb.type == BLOCK_LAVA_STILL || nb.type == BLOCK_LAVA_FLOW)
             server_local_schedule_fluid(s, nx, ny, nz);
 
         const struct block* b = blocks[nb.type];
@@ -9359,7 +9360,8 @@ bool server_world_set_block(struct server_local* s, w_coord_t x, w_coord_t y, w_
 
     // if the block we just placed is water itself, wake it too so it starts
     // flowing (bucket placement, or a freshly-spread flow cell)
-	if (blk.type == BLOCK_WATER_STILL || blk.type == BLOCK_WATER_FLOW) {
+	if (blk.type == BLOCK_WATER_STILL || blk.type == BLOCK_WATER_FLOW
+		|| blk.type == BLOCK_LAVA_STILL || blk.type == BLOCK_LAVA_FLOW) {
 		server_local_schedule_fluid(s, x, y, z);
 	}
 
@@ -9420,7 +9422,8 @@ void server_world_wake_chunk_water(struct server_local* s, struct server_chunk* 
 		for(int lx = 0; lx < CHUNK_SIZE; lx++) {
 			for(int lz = 0; lz < CHUNK_SIZE; lz++) {
 				uint8_t b = sc->ids[S_CHUNK_IDX(lx, y, lz)];
-				if(b != BLOCK_WATER_STILL && b != BLOCK_WATER_FLOW)
+				if(b != BLOCK_WATER_STILL && b != BLOCK_WATER_FLOW
+				   && b != BLOCK_LAVA_STILL && b != BLOCK_LAVA_FLOW)
 					continue;
 				bool unstable = (sc->ids[S_CHUNK_IDX(lx, y - 1, lz)] == BLOCK_AIR);
 				if(!unstable && lx > 0)

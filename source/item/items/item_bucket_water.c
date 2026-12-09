@@ -55,8 +55,11 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
         .torch_light = bd.torch_light,
     });
 
-    // Swap the actually-held hotbar slot back to an empty bucket
 	const uint8_t pid = s->active_player_id;
+	// Creative mode: the bucket never runs empty
+	if (s->players[pid].creative) return false;
+
+    // Swap the actually-held hotbar slot back to an empty bucket
     struct inventory* inv = &s->players[pid].inventory;
     const size_t hotbar_rel = inventory_get_hotbar(inv);           // 0..8
     const size_t slot_abs   = INVENTORY_SLOT_HOTBAR + hotbar_rel;  // absolute index (e.g. 36..44)

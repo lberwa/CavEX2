@@ -1727,13 +1727,25 @@ void server_local_tick_fluids(struct server_local* s) {
 	memset(s->fluid_hash, 0, sizeof(s->fluid_hash));
 	s->fluid_change_count = 0;
 
+	// Fluid rounds run every 5th world tick; lava only takes part in every 4th
+	// round (every 20th tick) so it flows at 1/4 of the water speed. Lava cells
+	// woken in between are carried over to the next round untouched.
+	bool lava_round = (s->world_time % (5 * LAVA_FLOW_SLOWDOWN)) == 0;
+
 	for(int i = 0; i < n; i++) {
 		struct block_data bd;
 		if(!server_world_get_block(AWORLD(s), work[i].x, work[i].y, work[i].z,
 								   &bd))
 			continue;
-		if(bd.type != BLOCK_WATER_STILL && bd.type != BLOCK_WATER_FLOW)
-			continue; // block changed to non-water since it was scheduled
+		bool is_lava = bd.type == BLOCK_LAVA_STILL || bd.type == BLOCK_LAVA_FLOW;
+		if(!is_lava && bd.type != BLOCK_WATER_STILL
+		   && bd.type != BLOCK_WATER_FLOW)
+			continue; // block changed to non-fluid since it was scheduled
+		if(is_lava && !lava_round) {
+			// not lava's turn yet: keep it scheduled for a later round
+			server_local_schedule_fluid(s, work[i].x, work[i].y, work[i].z);
+			continue;
+		}
 		block_water_flow_update(s, &(struct block_info) {
 			.block = &bd,
 			.neighbours = NULL,
@@ -2347,14 +2359,21 @@ static void server_local_process(struct server_rpc* call, void* user) {
 								  .items[slot + INVENTORY_SLOT_HOTBAR],
 						});
 					} else {
-						/* Reconcile a client that may have predicted this placement. */
+						/* Reconcile a client that may have predicted this placement.
+						 * Send the CURRENT server block, not blk_where: items such as
+						 * buckets change the world themselves and return false (so
+						 * they are not consumed); resending the stale old block would
+						 * hide e.g. the placed liquid source on the client. */
+						struct block_data blk_now = blk_where;
+						server_world_get_block(AWORLD(s), where.x, where.y,
+											   where.z, &blk_now);
 						clin_rpc_send(&(struct client_rpc) {
 							CRPC_PLAYER_ID(pid)
 							.type = CRPC_SET_BLOCK,
 							.payload.set_block.x = where.x,
 							.payload.set_block.y = where.y,
 							.payload.set_block.z = where.z,
-							.payload.set_block.block = blk_where,
+							.payload.set_block.block = blk_now,
 							.payload.set_block.dimension = player->dimension,
 						});
 
@@ -3089,7 +3108,7 @@ static void server_local_update(struct server_local* s) {
 
 		s->active_player_id = _saved_pid;
 	}
-	/* Water flow: every 5th tick, process the cells woken by recent block
+	/* Water/lava flow: every 5th tick, process the cells woken by recent block
 	 * changes (Minecraft's fluid tick rate). Static/generated water that nobody
 	 * disturbed is never scheduled, so it stays put and doesn't churn. */
 	if(s->world_time % 5 == 0)
@@ -3896,22 +3915,29 @@ unload_done: ;
 		bool in_lava = (blk.type == BLOCK_LAVA_STILL || blk.type == BLOCK_LAVA_FLOW)
 			|| player->y <= WORLD_FALL_BOUNDARY_Y;
 		int feet_y = (int)floor(player->y - 1.62);
+		w_coord_t bx = (w_coord_t)floor(player->x);
+		w_coord_t bz = (w_coord_t)floor(player->z);
 		struct block_data blk_climb = {.type = BLOCK_AIR};
 		struct block_data blk_climb2 = {.type = BLOCK_AIR};
-		server_world_get_block(PWORLD(s, i), player->x, feet_y,     player->z, &blk_climb);
-		server_world_get_block(PWORLD(s, i), player->x, feet_y + 1, player->z, &blk_climb2);
+		server_world_get_block(PWORLD(s, i), bx, feet_y,     bz, &blk_climb);
+		server_world_get_block(PWORLD(s, i), bx, feet_y + 1, bz, &blk_climb2);
 		bool on_climbable = (blk_climb.type  == BLOCK_LADDER || blk_climb.type  == BLOCK_VINE
 		                  || blk_climb2.type == BLOCK_LADDER || blk_climb2.type == BLOCK_VINE);
-		if(player->y != 0) {
-			server_world_get_block(PWORLD(s, i), player->x-1, player->y-1, player->z, &blk);
-			if(blk.type == BLOCK_LAVA_STILL || blk.type == BLOCK_LAVA_FLOW) in_lava = true;
+		/* Lava at the legs: check both body blocks (feet and the one above),
+		 * with floor() like the eye test above -- the old x-1 / int cast hit
+		 * the wrong block (off by one, wrong at negative coordinates). */
+		for(int by = feet_y; by <= feet_y + 1; by++) {
+			struct block_data blk_body = {.type = BLOCK_AIR};
+			server_world_get_block(PWORLD(s, i), bx, by, bz, &blk_body);
+			if(blk_body.type == BLOCK_LAVA_STILL || blk_body.type == BLOCK_LAVA_FLOW)
+				in_lava = true;
 		}
 
 		// landing check first, before fall_distance gets reset
 		bool falling = player->vel_y < -0.079f;
 		if(player->old_vel_y < -0.079f && player->vel_y >= -0.079f) {
-			struct block_data blk_below;
-			server_world_get_block(PWORLD(s, i), player->x-1, player->y-1, player->z, &blk_below);
+			struct block_data blk_below = {.type = BLOCK_AIR};
+			server_world_get_block(PWORLD(s, i), bx, feet_y, bz, &blk_below);
 			bool landed_in_water = in_water
 				|| blk_below.type == BLOCK_WATER_STILL
 				|| blk_below.type == BLOCK_WATER_FLOW;
@@ -4028,22 +4054,29 @@ unload_done: ;
 	bool in_lava = (blk.type == BLOCK_LAVA_STILL || blk.type == BLOCK_LAVA_FLOW)
 		|| s->player.y <= WORLD_FALL_BOUNDARY_Y;
 	int feet_y = (int)floor(s->player.y - 1.62);
+	w_coord_t bx = (w_coord_t)floor(s->player.x);
+	w_coord_t bz = (w_coord_t)floor(s->player.z);
 	struct block_data blk_climb = {.type = BLOCK_AIR};
 	struct block_data blk_climb2 = {.type = BLOCK_AIR};
-	server_world_get_block(AWORLD(s), s->player.x, feet_y,     s->player.z, &blk_climb);
-	server_world_get_block(AWORLD(s), s->player.x, feet_y + 1, s->player.z, &blk_climb2);
+	server_world_get_block(AWORLD(s), bx, feet_y,     bz, &blk_climb);
+	server_world_get_block(AWORLD(s), bx, feet_y + 1, bz, &blk_climb2);
 	bool on_climbable = (blk_climb.type  == BLOCK_LADDER || blk_climb.type  == BLOCK_VINE
 	                  || blk_climb2.type == BLOCK_LADDER || blk_climb2.type == BLOCK_VINE);
-	if(s->player.y != 0) {
-		server_world_get_block(AWORLD(s), s->player.x-1, s->player.y-1, s->player.z, &blk);
-		if(blk.type == BLOCK_LAVA_STILL || blk.type == BLOCK_LAVA_FLOW) in_lava = true;
+	/* Lava at the legs: check both body blocks (feet and the one above),
+	 * with floor() like the eye test above -- the old x-1 / int cast hit
+	 * the wrong block (off by one, wrong at negative coordinates). */
+	for(int by = feet_y; by <= feet_y + 1; by++) {
+		struct block_data blk_body = {.type = BLOCK_AIR};
+		server_world_get_block(AWORLD(s), bx, by, bz, &blk_body);
+		if(blk_body.type == BLOCK_LAVA_STILL || blk_body.type == BLOCK_LAVA_FLOW)
+			in_lava = true;
 	}
 
 	// landing check first, before fall_distance gets reset
 	bool falling = s->player.vel_y < -0.079f;
 	if(s->player.old_vel_y < -0.079f && s->player.vel_y >= -0.079f) {
-		struct block_data blk_below;
-		server_world_get_block(AWORLD(s), s->player.x-1, s->player.y-1, s->player.z, &blk_below);
+		struct block_data blk_below = {.type = BLOCK_AIR};
+		server_world_get_block(AWORLD(s), bx, feet_y, bz, &blk_below);
 		bool landed_in_water = in_water
 			|| blk_below.type == BLOCK_WATER_STILL
 			|| blk_below.type == BLOCK_WATER_FLOW;
