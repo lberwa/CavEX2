@@ -226,7 +226,7 @@
 
 * ~~creeper spawn on day~~
 
-* you can't break stairs with an ax faster
+* ~~you can't break stairs with an ax faster~~
 
 * ~~tools can't take damage~~
 
