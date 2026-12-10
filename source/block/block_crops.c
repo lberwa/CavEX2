@@ -89,6 +89,22 @@ static void onRandomTick(struct server_local* s, struct block_info* blk) {
     }
 }
 
+
+static bool crops_have_support(struct server_local* s, struct block_info* this) {
+	struct block_data below;
+	if(!server_world_get_block(AWORLD(s), this->x, this->y - 1, this->z, &below))
+		return false;
+	return below.type == BLOCK_FARMLAND;
+}
+
+static void onNeighbourBlockChange(struct server_local* s, struct block_info* info) {
+	if(crops_have_support(s, info)) return;
+
+	server_world_set_block(s, info->x, info->y, info->z,
+						   (struct block_data) {.type = BLOCK_AIR});
+	server_local_spawn_block_drops(s, info);
+}
+
 struct block block_crops = {
 	.name = "Crops",
 	.getSideMask = getSideMask,
@@ -98,6 +114,7 @@ struct block block_crops = {
 	.getDroppedItem = getDroppedItem,
 	.onRandomTick = onRandomTick,
 	.onRightClick = NULL,
+	.onNeighbourBlockChange = onNeighbourBlockChange,
 	.transparent = false,
 	.renderBlock = render_block_crops,
 	.renderBlockAlways = NULL,

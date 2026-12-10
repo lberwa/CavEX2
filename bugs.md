@@ -222,7 +222,7 @@
 
 * shadow bugs on the wii
 
-* the farmland should become to water-farmland if is water in the near
+* ~~the farmland should become to water-farmland if is water in the near~~
 
 * ~~creeper spawn on day~~
 

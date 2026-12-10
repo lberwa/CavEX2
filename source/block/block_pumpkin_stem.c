@@ -144,6 +144,7 @@ static void onRandomTick(struct server_local* s, struct block_info* this) {
 	if(!stem_has_support(s, this)) {
 		server_world_set_block(s, this->x, this->y, this->z,
 							   (struct block_data) {.type = BLOCK_AIR});
+		server_local_spawn_block_drops(s, this);
 		return;
 	}
 	if(!server_world_get_block(AWORLD(s), this->x, this->y + 1, this->z, &above))
@@ -185,6 +186,7 @@ static void onNeighbourBlockChange(struct server_local* s, struct block_info* in
 		if(!server_world_get_block(AWORLD(s), info->x, info->y, info->z, &stem_block))
 			return;
 
+		// set direction to the pumpkin
 		if(pumpkin_stem_is_attached(stem_block.metadata)) {
 			if(!stem_has_stored_pumpkin(s, info)) {
 				stem_block.metadata = PUMPKIN_STEM_STAGE_MAX;
@@ -196,6 +198,7 @@ static void onNeighbourBlockChange(struct server_local* s, struct block_info* in
 
 	server_world_set_block(s, info->x, info->y, info->z,
 						   (struct block_data) {.type = BLOCK_AIR});
+	server_local_spawn_block_drops(s, info);
 }
 
 struct block block_pumpkin_stem = {
