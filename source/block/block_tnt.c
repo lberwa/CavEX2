@@ -40,7 +40,6 @@
 #define TNT_POWER 4.0f	  // blast radius 4 looks to be right, but crashes the game
 /* Block metadata has only four bits.  Thirteen four-tick steps give the
  * 52-tick duration of random/fuse.wav (about 2.6 seconds at 20 TPS). */
-#define TNT_FUSE_STEPS 13
 #define TNT_FUSE_STEP_TICKS 4
 #define NUM_RAYS 1000	// amount of rays cast for an explosion 1000 is pretty heavy.. 300 maybe too weak.
 #define STEP_SIZE 0.25f
@@ -100,10 +99,11 @@ void tnt_explode(struct server_local* s,
 
 static void onWorldTick(struct server_local* s, struct block_info* info) {
     uint8_t fuse = info->block->metadata;
+	// if fuse is 0, the TNT don't fuse
     if (fuse == 0) {
         if (block_redstone_is_powered(s, info->x, info->y, info->z)) {
             server_world_set_block(s, info->x, info->y, info->z,
-				(struct block_data){ .type = BLOCK_TNT, .metadata = TNT_FUSE_STEPS });
+				(struct block_data){ .type = BLOCK_TNT, .metadata = TNT_FUSE_STEPS }); // set fuse
             sound_play_at(pcm_fuse, info->x + 0.5f, info->y + 0.5f,
                           info->z + 0.5f);
         }
@@ -119,9 +119,10 @@ static void onWorldTick(struct server_local* s, struct block_info* info) {
         return;
 
     if (fuse > 1) {
-        info->block->metadata--;
+        info->block->metadata--; // fuse --
         server_world_set_block(s, info->x, info->y, info->z, *info->block);
     } else {
+		// explode
         server_world_set_block(s, info->x, info->y, info->z,
             (struct block_data){ .type = BLOCK_AIR, .metadata = 0, .sky_light = 0, .torch_light = 15 });
         tnt_explode(s, info->x, info->y, info->z, TNT_POWER);
@@ -157,16 +158,27 @@ static uint16_t getTextureIndex(struct block_info* this, enum side side) {
 	}
 }
 
-#if 0
 static void onRightClick(struct server_local* s, struct item_data* it,
 						 struct block_info* where, struct block_info* on,
-						 enum side on_side) {
-	if (on->block->type == BLOCK_TNT && on->block->metadata == 0) {
-		server_world_set_block(s, on->x, on->y, on->z,
-                (struct block_data){ .type = BLOCK_TNT, .metadata = TNT_FUSE_STEPS });
+						 enum side on_side) 
+{	// if tnt and don't fuse
+	if (on->block->type == BLOCK_TNT && on->block->metadata == 0) 
+	{
+		// if flint and steel
+		if (it->id == ITEM_FLINT_STEEL) 
+		{
+			server_world_set_block(s, on->x, on->y, on->z,
+            					    (struct block_data){ .type = BLOCK_TNT, .metadata = TNT_FUSE_STEPS });
+        	sound_play_at(pcm_fuse, on->x + 0.5f, on->y + 0.5f,
+                    	  on->z + 0.5f);
+			return;
+		}
+	}
+
+	if(it && items[it->id] && items[it->id]->onItemPlace) {
+        place_block = true;
 	}
 }
-#endif
 
 static bool onItemPlace(struct server_local* s, struct item_data* it,
 							struct block_info* where, struct block_info* on,
@@ -201,7 +213,7 @@ struct block block_tnt = {
 	.getDroppedItem = block_drop_default,
 	.onRandomTick = NULL,
 	.onWorldTick = onWorldTick,
-	.onRightClick = NULL,
+	.onRightClick = onRightClick,
 	.transparent = false,
 	.renderBlock = render_block_full,
 	.renderBlockAlways = NULL,

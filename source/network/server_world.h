@@ -26,6 +26,8 @@
 
 #include "region_archive.h"
 
+#define TNT_FUSE_STEPS 13
+
 struct server_chunk {
 	uint8_t* ids;
 	uint8_t* metadata;

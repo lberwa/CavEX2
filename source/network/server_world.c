@@ -9758,7 +9758,7 @@ void server_world_random_tick(struct server_world* w, struct random_gen* g,
  * EXPLOSION_DAMAGE_FACTOR times the victim's maximum health, so anyone very
  * close loses all of their health (a player: all hearts). Walls do not shield
  * anyone. */
-#define EXPLOSION_DAMAGE_RADIUS_FACTOR 2.0f
+#define EXPLOSION_DAMAGE_RADIUS_FACTOR 1.1f
 #define EXPLOSION_DAMAGE_FACTOR 1.5f
 #define EXPLOSION_MOB_MAX_HEALTH 20
 #define EXPLOSION_PLAYER_EYE_HEIGHT 1.62f
@@ -9877,10 +9877,18 @@ void server_world_explode(struct server_local *s, vec3 center, float power) {
             if (!server_world_get_block(AWORLD(s), bx, by, bz, &blk))
                 break;
 
-            if (blk.type == 0 || blk.type == BLOCK_BEDROCK) {
+            if (blk.type == 0 || blk.type == BLOCK_BEDROCK 
+							  || blk.type == BLOCK_OBSIDIAN) {
                 rem -= EXPLOSION_STEP;
                 continue;
-            }
+            } else
+			if (blk.type == BLOCK_TNT) {
+				if (blk.metadata == 0)
+					server_world_set_block(s, bx, by, bz,
+						(struct block_data){ .type = BLOCK_TNT, .metadata = TNT_FUSE_STEPS });
+				rem -= EXPLOSION_STEP;
+				continue;
+			}
 
             float hardness = blocks[blk.type]->digging.hardness;
             if ((rem / power) > (rand()/(float)RAND_MAX)) {
