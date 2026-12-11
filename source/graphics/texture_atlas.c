@@ -31,10 +31,6 @@
 #include "../platform/texture.h"
 #include "texture_atlas.h"
 
-/* Diagnose-SD-Log fuer den Texture-Atlas-Crash (per -DTEX_ATLAS_SDLOG). Schreibt
-   synchron nach sd:/texatlaslog.txt (fopen/fclose je Zeile -> jede geloggte Zeile
-   ist garantiert auf der Karte, bevor die naechste Operation crashen kann). Die
-   letzte Zeile der Datei zeigt damit die Entry, bei der es gestorben ist. */
 #if defined(PLATFORM_WII) && defined(TEX_ATLAS_SDLOG)
 #include <stdarg.h>
 static void tex_atlas_log(const char* fmt, ...) {

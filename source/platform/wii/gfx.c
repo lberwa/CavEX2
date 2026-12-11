@@ -277,7 +277,6 @@ void gfx_setup() {
    wird die GX-Pipeline auf CavEX' FIFO zurueckgesetzt und neu konfiguriert
    (wie in gfx_setup, aber OHNE VIDEO_Init/Framebuffer-Alloc/MQ/tex_init --
    die sind einmalig und bleiben gueltig). */
-extern void sdlog(const char *msg);
 
 void gfx_wii_restore(void) {
 	/* Frame-Pipeline auf definierten Zustand zuruecksetzen. Nach Pythons

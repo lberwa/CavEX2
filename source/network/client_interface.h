@@ -32,6 +32,7 @@ enum client_rpc_type {
 	CRPC_CHUNK,
 	CRPC_UNLOAD_CHUNK,
 	CRPC_INVENTORY_SLOT,
+	CRPC_SET_SNEAK,
 	CRPC_PLAYER_POS,
 	CRPC_TIME_SET,
 	CRPC_WORLD_RESET,
@@ -99,6 +100,7 @@ struct client_rpc {
 			vec2 rotation;
 			enum world_dim dimension;
 			bool teleport; /* true nur bei Dimensions-Wechsel */
+			bool sneak;
 		} player_pos;
 		uint64_t time_set;
 		struct {

@@ -216,10 +216,6 @@
 
 * may load ogg files insead of pcm/wav 
 
-* if player 2 goes into the nether portal he can't go out of the loading screen while player 1 doesn't go to the nether portal too ??
-
-* if you go throw the portal, and you wait 5 sekonds you go again to the world                                                     ??
-
 * shadow bugs on the wii
 
 * ~~the farmland should become to water-farmland if is water in the near~~

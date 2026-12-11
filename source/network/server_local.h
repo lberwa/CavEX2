@@ -159,6 +159,7 @@ struct server_player {
 	double x, y, z;
 	float rx, ry;
 	enum world_dim dimension;
+	bool sneak;
 	bool has_pos;
 	bool finished_loading;
 	struct inventory inventory;

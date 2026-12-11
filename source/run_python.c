@@ -165,7 +165,6 @@ static void set_main_global(const char *name, PyObject *value /* stolen */) {
 
    Voraussetzung: die Stdlib (runpy + Abhaengigkeiten) muss unter den
    Py_Init_Custom-Pfaden liegen (usb:/python bzw. sd:/python). */
-extern void sdlog(const char *msg);
 extern volatile bool g_python_running; /* Trace-Thread darf waehrenddessen kein FAT anfassen */
 
 void cavex_run_python_file(const char *path, const char *arg) {

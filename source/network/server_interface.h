@@ -73,6 +73,7 @@ struct server_rpc {
 			float vel_y;
 			bool sprinting;
 			bool flying;
+			bool sneak;
 		} player_pos;
 		struct {
 			// Server-authoritative boat control, sent each tick by the riding

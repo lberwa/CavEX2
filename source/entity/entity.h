@@ -84,6 +84,7 @@ struct entity {
 	vec2 orient;
 	vec2 orient_old;
 	bool on_ground;
+	bool sneak;
 
 	vec3 network_pos;
 

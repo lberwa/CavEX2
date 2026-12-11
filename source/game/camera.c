@@ -274,7 +274,7 @@ void camera_update_viewport(struct camera* c, bool in_water_or_lava, float aspec
 
 	vec3 _fwd = {sinf(c->rx) * sinf(c->ry), cosf(c->ry),
 	             cosf(c->rx) * sinf(c->ry)};
-	glm_lookat((vec3) {c->x, c->y, c->z},
+	glm_lookat((vec3) {c->x, c->y /*- (gstate.local_player && gstate.local_player->sneak ? 10.0F : 0.0F)*/, c->z},
 			   (vec3) {c->x + _fwd[0], c->y + _fwd[1], c->z + _fwd[2]},
 			   (vec3) {0, 1, 0}, c->view);
 	/* View-Bob als View-Space-Post-Transform: T_bob * V.

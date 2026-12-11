@@ -22,27 +22,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <direct.h>
-#include <sys/stat.h>
-#define CAVEX_MKDIR(path, mode) _mkdir(path)
-#define CAVEX_STAT _stat
-#define CAVEX_STAT_STRUCT struct _stat
-#define CAVEX_ISDIR(mode) (((mode) & _S_IFMT) == _S_IFDIR)
-#else
-#include <sys/stat.h>
-#define CAVEX_MKDIR(path, mode) mkdir(path, mode)
-#define CAVEX_STAT stat
-#define CAVEX_STAT_STRUCT struct stat
-#define CAVEX_ISDIR(mode) S_ISDIR(mode)
-#endif
 #include <signal.h>
 #include <time.h>
 
-#if 1
-#define CAVEX_DEBUG_PRINTF(...) printf(__VA_ARGS__)
+#ifdef _WIN32
+  #include <direct.h>
+  #include <sys/stat.h>
+  #define CAVEX_MKDIR(path, mode) _mkdir(path)
+  #define CAVEX_STAT _stat
+  #define CAVEX_STAT_STRUCT struct _stat
+  #define CAVEX_ISDIR(mode) (((mode) & _S_IFMT) == _S_IFDIR)
+
 #else
-#define CAVEX_DEBUG_PRINTF(...) ((void)0)
+  #include <sys/stat.h>
+  #define CAVEX_MKDIR(path, mode) mkdir(path, mode)
+  #define CAVEX_STAT stat
+  #define CAVEX_STAT_STRUCT struct stat
+  #define CAVEX_ISDIR(mode) S_ISDIR(mode)
+#endif
+
+#ifdef PLATFORM_PC
+  #include "platform/pc/pc_input.h"
 #endif
 
 #ifdef PLATFORM_WII
@@ -51,13 +51,6 @@
 	#include <ogc/usb.h>
 	#include <network.h>
 	#include <unistd.h>
-	/* NICHT __ppc_excpt_buf/__ppc_excpt_table hier definieren! Das sind
-	   libogc-reservierte Symbole, die das Linkerskript (libogc_common.ld) auf
-	   feste Low-Memory-Adressen (0x800000d0 / 0x80003000) legt. Eine eigene
-	   Definition hier ueberschreibt diese via PROVIDE_HIDDEN und verschiebt die
-	   Exception-Vektor-Tabelle ins BSS -> libogcs Exception-Dispatch nutzt dann
-	   eine kaputte Tabelle -> Crash ganz frueh im Boot (nur in grossen Projekten
-	   sichtbar, da die Symbole dort hoch im BSS landen). */
 #endif
 
 #include "item/recipe.h"
@@ -70,7 +63,6 @@
 #include "graphics/gui_util.h"
 #include "graphics/gfx_settings.h"
 #include "graphics/render_entity.h"
-//#include "graphics/render_monster.h"
 #include "item/recipe.h"
 #include "network/client_interface.h"
 #include "network/server_interface.h"
@@ -87,24 +79,22 @@
 #include "cglm/cglm.h"
 #include "lodepng/lodepng.h"
 
-#ifdef CAMERA_DEBUG
-#define CAMERA_DBG_PRINTF(...) CAVEX_DEBUG_PRINTF(__VA_ARGS__)
+#if 1
+  #define CAVEX_DEBUG_PRINTF(...) printf(__VA_ARGS__)
 #else
-#define CAMERA_DBG_PRINTF(...) ((void)0)
+  #define CAVEX_DEBUG_PRINTF(...) ((void)0)
+#endif
+
+#ifdef CAMERA_DEBUG
+  #define CAMERA_DBG_PRINTF(...) CAVEX_DEBUG_PRINTF(__VA_ARGS__)
+#else
+  #define CAMERA_DBG_PRINTF(...) ((void)0)
 #endif
 
 #define LAVA_ALPHA 0xFF
 #define WATER_ALPHA 0x80
 
-/* Checkpoint/Trace-System (FAT-sicher).
-   - Hauptschleife/Python schreiben Checkpoints in einen RAM-Ringpuffer (nur
-     Pointer-Stores -> kein SD-Zugriff, veraendert das Timing kaum, versteckt
-     also keinen Heisenbug und kollidiert nicht mit Pythons FAT-Zugriffen).
-   - Ein Hintergrund-Thread flusht den Puffer nach sd:/cptrace.txt, aber NUR
-     wenn Python gerade NICHT laeuft (g_python_running == false) -> kein
-     FAT-Deadlock mit runpy.
-   - Beim Freeze in der CavEX-Schleife (Python schon zurueck) flusht der Thread
-     bis zum letzten erreichten Checkpoint -> letzte Zeile = Freeze-Ort. */
+
 bool g_sdtrace = false;
 volatile bool g_python_running = false;
 volatile const char *g_cp = "init";
@@ -128,6 +118,7 @@ static void make_dirs(const char* path) {
 	CAVEX_MKDIR(tmp, 0755);
 }
 
+// todo: mv this functions
 static void panorama_capture_apply_camera(struct camera* cam) {
 	static const vec3 dirs[6] = {
 		{ 0.0F,  0.0F, -1.0F},
@@ -254,84 +245,13 @@ static void panorama_capture_save_face(void) {
 		gstate.panorama_capture.active = false;
 }
 
-#if defined(PLATFORM_WII) && defined(CP_TRACE)
-#include "platform/thread.h"
-#define CP_BUF 1024
-static const char *g_cp_buf[CP_BUF];
-static volatile int g_cp_widx = 0; /* naechster Schreibindex (nur main) */
-static struct thread g_cp_thread;
-#endif
-
-void sdlog(const char *msg) {
-	g_cp = msg; /* billig */
-#if defined(PLATFORM_WII) && defined(CP_TRACE)
-	if(g_sdtrace) { /* erst ab Server-Druck puffern */
-		int i = g_cp_widx;
-		g_cp_buf[i % CP_BUF] = msg;
-		g_cp_widx = i + 1;
-	}
-#endif
-#if defined(PLATFORM_WII) && defined(SD_LOG)
-#if 0
-	if(g_sdtrace) {
-		FILE *f = fopen("sd:/cavexlog.txt", "a");
-		if(f) {
-			fputs(msg, f);
-			fputc('\n', f);
-			fclose(f);
-		}
-	}
-#endif
-#endif
-}
-
-#if defined(PLATFORM_WII) && defined(CP_TRACE)
-static void cp_write(const char *m) {
-	(void)m;
-#if 0
-	FILE *f = fopen("sd:/cptrace.txt", "a");
-	if(f) {
-		fputs(m, f);
-		fputc('\n', f);
-		fclose(f);
-	}
-#endif
-}
-static void *cp_logger(void *arg) {
-	(void)arg;
-	int ridx = 0;
-	cp_write("=== logger up ==="); /* Beweis: Thread laeuft (FAT hier frei) */
-	while(1) {
-		/* durchgehend flushen (libfat serialisiert; kein Gate mehr) */
-		if(ridx < g_cp_widx) {
-#if 0
-			FILE *f = fopen("sd:/cptrace.txt", "a");
-			if(f) {
-				while(ridx < g_cp_widx) {
-					const char *m = g_cp_buf[ridx % CP_BUF];
-					fputs(m ? m : "(null)", f);
-					fputc('\n', f);
-					ridx++;
-				}
-				fclose(f);
-			}
-#else
-			ridx = g_cp_widx;
-#endif
-		}
-		thread_msleep(16);
-	}
-	return NULL;
-}
-#endif
-
 #ifdef PLATFORM_WII
 static void *xfb2 = NULL;
 
 static void *net_thread(void *arg) {
     int ret = net_init();
     if (ret >= 0)
-        *((int*)arg) = 1;   // net_ready setzen
+        *((int*)arg) = 1;   // set net_ready 
     return NULL;
 }
 
@@ -340,28 +260,9 @@ void* framebuffer3;
 #endif
 
 #ifdef PLATFORM_WII
-#include <malloc.h>
-#include <ogc/system.h>
-#ifdef NDEBUG
-	// ram checken
-	#include <stdio.h>
-	#include <ogc/lwp_heap.h>
-
-
-	extern void* __Arena1Lo;
-	extern void* __Arena1Hi;
-	extern void* __Arena2Lo;
-	extern void* __Arena2Hi;
-#endif
-
-#ifdef NET_DEBUG
+  #ifdef NET_DEBUG
 bool debugsendfirst = false;
-#endif
-#endif
-
-#ifdef PLATFORM_PC
-#include <signal.h>
-#include "platform/pc/pc_input.h"
+  #endif
 #endif
 
 #ifdef SPLITSCREEN
@@ -404,14 +305,6 @@ static void splitscreen_viewport_rect(int player_index, int player_count,
 #endif
 
 #ifdef PLATFORM_PC // find out which path it is
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-
-#include <stdio.h>
-#include <string.h>
 
 int load_config(void) {
     char config_path[512];
@@ -486,16 +379,6 @@ static bool main_held_waterlily(void) {
 }
 
 #ifdef PLATFORM_WII
-/* USB-Massenspeicher braucht nach USB_Initialize() eine Weile (Enumeration,
-   Anlaufen der Platte). libogcs __io_usbstorage.isInserted() fragt die
-   Geraeteliste aber nur EINMAL ab -- ruft man fatInitDefault() direkt beim
-   Start auf, ist die Platte noch nicht da und "usb:" wird nie gemountet.
-   Deshalb hier vorher (bis USB_WAIT_MS) auf ein Massenspeicher-Geraet warten;
-   ohne angeschlossenes Geraet kostet das genau diese Zeit.
-   -DUSB_WAIT_MS=0 schaltet das ab.
-   Ist argv[0] gesetzt, wird nur gewartet, wenn dort "usb:" vorkommt (Start von
-   der USB-Platte); sonst (z.B. Start von SD) entfaellt die Wartezeit. Ist
-   argv[0] nicht gesetzt, wird wie bisher gewartet. */
 #ifndef USB_WAIT_MS
 #define USB_WAIT_MS 2000
 #endif
@@ -535,6 +418,17 @@ static void usb_wait_for_storage(int argc, char** argv) {
 #endif
 }
 #endif /* PLATFORM_WII */
+
+static void hitch_start(ptime_t* time) {
+	*time = time_get();
+}
+
+static void hitch_end(float* prof_tick_ms, ptime_t time_before) {
+	const float hitch_tick_ms = time_diff_s(time_before, time_get()) * 1000.0f;
+	*prof_tick_ms = *prof_tick_ms * 0.9f + hitch_tick_ms * 0.1f;
+}
+
+
 
 
 
@@ -742,8 +636,8 @@ int main(int argc, char **argv)
 #endif
 
 	while(!gstate.quit) { // |-------------------| main loop |-------------------|
-		#ifdef PLATFORM_WII
-		#ifdef NET_DEBUG
+#ifdef PLATFORM_WII // network
+	#ifdef NET_DEBUG
 		if (gstate.network)
 		{
 			if (!debugsendfirst) {
@@ -751,52 +645,37 @@ int main(int argc, char **argv)
 				debugsendfirst = true;
 			}
 		}
-		#endif /*NET_DEBUG*/
+	#endif /*NET_DEBUG*/
 
 		if (net_ready)
 			gstate.network = true;
 		else
 			gstate.network = false;
-
-		#ifdef RUN_PY_SELFTEST
-		/* Einmaliger CPython-Selbsttest, sobald Netzwerk oben ist (damit die
-		   Logs per debug_send am PC ankommen). Zeigt, ob libpython in CavEX
-		   startet oder wo es haengt.
-		   Getrennt von WITH_PYTHON: so bleibt libpython GELINKT, wird aber nur
-		   ausgefuehrt, wenn RUN_PY_SELFTEST gesetzt ist (Diagnose: linken vs.
-		   ausfuehren). */
-		{
-			extern void cavex_python_selftest(void);
-			static bool py_selftest_done = false;
-			if(!py_selftest_done && gstate.network) {
-				py_selftest_done = true;
-				cavex_python_selftest();
-			}
-		}
-		#endif /*RUN_PY_SELFTEST*/
-		#endif /*PLATFORM_WII*/
-
-		#ifdef PLATFORM_PC
+#endif /*PLATFORM_WII*/
+#ifdef PLATFORM_PC
 		//if conected //		TODO
 		gstate.network = true;
-		#endif /*PLATFORM_PC*/
+#endif /*PLATFORM_PC*/
+
+
 
 		ptime_t this_frame = time_get();
 		gstate.stats.dt = time_diff_s(last_frame, this_frame);
 		gstate.stats.fps = 1.0F / gstate.stats.dt;
 		last_frame = this_frame;
+		
+		ptime_t _prof_tick0;
 		float hitch_clin_ms = 0.0f;
 		float hitch_tick_ms = 0.0f;
+		float hitch_finish_ms = 0.0f;
+		float hitch_render_ms = 0.0f;
+		float hitch_gui_ms = 0.0f;
 #ifdef PLATFORM_PC
 		float hitch_world_prep_ms = 0.0f;
 		float hitch_light_ms = 0.0f;
 		float hitch_build_ms = 0.0f;
 		float hitch_screen_ms = 0.0f;
 		float hitch_flip_ms = 0.0f;
-#endif
-		float hitch_render_ms = 0.0f;
-		float hitch_gui_ms = 0.0f;
-#ifdef PLATFORM_PC
 		float hitch_gui_screen_ms = 0.0f;
 		float hitch_gui_split_ms = 0.0f;
 		float hitch_gui_screenshot_ms = 0.0f;
@@ -804,69 +683,46 @@ int main(int argc, char **argv)
 		float hitch_sound_ms = 0.0f;
 		float hitch_input_ms = 0.0f;
 #endif
-		float hitch_finish_ms = 0.0f;
+		
 
 		if(gstate.paused) {
-			/* Freeze the world clock while paused: advance world_time_start in
-			 * lock-step with real time so "elapsed since start" stays constant.
-			 * Without this the interpolated/displayed time keeps running during
-			 * pause and then snaps backwards when the server resends the (frozen)
-			 * time on unpause -- the time appeared to run backwards. */
 			gstate.world_time_start = time_add_ms(
 				gstate.world_time_start, (int)(gstate.stats.dt * 1000.0F));
 		}
+		if(!gstate.paused) 
+			daytime
+				= (float)(
+					(
+						gstate.world_time
+					 	+ time_diff_ms(gstate.world_time_start, this_frame)
+						/ DAY_TICK_MS
+					)
+						% DAY_LENGTH_TICKS
+				) / (float)DAY_LENGTH_TICKS;
 
-		if(!gstate.paused) daytime
-			= (float)((gstate.world_time
-					 + time_diff_ms(gstate.world_time_start, this_frame)
-						 / DAY_TICK_MS)
-						% DAY_LENGTH_TICKS)
-			/ (float)DAY_LENGTH_TICKS;
-
-			ptime_t _prof_t0 = time_get();
+			// stop time befor clin_update() starts
+			hitch_start(&_prof_tick0);
+			
 			clin_update();
-			hitch_clin_ms = time_diff_s(_prof_t0, time_get()) * 1000.0f;
-			gstate.stats.prof_clin_ms = gstate.stats.prof_clin_ms * 0.9f
-				+ hitch_clin_ms * 0.1f;
-
-#ifdef TEST_MULTIPLAYER_INPUT
-#ifdef PLATFORM_PC
-#ifdef SPLITSCREEN
-			// Debug: verify splitscreen player pointers stay distinct and stable.
-			static ptime_t last_lp_dbg;
-			ptime_t now_lp_dbg = time_get();
-			if(time_diff_ms(last_lp_dbg, now_lp_dbg) >= 1000) {
-				struct entity* p0 = gstate.local_players[0];
-				struct entity* p1 = gstate.local_players[1];
-				CAVEX_DEBUG_PRINTF("[splitscreen] p0=%p id=%u pidx=%d | p1=%p id=%u pidx=%d | same_ptr=%d\n",
-					   (void*)p0,
-					   p0 ? (unsigned)p0->id : 0u,
-					   p0 ? p0->data.local_player.player_index : -1,
-					   (void*)p1,
-					   p1 ? (unsigned)p1->id : 0u,
-					   p1 ? p1->data.local_player.player_index : -1,
-					   (p0 && p1 && p0 == p1) ? 1 : 0);
-				last_lp_dbg = now_lp_dbg;
-			}
-#endif
-#endif
-#endif
-
+			
+			// stop time after clin_update() was started
+			hitch_end(&gstate.stats.prof_clin_ms, _prof_tick0);
 			tick_delta = time_diff_s(last_tick, time_get()) / 0.05F;
 
 		{
-			ptime_t _prof_tick0 = time_get();
+			ptime_t _prof_tick0;
+			hitch_start(&_prof_tick0);
+
 			while(tick_delta >= 1.0F) {
-				last_tick = time_add_ms(last_tick, 50);
+				last_tick = time_add_ms(last_tick, 50); // hitch
 				tick_delta -= 1.0F;
+
 				if(!gstate.paused) {
 					particle_update();
 					entities_client_tick(gstate.entities);
 				}
 			}
-			hitch_tick_ms = time_diff_s(_prof_tick0, time_get()) * 1000.0f;
-			gstate.stats.prof_tick_ms = gstate.stats.prof_tick_ms * 0.9f
-				+ hitch_tick_ms * 0.1f;
+			hitch_end(&gstate.stats.prof_tick_ms, _prof_tick0);
 		}
 
 		render_world
@@ -1091,50 +947,67 @@ int main(int argc, char **argv)
 		 * world_pre_render wird erst im Render-Loop aufgerufen. Bis dahin kann
 		 * die ilist Zeiger auf freigegene Chunks enthalten (z.B. nach retire
 		 * wenn kein Spieler mehr in dieser Dimension ist). */
-		#ifdef PLATFORM_PC
+	#ifdef PLATFORM_PC
 		ptime_t _prof_world_prep0 = time_get();
-		#endif
+	#endif
+
 		world_pre_render_clear(&gstate.world);
-		#ifdef PLATFORM_PC
+
+	#ifdef PLATFORM_PC
 		ptime_t _prof_light0 = time_get();
-		#endif
+	#endif
+
 		world_update_lighting(&gstate.world);
-		#ifdef PLATFORM_PC
+
+	#ifdef PLATFORM_PC
 		hitch_light_ms += time_diff_s(_prof_light0, time_get()) * 1000.0f;
 		ptime_t _prof_build0 = time_get();
-		#endif
+	#endif
+
 		world_build_chunks(&gstate.world, CHUNK_MESHER_QLENGTH);
-		#ifdef PLATFORM_PC
+
+	#ifdef PLATFORM_PC
 		hitch_build_ms += time_diff_s(_prof_build0, time_get()) * 1000.0f;
-		#endif
+	#endif
+
 		if(_has_nether) {
 			world_pre_render_clear(&gstate.world_nether);
-			#ifdef PLATFORM_PC
+
+	#ifdef PLATFORM_PC
 			_prof_light0 = time_get();
-			#endif
+	#endif
+
 			world_update_lighting(&gstate.world_nether);
-			#ifdef PLATFORM_PC
+
+	#ifdef PLATFORM_PC
 			hitch_light_ms += time_diff_s(_prof_light0, time_get()) * 1000.0f;
 			_prof_build0 = time_get();
-			#endif
-			world_build_chunks(&gstate.world_nether, CHUNK_MESHER_QLENGTH);
-			#ifdef PLATFORM_PC
-			hitch_build_ms += time_diff_s(_prof_build0, time_get()) * 1000.0f;
-			#endif
-		}
-		#ifdef PLATFORM_PC
-		hitch_world_prep_ms = time_diff_s(_prof_world_prep0, time_get()) * 1000.0f;
-		#endif
+	#endif
 
-		#ifdef PLATFORM_PC
+			world_build_chunks(&gstate.world_nether, CHUNK_MESHER_QLENGTH);
+			
+	#ifdef PLATFORM_PC
+			hitch_build_ms += time_diff_s(_prof_build0, time_get()) * 1000.0f;
+	#endif
+
+		}
+
+	#ifdef PLATFORM_PC
+		hitch_world_prep_ms = time_diff_s(_prof_world_prep0, time_get()) * 1000.0f;
+	#endif
+
+	#ifdef PLATFORM_PC
 		ptime_t _prof_screen0 = time_get();
-		#endif
+	#endif
+
 		if(gstate.current_screen->update)
 			gstate.current_screen->update(gstate.current_screen,
 											gstate.stats.dt);
-		#ifdef PLATFORM_PC
+
+	#ifdef PLATFORM_PC
 		hitch_screen_ms = time_diff_s(_prof_screen0, time_get()) * 1000.0f;
-		#endif
+	#endif
+
 		cdbg_flush(); /* Debug-Nachrichten vom Server-Thread senden */
 
 		render_world
@@ -1156,13 +1029,16 @@ int main(int argc, char **argv)
 				+= (target - gstate.config.fog_distance) * k;
 		}
 
-		#ifdef PLATFORM_PC
+	#ifdef PLATFORM_PC
 		ptime_t _prof_flip0 = time_get();
-		#endif
+	#endif
+
 		gfx_flip_buffers(&gstate.stats.dt_gpu, &gstate.stats.dt_vsync);
-		#ifdef PLATFORM_PC
+		
+	#ifdef PLATFORM_PC
 		hitch_flip_ms = time_diff_s(_prof_flip0, time_get()) * 1000.0f;
-		#endif
+	#endif
+
 		ptime_t _prof_render0 = time_get();
 		bool rendered_2d = false;
 		if(!gstate.paused) {
@@ -1294,7 +1170,7 @@ int main(int argc, char **argv)
 						gfx_update_light(daytime_brightness(daytime),
 										 world_dimension_light(pw));
 
-#ifndef PLATFORM_PC
+#ifdef PLATFORM_WII
 						/* Wii: GX_SetCopyClear ist global und löscht beim
 						 * Frame-Ende das gesamte EFB mit der letzten gesetzten
 						 * Farbe (= Spieler 2). Daher füllen wir den Hintergrund
@@ -1323,7 +1199,7 @@ int main(int argc, char **argv)
 						}
 #endif
 
-						/* Sky-Box immer rendern: scissor-aware Quads setzen den
+					/* Sky-Box immer rendern: scissor-aware Quads setzen den
 					 * Hintergrund korrekt pro Spieler-Viewport. Im Nether
 					 * sind die Farben dunkelrot; Sonne/Sterne werden vom
 					 * Bedrock-Deckel und dem Nether-Nebel verdeckt. */
@@ -1647,188 +1523,35 @@ int main(int argc, char **argv)
 		gstate.stats.prof_gui_ms = gstate.stats.prof_gui_ms * 0.9f
 			+ hitch_gui_ms * 0.1f;
 
-		#ifdef PLATFORM_PC
+	#ifdef PLATFORM_PC
 		ptime_t _prof_sound0 = time_get();
-		#endif
+	#endif
+
 		sound_update();
-		#ifdef PLATFORM_PC
+
+	#ifdef PLATFORM_PC
 		hitch_sound_ms = time_diff_s(_prof_sound0, time_get()) * 1000.0f;
-		#endif
-		#ifdef PLATFORM_PC
+
 		ptime_t _prof_input0 = time_get();
-		#endif
+	#endif
+
 		input_poll();
-		#ifdef PLATFORM_PC
+
+	#ifdef PLATFORM_PC
 		hitch_input_ms = time_diff_s(_prof_input0, time_get()) * 1000.0f;
-		#endif
+	#endif
+
 		ptime_t _prof_finish0 = time_get();
 		gfx_finish(true);
 		hitch_finish_ms = time_diff_s(_prof_finish0, time_get()) * 1000.0f;
 		gstate.stats.prof_finish_ms = gstate.stats.prof_finish_ms * 0.9f
 			+ hitch_finish_ms * 0.1f;
-
-//--------------------------------------------------------------------
-	#if 0
-/*
-		u32 mem1_free = (u32)((u8*)__Arena1Hi - (u8*)__Arena1Lo);
-		u32 mem2_free = (u32)((u8*)__Arena2Hi - (u8*)__Arena2Lo);
-
-
-		char buf[128];
-		snprintf(buf, sizeof(buf),
-    	     "MEM1 total: %u KB\nMEM2 total: %u KB\n"
-	         "MEM1 free: %u KB\nMEM2 free: %u KB\n\n\n",
-        	 SYS_GetArena1Size()/1024,
-    	     SYS_GetArena2Size()/1024,
-	         mem1_free/1024,
-        		 mem2_free/1024);
-
-		debug_send(buf);
-		
-		debug_send("---new---\n");
-		struct mallinfo mi;
-    
-		char buffer[100]; // Puffer groß genug für eine Textzeile
-
-
-    // Abfrage der Speicherinformationen
-    mi = mallinfo();
-
-    // Formatieren und Drucken der ersten Zeile
-    snprintf(buffer, sizeof(buffer), "--- Wii RAM Status ---\n");
-    debug_send(buffer); // Ruft terminal_print für die erste Zeile auf
-
-    // Formatieren und Drucken der zweiten Zeile (Gesamt-Heap-Größe)
-    snprintf(buffer, sizeof(buffer), "Gesamt-Heap (Arena): %d KB\n", mi.arena / 1024);
-    debug_send(buffer); // Ruft terminal_print für die zweite Zeile auf
-
-    // Formatieren und Drucken der dritten Zeile (Belegter Speicher)
-    snprintf(buffer, sizeof(buffer), "Belegt (uordblks): %d KB\n", mi.uordblks / 1024);
-    debug_send(buffer); // Ruft terminal_print für die dritte Zeile auf
-    
-    // Formatieren und Drucken der vierten Zeile (Freier Speicher)
-    snprintf(buffer, sizeof(buffer), "Frei (fordblks): %d KB\n", mi.fordblks / 1024);
-    debug_send(buffer); // Ruft terminal_print für die vierte Zeile auf
-
-    // Eine Leerzeile hinzufügen
-    snprintf(buffer, sizeof(buffer), "\n");
-    debug_send(buffer);
-
-    // Beispiel einer Zuweisung, um den Effekt zu zeigen
-    void* big_block = malloc(5 * 1024 * 1024); // 5 MB reservieren
-    
-    if (big_block) {
-        mi = mallinfo(); // Speicher erneut abfragen nach malloc()
-        snprintf(buffer, sizeof(buffer), "Nach 5MB malloc():\n");
-        debug_send(buffer);
-
-        snprintf(buffer, sizeof(buffer), "Aktuell Frei: %d KB\n", mi.fordblks / 1024);
-        debug_send(buffer);
-        
-        free(big_block);
-    } else {
-        snprintf(buffer, sizeof(buffer), "Error: Could not allocate 5 MB.\n");
-        debug_send(buffer);
-    }
-	*/
-
-	// Arena Grenzen
-    u32 a1lo = (u32)SYS_GetArena1Lo();
-    u32 a1hi = (u32)SYS_GetArena1Hi();
-    u32 a2lo = (u32)SYS_GetArena2Lo();
-    u32 a2hi = (u32)SYS_GetArena2Hi();
-	char buf[256];
-
-    u32 a1_total = (a1hi > a1lo) ? (a1hi - a1lo) : 0;
-    u32 a2_total = (a2hi > a2lo) ? (a2hi - a2lo) : 0;
-
-    struct mallinfo mi = mallinfo();
-
-    // mallinfo.uordblks = total allocated bytes by malloc
-    // mallinfo.fordblks = total free bytes in malloc's internal free list
-    // Achtung: mallinfo bezieht sich auf den malloc-Heap, typischerweise Arena1 (oder wo dein malloc initialisiert wurde).
-    int malloc_used = mi.uordblks;
-    int malloc_free_internal = mi.fordblks;
-/*
-    CAVEX_DEBUG_PRINTF("Arena1 (MEM1): lo=0x%08X hi=0x%08X total=%u bytes\n", a1lo, a1hi, a1_total);
-    CAVEX_DEBUG_PRINTF("Arena2 (MEM2): lo=0x%08X hi=0x%08X total=%u bytes\n", a2lo, a2hi, a2_total);
-
-    CAVEX_DEBUG_PRINTF("\nmalloc (default heap): used (uordblks) = %d bytes\n", malloc_used);
-    CAVEX_DEBUG_PRINTF("malloc internal free (fordblks) = %d bytes\n", malloc_free_internal);
-
-    // Abschätzung: wieviel von Arena1 noch 'verfügbar' (sehr grobe Schätzung):
-    // available_in_arena1 = a1_total - malloc_used
-    // (Hinweis: das ist nur eine Näherung; malloc hat Overhead/Fragmentierung und andere Komponenten können Arena belegen)
-    if (a1_total >= (u32)malloc_used)
-        CAVEX_DEBUG_PRINTF("estimated free space in Arena1 = %u bytes\n", a1_total - (u32)malloc_used);
-    else
-        debug_send("estimated free space in Arena1 = 0 (or malloc > arena)\n");
-*/
-
-// Arena 1 Adressen und Total
-    snprintf(buf, sizeof(buf), "Arena1 (MEM1): lo=0x%08X hi=0x%08X total=%u bytes", 
-             a1lo, a1hi, a1_total);
-    debug_send(buf);
-    
-    // Zeilenumbruch (simuliert)
-    snprintf(buf, sizeof(buf), " "); 
-    debug_send(buf);
-
-    // Arena 2 Adressen und Total
-    snprintf(buf, sizeof(buf), "Arena2 (MEM2): lo=0x%08X hi=0x%08X total=%u bytes", 
-             a2lo, a2hi, a2_total);
-    debug_send(buf);
-
-    // Zeilenumbruch
-    snprintf(buf, sizeof(buf), " ");
-    debug_send(buf);
-
-    // malloc (default heap) used
-    snprintf(buf, sizeof(buf), "malloc (default heap): used (uordblks) = %d bytes", 
-             malloc_used);
-    debug_send(buf);
-
-    // malloc internal free
-    snprintf(buf, sizeof(buf), "malloc internal free (fordblks) = %d bytes", 
-             malloc_free_internal);
-    debug_send(buf);
-
-    // Zeilenumbruch
-    snprintf(buf, sizeof(buf), " ");
-    debug_send(buf);
-
-    // Abschätzung
-    if (a1_total >= (u32)malloc_used) {
-        snprintf(buf, sizeof(buf), "estimated free space in Arena1 = %u bytes", 
-                 a1_total - (u32)malloc_used);
-        debug_send(buf);
-    } else {
-        snprintf(buf, sizeof(buf), "estimated free space in Arena1 = 0 (or malloc > arena)");
-        debug_send(buf);
-    }
-
-    // Für Arena2: wenn du MEM2 aktiv verwendest, tracke dortige Allocs separat.
-    // Viele Programme legen große Buffers mit memalign/MEM2_alloc in MEM2 an; diese musst du zählen.
-    debug_send("\n(Note: mallinfo does not report MEM2 usage automatically; track large MEM2 allocations separately.)\n");
-#endif
-		//debug_send(text2);
-//----------------------------------------------------------------------------
 	}
 
 	config_save_settings(&gstate.config_user);
 
 	if (gstate.reboot) {
 #ifdef PLATFORM_WII
-		/* Die rebootete Instanz bekommt kein HBC-argv -> ihr Arbeitsverzeichnis
-		   waere die SD-Wurzel, und relative Asset-Pfade (paths.texturepack=
-		   "assets" -> "assets/terrain.png") schluegen fehl. tex_read() liefert
-		   dann NULL, und der Texture-Atlas dereferenziert NULL -> DSI-Crash.
-
-		   Fix: den absoluten boot.dol-Pfad als argv[0] uebergeben. libfats
-		   fatInitDefault() chdirt beim Start in dessen Verzeichnis, exakt wie
-		   beim HBC-Start. Das aktuelle CWD ist korrekt (sonst haette schon der
-		   HBC-Start die relativen Pfade nicht gefunden), also liefert getcwd()
-		   das App-Verzeichnis. */
 		char cwd[256];
 		char dolpath[256];
 		if (getcwd(cwd, sizeof cwd)

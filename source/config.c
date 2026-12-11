@@ -185,6 +185,7 @@ void settings_init() {
 	gstate.settings.dig_volume  = 0.3f;
 	gstate.settings.bg_music_enabled = true;
 	gstate.settings.creative_all_items = false;
+	gstate.settings.sneaking_held = true;
 
 	if(gstate.config_user.root) {
 		JSON_Object* root = json_object(gstate.config_user.root);

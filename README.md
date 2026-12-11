@@ -25,6 +25,8 @@
 
 * Added Creative mode (Based on the Code of [amahpour](https://github.com/amahpour/CavEX))
 
+* Added Sneaking mechanic (A button on Wii / Shift on PC)
+
 * Added Nether
 
 ---
@@ -37,7 +39,6 @@
 * Server multiplayer
 * Block gravity: sand and gravel drop down when there's nothing underneath them to support
 * ~~Water/ lava flow: once a block has been removed next to, or underneath a liquid, it will flow there~~
-* Sneaking mechanic (A button on Wii / Shift on PC)
 * Additional controller support
 * add more mobs
 * Persistent saving for dropped items and entities
