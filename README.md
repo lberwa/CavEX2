@@ -35,10 +35,8 @@
 
 ### Planned features <span style="font-size: 16px; font-weight: normal;">*(in no particular order, not complete)*</span>
 
-* ~~Sounds in the game~~
 * Server multiplayer
 * Block gravity: sand and gravel drop down when there's nothing underneath them to support
-* ~~Water/ lava flow: once a block has been removed next to, or underneath a liquid, it will flow there~~
 * Additional controller support
 * add more mobs
 * Persistent saving for dropped items and entities
