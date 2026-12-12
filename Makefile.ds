@@ -39,7 +39,10 @@ GAME_SUBTITLE1	:=	Alpha 0.3.0_f3
 #---------------------------------------------------------------------------------
 ARCH		:=	-march=armv5te -mtune=arm946e-s -mthumb
 
-CFLAGS		:=	-g -Wall -Wextra -Wno-unused-parameter -O2 \
+# -Ofast: -O3 plus fast math, which pays off with software floating point on
+# the ARM9. -fno-finite-math-only keeps isfinite()/isnan() working (camera.c,
+# parson).
+CFLAGS		:=	-g -Wall -Wextra -Wno-unused-parameter -Ofast -fno-finite-math-only \
 				-ffunction-sections -fdata-sections \
 				$(ARCH) -std=gnu99 -DARM9 -DPLATFORM_DS -DCAVEX_NO_PYTHON
 CFLAGS		+=	$(INCLUDE)

@@ -301,8 +301,13 @@ bool tchannel_send(struct thread_channel* c, void* msg, bool block) {
 /* libogc priorities run 0..127 with higher = more important and the main
  * thread at 64. calico uses THREAD_MAX_PRIO (0, most important) ..
  * THREAD_MIN_PRIO (0x3f) with the main thread at MAIN_THREAD_PRIO. */
+/* libogc priorities (0..127, higher = more important) mapped below the main
+ * thread: calico does not time-slice threads of equal priority, so a worker
+ * at MAIN_THREAD_PRIO (the mesher, the sound loader) kept the main thread
+ * waiting until it blocked, long after the VBlank it was waiting for. All
+ * workers run only while the main thread waits; their order is kept. */
 static u8 ds_thread_priority(uint8_t ogc_priority) {
-	int prio = MAIN_THREAD_PRIO + (64 - (int)ogc_priority) / 4;
+	int prio = MAIN_THREAD_PRIO + 1 + (127 - (int)ogc_priority) / 8;
 	if(prio < THREAD_MAX_PRIO)
 		prio = THREAD_MAX_PRIO;
 	if(prio > THREAD_MIN_PRIO)

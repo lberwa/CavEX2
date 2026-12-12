@@ -693,7 +693,14 @@ void world_pre_render(struct world* w, struct camera* c, mat4 view) {
 
 		chunk_pre_render(c, view, has_fog);
 
+#ifdef PLATFORM_DS
+		/* DS: hardware fog needs no back-to-front order. Keep the BFS order
+		 * (near chunks first), the DS backend drops world geometry once its
+		 * per-frame polygon budget is used up. */
+		if(false) {
+#else
 		if(has_fog) {
+#endif
 			ilist_chunks_remove(w->render, it); /* entfernt c, rueckt it vor */
 			ilist_chunks_push_back(fogged, c);  /* separate Liste -> sicher */
 		} else {

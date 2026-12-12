@@ -32,8 +32,13 @@
 static Mutex debug_log_mutex;
 static bool debug_log_time_init = false;
 static ptime_t debug_log_start;
+/* set after a failed assert: other threads must not scroll the message away */
+static volatile bool debug_log_frozen = false;
 
 void debug_log(const char* fmt, ...) {
+	if(debug_log_frozen)
+		return;
+
 	char line[96];
 	va_list args;
 
@@ -58,6 +63,60 @@ void debug_log(const char* fmt, ...) {
 unsigned debug_log_heap_kib(void) {
 	struct mallinfo mi = mallinfo();
 	return (unsigned)(mi.uordblks / 1024);
+}
+
+/* Replaces newlib's handler: a failed assert() would call abort() and return
+ * to the system menu before the message can be read. Print it on the bottom
+ * screen and stop instead. */
+void __assert_func(const char* file, int line, const char* func,
+				   const char* expr) {
+	/* strip the directories, the console is only 32 columns wide */
+	const char* name = file;
+	for(const char* c = file; c && *c; c++) {
+		if(*c == '/' || *c == '\\')
+			name = c + 1;
+	}
+
+	debug_log_frozen = true;
+	mutexLock(&debug_log_mutex); /* wait for a line being printed */
+	iprintf("\n*** ASSERTION FAILED ***\n%s:%d\n%s()\n%s\n", name ? name : "?",
+			line, func ? func : "?", expr ? expr : "?");
+	mutexUnlock(&debug_log_mutex);
+
+	while(1)
+		swiWaitForVBlank();
+}
+
+void _exit(int status);
+
+/* Shows why the program ends and waits for START, so that the message can
+ * be read (otherwise the loader menu appears at once). caller is the return
+ * address, resolve it with arm-none-eabi-addr2line -e cavex2.elf. */
+static void __attribute__((noreturn))
+debug_log_halt(const char* what, int status, void* caller) {
+	debug_log_frozen = true;
+	mutexLock(&debug_log_mutex);
+	iprintf("\n*** %s(%d) ***\ncalled from %p\nSTART: quit\n", what, status,
+			caller);
+	mutexUnlock(&debug_log_mutex);
+
+	while(1) {
+		swiWaitForVBlank();
+		scanKeys();
+		if(keysDown() & KEY_START)
+			_exit(status);
+	}
+}
+
+/* newlib's abort() ends the program without a message; it is also reached
+ * through std::terminate (e.g. a failed C++ new). */
+void abort(void) {
+	debug_log_halt("abort", 1, __builtin_return_address(0));
+}
+
+/* exit() replacement: also shows normal quits, START continues to quit. */
+void exit(int status) {
+	debug_log_halt("exit", status, __builtin_return_address(0));
 }
 
 #else

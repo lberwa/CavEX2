@@ -24,6 +24,7 @@ buildpc/
 build/
 build-ds/
 cavex2.nds
+cavex2.elf
 boot.elf
 boot.dol
 ffCavEX.dol

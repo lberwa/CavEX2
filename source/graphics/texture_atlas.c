@@ -319,8 +319,17 @@ void* tex_atlas_compute(dict_atlas_src_t atlas, uint16_t* atlas_dst,
 	return output;
 #else
 	uint16_t tile_size = width / 16;
+#ifdef PLATFORM_DS
+	/* DS: no texture filtering, so the anti-bleed borders are not needed.
+	 * Without them 16x16 tiles fit into the source size (256x256), the largest
+	 * texture the DS backend keeps unscaled. With borders the atlas grows to
+	 * 512 and gets halved, which shifts the tiles off the texel grid. */
+	uint16_t border_scale = 0;
+	uint16_t padding = 0;
+#else
 	uint16_t border_scale = width / 256;
 	uint16_t padding = 3 * border_scale;
+#endif
 	uint16_t output_size = width;
 	uint16_t atlas_count = (uint16_t)dict_atlas_src_size(atlas);
 	uint16_t atlas_axis = atlas_axis_capacity(output_size, tile_size,

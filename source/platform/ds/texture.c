@@ -34,8 +34,8 @@
  * recently used textures are evicted. A texture used in the current or the
  * previous frame is never evicted: the 3D engine renders the previous frame
  * while the current one is submitted. Backgrounds (TEX_FMT_RGB16: panorama,
- * sun, moon) are capped at DS_TEX_MAX_BG so all six panorama faces fit
- * into VRAM at once.
+ * sun, moon) are capped at DS_TEX_MAX_BG, everything except the block atlas
+ * and the font at DS_TEX_MAX_DEFAULT.
  *  - no texture filtering: the "linear" flag is ignored.
  *  - alpha is 1 bit: pixels with alpha < 128 become fully transparent.
  *
@@ -48,8 +48,14 @@
 
 #include <nds.h>
 
+/* Size caps per axis. The GUI (512x384 logical) is drawn at half size on the
+ * 256x192 screen and nearest sampling skips every second texel anyway, so
+ * halving most textures costs almost nothing visible and saves VRAM, RAM
+ * and upload time. Only the block atlas (large on screen up close) and the
+ * font (legibility) keep the full size. */
 #define DS_TEX_MAX 256
-#define DS_TEX_MAX_BG 128
+#define DS_TEX_MAX_DEFAULT 128
+#define DS_TEX_MAX_BG 64
 #define DS_TEX_CACHE_MAX 256
 
 /* all textures that own a RAM copy, candidates for upload/eviction */
@@ -197,7 +203,11 @@ void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 	(void)linear;
 
 	const uint8_t* rgba = img;
-	int max = (type == TEX_FMT_RGB16) ? DS_TEX_MAX_BG : DS_TEX_MAX;
+	int max = DS_TEX_MAX_DEFAULT;
+	if(type == TEX_FMT_RGB16)
+		max = DS_TEX_MAX_BG;
+	else if(tex == &texture_terrain || tex == &texture_font)
+		max = DS_TEX_MAX;
 	int pw = ds_tex_pow2(width, max);
 	int ph = ds_tex_pow2(height, max);
 	uint16_t* texels = malloc(pw * ph * sizeof(uint16_t));

@@ -635,6 +635,15 @@ static void mob_nav_replan(mob_nav* nav, void* ctx, float mob_x, float mob_y,
 #endif
 }
 
+/* Search nodes per mob query. Each node costs about 40 bytes (pool, hash,
+ * open list); the DS(i) has far less memory and its mobs need only short
+ * paths. */
+#ifdef PLATFORM_DS
+#define MOB_NAV_QUERY_NODES 256
+#else
+#define MOB_NAV_QUERY_NODES 2048
+#endif
+
 extern "C" mob_nav* mob_nav_create(void) {
     BC("[BC] mob_nav_create\n");
     mob_nav* nav = (mob_nav*)std::calloc(1, sizeof(mob_nav));
@@ -657,7 +666,7 @@ extern "C" mob_nav* mob_nav_create(void) {
     params.maxTiles = MAX_TILES;
     params.maxPolys = MAX_POLYS_PER_TILE;
     if(dtStatusFailed(nav->mesh->init(&params))
-       || dtStatusFailed(nav->query->init(nav->mesh, 2048))) {
+       || dtStatusFailed(nav->query->init(nav->mesh, MOB_NAV_QUERY_NODES))) {
         mob_nav_destroy(nav);
         return 0;
     }

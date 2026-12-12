@@ -33,6 +33,20 @@ struct displaylist {
 #ifdef PLATFORM_PC
 	int vbo;
 #endif
+#ifdef PLATFORM_DS
+	/* packed geometry command list built from data (see ds/displaylist.c):
+	 * word 0 = number of command words, then the commands */
+	uint32_t* ds_cmds;
+	size_t ds_capacity;    /* words allocated in ds_cmds */
+	bool ds_valid;         /* ds_cmds matches data and the stamps below */
+	bool ds_no_mem;        /* last build ran out of memory */
+	uint32_t ds_light;     /* light table stamp the colors were baked with */
+	int32_t ds_fs, ds_ft;  /* texture coordinate factors baked in */
+	/* color parameters of ds_cmds: (word offset << 8) | light index */
+	uint32_t* ds_patch;
+	size_t ds_patch_count, ds_patch_capacity;
+	size_t ds_vertices;    /* vertices in ds_cmds */
+#endif
 };
 
 void displaylist_init(struct displaylist* l, size_t vertices,

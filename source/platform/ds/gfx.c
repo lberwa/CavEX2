@@ -54,6 +54,7 @@
 #include "../../util.h"
 #include "../gfx.h"
 #include "../texture.h"
+#include "../debug_log.h"
 
 #define DS_SCREEN_W 256
 #define DS_SCREEN_H 192
@@ -82,10 +83,36 @@
 
 #define DS_POLY_DEPTH_EQUAL (1 << 14)
 
+/* All worker threads (server, mesher, sound loader) run below the main
+ * thread and only get the CPU while it waits. Once a frame takes longer than
+ * a VBlank there is hardly any waiting left, so the main thread sleeps this
+ * long every frame to guarantee the workers a share of the CPU. */
+#define DS_WORKER_SLICE_MS 10
+
+/* The geometry engine stores at most 2048 polygons and 6144 vertices per
+ * frame and silently drops everything after that. The world is drawn before
+ * the GUI, so without a limit a full view leaves no room for the HUD. 3D
+ * draws outside GUI mode are skipped once these limits are reached; the rest
+ * is reserved for the GUI. */
+#define DS_MAX_VERTICES 6144
+#define DS_MAX_POLYGONS 2048
+#define DS_GUI_RESERVE_VERTICES 1280
+#define DS_GUI_RESERVE_POLYGONS 320
+
+/* Geometry RAM usage of the frame being built. Measured on a DSi the
+ * register libnds names GFX_POLYGON_RAM_USAGE (0x04000604) holds the larger
+ * value (about 4x the other one with quads, above 2048 polygons), so it is
+ * the vertex count and the names are swapped. */
+#define DS_VERTEX_COUNT ((unsigned)GFX_POLYGON_RAM_USAGE)
+#define DS_POLYGON_COUNT ((unsigned)GFX_VERTEX_RAM_USAGE)
+
 static uint8_t colors[256 * 3];
 static rgb colors15[256];
 static rgb colors15_hurt[256];
 static const rgb* light15 = colors15;
+/* change counters of the two light tables, baked into command lists */
+static uint32_t ds_light_stamp_normal = 1;
+static uint32_t ds_light_stamp_hurt = 1;
 
 static mat4 ds_modelview = GLM_MAT4_IDENTITY_INIT;
 /* last perspective projection and whether a flattened copy of it is loaded
@@ -170,14 +197,25 @@ static void ds_load_matrix(const mat4 m) {
 	glLoadMatrix4x4(&out);
 }
 
+/* Fixed point copy of ds_modelview * scale(scale), rebuilt only when the
+ * modelview matrix or the scale changes. The GUI issues hundreds of draw
+ * calls per frame and converting the float matrix for each of them is
+ * expensive without an FPU. */
+static uint32_t ds_modelview_version = 1;
+static struct {
+	uint32_t version;
+	float scale;
+	m4x4 base;
+	int32_t col2[3]; /* third column of ds_modelview, unscaled */
+} ds_mv_cache;
+
 /* Loads modelview * translate(offset) * scale(scale). In GUI mode with the
  * depth test disabled, each call is moved one step towards the viewer. */
 static void ds_load_modelview(float scale, const float* offset) {
-	mat4 m;
-	glm_mat4_copy(ds_modelview, m);
+	int layer = 0; /* GUI layer translation along the modelview z axis */
 
 	if(ds_gui_mode && !ds_depth_test) {
-		glm_translate(m, (vec3) {0.0F, 0.0F, (float)ds_gui_layer});
+		layer = ds_gui_layer;
 		if(ds_gui_layer < DS_GUI_LAYER_MAX)
 			ds_gui_layer++;
 	} else if(!ds_gui_mode && !ds_depth_test && ds_gui_layer > 0) {
@@ -203,12 +241,43 @@ static void ds_load_modelview(float scale, const float* offset) {
 		ds_projection_flat = false;
 	}
 
-	if(offset)
+	if(offset) {
+		/* per call offset (gfx_draw_quads_flt): compute in float */
+		mat4 m;
+		glm_mat4_copy(ds_modelview, m);
+		if(layer)
+			glm_translate(m, (vec3) {0.0F, 0.0F, (float)layer});
 		glm_translate(m, (float*)offset);
+		glm_scale_uni(m, scale);
+		glMatrixMode(GL_MODELVIEW);
+		ds_load_matrix(m);
+		return;
+	}
 
-	glm_scale_uni(m, scale);
+	if(ds_mv_cache.version != ds_modelview_version
+	   || ds_mv_cache.scale != scale) {
+		mat4 m;
+		glm_mat4_copy(ds_modelview, m);
+		glm_scale_uni(m, scale);
+		const float* f = (const float*)m;
+		for(int k = 0; k < 16; k++)
+			ds_mv_cache.base.m[k] = floattof32(f[k]);
+		for(int r = 0; r < 3; r++)
+			ds_mv_cache.col2[r] = floattof32(ds_modelview[2][r]);
+		ds_mv_cache.version = ds_modelview_version;
+		ds_mv_cache.scale = scale;
+	}
+
+	m4x4 out = ds_mv_cache.base;
+	/* M * T(0, 0, layer) * S: only the translation column changes, by
+	 * layer times the unscaled third column of M */
+	if(layer) {
+		for(int r = 0; r < 3; r++)
+			out.m[12 + r] += ds_mv_cache.col2[r] * layer;
+	}
+
 	glMatrixMode(GL_MODELVIEW);
-	ds_load_matrix(m);
+	glLoadMatrix4x4(&out);
 }
 
 static void ds_apply_polyfmt(int alpha5) {
@@ -256,12 +325,88 @@ static void ds_emit_texcoord(uint16_t s, uint16_t t, int32_t fs, int32_t ft) {
 	glTexCoord2t16(floattot16(ms * w), floattot16(mt * h));
 }
 
+static int ds_skipped_draws;
+
+/* Frame profile in ticks (TICK_FREQ), summed up between two log lines. */
+static u64 ds_prof_cpu;   /* CPU vertex submission (GUI, mobs, sky, ...) */
+static u64 ds_prof_dma;   /* command list DMA */
+static u64 ds_prof_wait;  /* waiting for VBlank */
+static u64 ds_prof_total; /* whole frames */
+static unsigned ds_prof_frames;
+static unsigned ds_prof_flt_vertices;
+u64 gfx_ds_prof_build;    /* command list building, ds/displaylist.c */
+
+/* false if a world draw call of vertex_count quad vertices (0 if unknown)
+ * has to be skipped to keep room for the GUI */
+static bool ds_world_budget_ok(size_t vertex_count) {
+	if(ds_gui_mode)
+		return true;
+	if(DS_VERTEX_COUNT + vertex_count
+		   > DS_MAX_VERTICES - DS_GUI_RESERVE_VERTICES
+	   || DS_POLYGON_COUNT + vertex_count / 4
+		   > DS_MAX_POLYGONS - DS_GUI_RESERVE_POLYGONS) {
+		ds_skipped_draws++;
+		return false;
+	}
+	return true;
+}
+
+/* --- packed command lists (ds/displaylist.c) ----------------------------- */
+
+/* Changes whenever the active light table changes visibly. */
+uint32_t gfx_ds_light_stamp(void) {
+	return (light15 == colors15) ? ds_light_stamp_normal :
+								   (0x80000000u | ds_light_stamp_hurt);
+}
+
+const uint16_t* gfx_ds_light_table(void) {
+	return light15;
+}
+
+/* Texture coordinate factors for the bound texture; false if the texture
+ * matrix is active (texcoords then depend on per-frame state and cannot be
+ * baked). */
+bool gfx_ds_list_texcoord_factors(int32_t* fs, int32_t* ft) {
+	if(ds_texmtx_enabled)
+		return false;
+	*fs = ds_texcoord_factor(true);
+	*ft = ds_texcoord_factor(false);
+	return true;
+}
+
+/* Sends a command list (word 0 = length) with vertex_count vertices to the
+ * geometry FIFO via DMA. The list must already be flushed from the data
+ * cache. */
+void gfx_ds_call_list(const uint32_t* list, size_t vertex_count) {
+	if(!list || !list[0] || !ds_world_budget_ok(vertex_count))
+		return;
+
+	ds_load_modelview(DS_SCALE_FRAC8, NULL);
+	ds_apply_polyfmt(31);
+
+	u64 t0 = tickGetCount();
+
+	/* FIFO DMA must not overlap other DMA transfers */
+	while((DMA_CR(0) & DMA_BUSY) || (DMA_CR(1) & DMA_BUSY)
+		  || (DMA_CR(2) & DMA_BUSY) || (DMA_CR(3) & DMA_BUSY))
+		;
+
+	DMA_SRC(0) = (uint32_t)(list + 1);
+	DMA_DEST(0) = (uint32_t)&GFX_FIFO;
+	DMA_CR(0) = DMA_FIFO | list[0];
+	while(DMA_CR(0) & DMA_BUSY)
+		;
+
+	ds_prof_dma += tickGetCount() - t0;
+}
+
 /* Called by ds/displaylist.c: 11 byte vertices (pos 3x int16 with 8
  * fractional bits, light index, texcoord 2x uint16). */
 void gfx_ds_draw_vertices(const uint8_t* data, size_t vertex_count) {
-	if(!data || vertex_count < 4)
+	if(!data || vertex_count < 4 || !ds_world_budget_ok(vertex_count))
 		return;
 
+	u64 t0 = tickGetCount();
 	ds_load_modelview(DS_SCALE_FRAC8, NULL);
 	ds_apply_polyfmt(31);
 
@@ -283,6 +428,7 @@ void gfx_ds_draw_vertices(const uint8_t* data, size_t vertex_count) {
 		glVertex3v16(x, y, z);
 	}
 	glEnd();
+	ds_prof_cpu += tickGetCount() - t0;
 }
 
 void gfx_setup(void) {
@@ -323,6 +469,8 @@ void gfx_update_light(float daytime, const float* light_lookup) {
 	assert(daytime > -GLM_FLT_EPSILON && daytime < 1.0F + GLM_FLT_EPSILON
 		   && light_lookup);
 
+	bool changed = false;
+
 	for(int sky = 0; sky < 16; sky++) {
 		for(int torch = 0; torch < 16; torch++) {
 			uint8_t gray
@@ -332,9 +480,18 @@ void gfx_update_light(float daytime, const float* light_lookup) {
 			colors[idx * 3 + 0] = gray;
 			colors[idx * 3 + 1] = gray;
 			colors[idx * 3 + 2] = gray;
-			colors15[idx] = RGB15(gray >> 3, gray >> 3, gray >> 3);
+			rgb c = RGB15(gray >> 3, gray >> 3, gray >> 3);
+			if(colors15[idx] != c) {
+				colors15[idx] = c;
+				changed = true;
+			}
 		}
 	}
+
+	/* command lists bake the 15 bit colors; only a visible change of the
+	 * table makes them rebuild */
+	if(changed)
+		ds_light_stamp_normal++;
 }
 
 float gfx_lookup_light(uint8_t light) {
@@ -347,13 +504,61 @@ void gfx_clear_buffers(uint8_t r, uint8_t g, uint8_t b) {
 
 void gfx_finish(bool vsync) {
 	(void)vsync;
+
+	/* geometry load every 3 seconds: vertices and polygons of this frame,
+	 * world draw calls skipped (budget) since the last line */
+	/* m = chunks meshed, b = command lists built, o = command lists out of
+	 * memory, all since the last line */
+	static ptime_t last_stats;
+	static unsigned long last_meshed;
+	ptime_t now = time_get();
+	if(time_diff_ms(last_stats, now) >= 3000) {
+		extern unsigned gfx_ds_lists_built, gfx_ds_lists_no_mem;
+		extern volatile unsigned long chunk_mesher_dbg_recv;
+		DLOG("gfx v%u p%u s%d m%lu b%u o%u", DS_VERTEX_COUNT,
+			 DS_POLYGON_COUNT, ds_skipped_draws,
+			 chunk_mesher_dbg_recv - last_meshed, gfx_ds_lists_built,
+			 gfx_ds_lists_no_mem);
+		if(ds_prof_frames > 0) {
+			/* average milliseconds per frame: f frame, w vblank wait,
+			 * c CPU drawing, d list DMA, b list build; fv float vertices
+			 * per frame (mobs, sky) */
+#define DS_PROF_MS(t) ((unsigned)((t) * 1000 / TICK_FREQ / ds_prof_frames))
+			DLOG("ms f%u w%u c%u d%u b%u fv%u", DS_PROF_MS(ds_prof_total),
+				 DS_PROF_MS(ds_prof_wait), DS_PROF_MS(ds_prof_cpu),
+				 DS_PROF_MS(ds_prof_dma), DS_PROF_MS(gfx_ds_prof_build),
+				 ds_prof_flt_vertices / ds_prof_frames);
+#undef DS_PROF_MS
+		}
+		ds_prof_cpu = ds_prof_dma = ds_prof_wait = ds_prof_total = 0;
+		gfx_ds_prof_build = 0;
+		ds_prof_frames = 0;
+		ds_prof_flt_vertices = 0;
+		ds_skipped_draws = 0;
+		gfx_ds_lists_built = 0;
+		gfx_ds_lists_no_mem = 0;
+		last_meshed = chunk_mesher_dbg_recv;
+		last_stats = now;
+	}
+
 	/* manual sort: translucent polygons keep submission order (GUI) */
 	glFlush(GL_TRANS_MANUALSORT);
 }
 
 void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
 	ptime_t start = time_get();
+	u64 wait_start = tickGetCount();
 	swiWaitForVBlank();
+	threadSleep(DS_WORKER_SLICE_MS * 1000);
+	u64 now_ticks = tickGetCount();
+	ds_prof_wait += now_ticks - wait_start;
+
+	static u64 last_flip;
+	if(last_flip) {
+		ds_prof_total += now_ticks - last_flip;
+		ds_prof_frames++;
+	}
+	last_flip = now_ticks;
 
 	ds_gui_layer = 0;
 	tex_ds_next_frame();
@@ -510,6 +715,7 @@ void gfx_matrix_projection(mat4 proj, bool is_perspective) {
 void gfx_matrix_modelview(mat4 mv) {
 	assert(mv);
 	glm_mat4_copy(mv, ds_modelview);
+	ds_modelview_version++;
 }
 
 void gfx_matrix_texture(bool enable, mat4 tex) {
@@ -605,14 +811,22 @@ void gfx_hurt_flash(float amount) {
 	if(amount > 1.0F)
 		amount = 1.0F;
 
+	bool changed = false;
+
 	/* same light table, pushed towards red */
 	for(int k = 0; k < 256; k++) {
 		int gray = colors[k * 3];
 		int r = gray + (int)(amount * 110.0F);
 		int gb = (int)(gray * (1.0F - amount * 0.75F));
-		colors15_hurt[k] = RGB15((r > 255 ? 255 : r) >> 3, gb >> 3, gb >> 3);
+		rgb c = RGB15((r > 255 ? 255 : r) >> 3, gb >> 3, gb >> 3);
+		if(colors15_hurt[k] != c) {
+			colors15_hurt[k] = c;
+			changed = true;
+		}
 	}
 
+	if(changed)
+		ds_light_stamp_hurt++;
 	light15 = colors15_hurt;
 }
 
@@ -666,6 +880,10 @@ void gfx_draw_quads(size_t vertex_count, const int16_t* vertices,
 					const uint8_t* colors, const uint16_t* texcoords) {
 	assert(vertices && colors && texcoords);
 
+	if(!ds_world_budget_ok(vertex_count))
+		return;
+
+	u64 t0 = tickGetCount();
 	ds_load_modelview(DS_SCALE_FRAC0, NULL);
 
 	int32_t fs = ds_texcoord_factor(true);
@@ -697,6 +915,7 @@ void gfx_draw_quads(size_t vertex_count, const int16_t* vertices,
 
 	if(alpha_cur >= 0)
 		glEnd();
+	ds_prof_cpu += tickGetCount() - t0;
 }
 
 void gfx_draw_quads_flt(size_t vertex_count, const float* vertices,
@@ -706,9 +925,26 @@ void gfx_draw_quads_flt(size_t vertex_count, const float* vertices,
 	if(vertex_count < 4)
 		return;
 
-	/* emit relative to the first vertex so world-space positions fit into
-	 * the +-8 range of v16 (after dividing by 16: +-128 units) */
-	vec3 origin = {vertices[0], vertices[1], vertices[2]};
+	u64 t0 = tickGetCount();
+	ds_prof_flt_vertices += vertex_count;
+
+	/* emit relative to the center of the bounding box so world-space
+	 * positions fit into the +-8 range of v16 (after dividing by 16: +-128
+	 * units around the center); batched draws like the star sphere span
+	 * more than 128 units from their first vertex */
+	vec3 lo = {vertices[0], vertices[1], vertices[2]};
+	vec3 hi = {vertices[0], vertices[1], vertices[2]};
+	for(size_t k = 1; k < vertex_count; k++) {
+		for(int a = 0; a < 3; a++) {
+			float v = vertices[k * 3 + a];
+			if(v < lo[a])
+				lo[a] = v;
+			if(v > hi[a])
+				hi[a] = v;
+		}
+	}
+	vec3 origin = {(lo[0] + hi[0]) * 0.5F, (lo[1] + hi[1]) * 0.5F,
+				   (lo[2] + hi[2]) * 0.5F};
 	ds_load_modelview(DS_SCALE_FRAC8, origin);
 
 	int w = ds_bound_tex ? ds_bound_tex->ds_width : 0;
@@ -741,6 +977,7 @@ void gfx_draw_quads_flt(size_t vertex_count, const float* vertices,
 
 	if(alpha_cur >= 0)
 		glEnd();
+	ds_prof_cpu += tickGetCount() - t0;
 }
 
 void gfx_apply_render_scale(int pct) {

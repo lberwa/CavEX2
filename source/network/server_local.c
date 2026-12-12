@@ -4631,6 +4631,10 @@ void server_local_create(struct server_local* s) {
 #ifdef PLATFORM_DS
 	iprintf(" server: thread_create\n");
 #endif
+	/* Lowest worker priority on purpose: the chunk mesher blocks as soon as
+	 * its queue is empty, the server does not when it is behind. With the
+	 * server above the mesher (no time slicing on the DS) nothing got meshed
+	 * any more. */
 	thread_create_stack(&t, server_local_thread, s, 8, 128 * 1024);
 #ifdef PLATFORM_DS
 	iprintf(" server: thread %s\n", t.stack ? "ok" : "NO MEM");
