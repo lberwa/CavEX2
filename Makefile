@@ -235,7 +235,7 @@ export LIBPATHS += $(PY_LIBDIRS)
 
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
 .PHONY: $(BUILD) clean
-.PHONY: wii pc pc-clean win win-clean win-run mac mac-clean mac-run uninstall
+.PHONY: wii ds ds-clean pc pc-clean win win-clean win-run mac mac-clean mac-run uninstall
 
 #---------------------------------------------------------------------------------
 pc:
@@ -409,6 +409,14 @@ pc-clean:
 	
 wii: $(BUILD) #server-client
 
+# Nintendo DS: separate toolchain (devkitARM), so it lives in Makefile.ds and
+# builds into build-ds/.  Variables exported for the Wii build (CC, LD,
+# OFILES, VPATH, ...) are redefined there and do not leak into the DS build.
+ds:
+	@$(MAKE) --no-print-directory -f $(CURDIR)/Makefile.ds
+
+ds-clean:
+	@$(MAKE) --no-print-directory -f $(CURDIR)/Makefile.ds clean
 
 #---------------------------------------------------------------------------------
 $(BUILD):
@@ -416,8 +424,6 @@ $(BUILD):
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 	cp build/boot.dol boot.dol
 	cp build/boot.elf boot.elf
-#	cp boot.dol ready_wii/
-#	cp boot.elf ready_wii/
 
 #---------------------------------------------------------------------------------
 clean:

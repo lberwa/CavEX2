@@ -10,9 +10,18 @@ static void swap_held_item(struct server_local* s, struct item_data* held,
 						   uint16_t new_id) {
 	const uint8_t pid = s->active_player_id;
 	// Creative mode: buckets never run empty and never fill up
-	if(s->players[pid].creative)
+	if(s->players
+#ifdef SPLITSCREEN
+		[pid]
+#endif
+		.creative)
 		return;
-	struct inventory* inv = &s->players[pid].inventory;
+	struct inventory* inv = &s->players
+#ifdef SPLITSCREEN
+	[pid]
+#endif
+	.inventory;
+	
 	const size_t hotbar_rel = inventory_get_hotbar(inv);           // 0..8
 	const size_t slot_abs = INVENTORY_SLOT_HOTBAR + hotbar_rel;    // 36..44
 

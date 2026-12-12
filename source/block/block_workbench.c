@@ -54,7 +54,12 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 						 struct block_info* where, struct block_info* on,
 						 enum side on_side) {
 	const uint8_t pid = s->active_player_id;
-	if(s->players[pid].active_inventory == &s->players[pid].inventory) {
+	#ifdef SPLITSCREEN
+	if(s->players[pid].active_inventory == &s->players[pid].inventory) 
+#else
+	if(s->players.active_inventory == &s->players.inventory) 
+#endif
+	{
 		clin_rpc_send(&(struct client_rpc) {
 			CRPC_PLAYER_ID(pid)
 			.type = CRPC_OPEN_WINDOW,
@@ -65,7 +70,11 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 
 		struct inventory* inv = malloc(sizeof(struct inventory));
 		inventory_create(inv, &inventory_logic_crafting, s, CRAFTING_SIZE, 0, 0, 0);
-		s->players[pid].active_inventory = inv;
+		s->players
+#ifdef SPLITSCREEN
+		[pid]
+#endif
+		.active_inventory = inv;
 	}
 }
 

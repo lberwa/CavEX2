@@ -18,11 +18,18 @@
 */
 
 #include <assert.h>
+#include <stdio.h>
 
 #include "../platform/thread.h"
 #include "server_interface.h"
 
+/* calico-Mailboxen (DS) fassen max. 255 Eintraege; mit 256 blockiert das
+ * Vorbefuellen der Leer-Queue in *_init() beim 256. Senden endlos. */
+#ifdef PLATFORM_DS
+#define RPC_INBOX_SIZE 255
+#else
 #define RPC_INBOX_SIZE 256
+#endif
 static struct server_rpc rpc_msg[RPC_INBOX_SIZE];
 static struct thread_channel svin_inbox;
 static struct thread_channel svin_empty_msg;
@@ -33,6 +40,9 @@ void svin_init() {
 
 	for(int k = 0; k < RPC_INBOX_SIZE; k++)
 		tchannel_send(&svin_empty_msg, rpc_msg + k, true);
+#ifdef PLATFORM_DS
+	iprintf(" svin: msgs filled (%d)\n", RPC_INBOX_SIZE);
+#endif
 }
 
 void svin_process_messages(void (*process)(struct server_rpc*, void*),

@@ -128,6 +128,9 @@ sudo make install DEVKITPRO="/PATH/devkitpro" DEVKITPPC="/PATH/devkitpro/devkitP
 -> see [wii-python](https://github.com/lberwa/wii-cpython) for more information
 
 -------------------
+```bash
+sudo dkp-pacman -S wii-dev ppc-zlib
+```
 
 __Build:__
 

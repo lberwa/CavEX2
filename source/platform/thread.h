@@ -53,6 +53,25 @@ struct thread_channel {
 };
 #endif
 
+#ifdef PLATFORM_DS
+#include <calico/system/thread.h>
+#include <calico/system/mailbox.h>
+
+/* calico keeps the scheduler state inside Thread, so a struct thread must not
+ * move while the thread is running. */
+struct thread {
+	Thread native;
+	void* stack;               /* malloc'd, freed in thread_join */
+	void* (*entry)(void* arg); /* calico expects int (*)(void*) -> wrapped */
+	void* arg;
+};
+
+struct thread_channel {
+	Mailbox native;
+	u32* slots;                /* message storage, malloc'd in tchannel_init */
+};
+#endif
+
 void thread_create(struct thread* t, void* (*entry)(void* arg), void* arg,
 				   uint8_t priority);
 /* Wie thread_create, aber mit expliziter Stack-Größe (Bytes). stack_size==0

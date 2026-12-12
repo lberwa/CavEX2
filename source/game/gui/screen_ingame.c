@@ -570,7 +570,11 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 					gstate.camera_hit.y + oy, gstate.camera_hit.z + oz);
 			}
 
-			particle_spawn_dim = gstate.player_dims[gstate_active_player()];
+			particle_spawn_dim = gstate.player_dims
+#ifdef SPLITSCREEN
+			[gstate_active_player()]
+#endif
+			;
 			particle_generate_side(
 				&(struct block_info) {.block = &blk,
 									  .neighbours = neighbours,

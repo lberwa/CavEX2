@@ -109,7 +109,11 @@ static bool mob_find_nearest_player(const struct entity* e,
     float best_dx = 0.0f, best_dz = 0.0f;
 
     for(int pid = 0; pid < MAX_SERVER_PLAYERS; pid++) {
-        const struct server_player* player = &s->players[pid];
+        const struct server_player* player = &s->players
+#ifdef SPLITSCREEN
+        [pid]
+#endif
+        ;
         if(!player->has_pos || !player->finished_loading || player->creative
            || (void*)PWORLD(s, pid) != e->world)
             continue;
@@ -156,7 +160,11 @@ static bool mob_find_nearest_wheat_player(const struct entity* e,
     float best_dx = 0.0f, best_dz = 0.0f;
 
     for(int pid = 0; pid < MAX_SERVER_PLAYERS; pid++) {
-        const struct server_player* player = &s->players[pid];
+        const struct server_player* player = &s->players
+#ifdef SPLITSCREEN
+        [pid]
+#endif
+        ;
         if(!player->has_pos || !player->finished_loading || player->creative
            || (void*)PWORLD(s, pid) != e->world
            || !mob_player_holds_wheat(player))
@@ -774,7 +782,11 @@ static bool client_tick_creeper(struct entity* e) {
     if (e->health <= 0 && e->data.monster.fuse > 0) {
         vec3 interp;
         glm_vec3_lerp(e->pos_old, e->pos, 1.0f, interp);
+#ifdef SPLITSCREEN
         particle_spawn_dim = gstate.player_dims[gstate_active_player()];
+#else
+        particle_spawn_dim = gstate.player_dims;
+#endif
         particle_generate_explosion_smoke(interp, 1.0f);
     }
 
@@ -869,7 +881,11 @@ static void monster_player_push(struct entity* e,
     assert(e && s);
 
     for(int pid = 0; pid < MAX_SERVER_PLAYERS; pid++) {
-        const struct server_player* player = &s->players[pid];
+        const struct server_player* player = &s->players
+#ifdef SPLITSCREEN
+        [pid]
+#endif
+        ;
         if(!player->has_pos || !player->finished_loading
            || (void*)PWORLD(s, pid) != e->world)
             continue;
@@ -973,7 +989,11 @@ static void monster_server_death(struct entity* e, struct server_local* s,
         if(ce && *ce && (*ce)->type == ENTITY_MONSTER)
             (*ce)->data.monster.death_time = DEATH_TOTAL_TICKS;
     } else if(--e->data.monster.death_time <= 0) {
+#ifdef SPLITSCREEN
         particle_spawn_dim = gstate.player_dims[gstate_active_player()];
+#else
+        particle_spawn_dim = gstate.player_dims;
+#endif
         particle_generate_smoke(center, 0.5f);
         e->delay_destroy = 0;
     }
@@ -1047,7 +1067,11 @@ static bool server_tick_creeper(struct entity* e, struct server_local* s) {
             if(has_target && e->data.monster.detour_time <= 0) {
                 if(!mob_set_path_direction(e,
                         (int)floorf(e->pos[0] + target_dx),
-                        MOB_TARGET_FLOOR_Y(s->players[target_pid].y),
+                        MOB_TARGET_FLOOR_Y(s->players
+#ifdef SPLITSCREEN
+                            [target_pid]
+#endif
+                            .y),
                         (int)floorf(e->pos[2] + target_dz),
                         e->data.monster.direction, &nav_active))
                     mob_set_direction(target_dx, target_dz,
@@ -1080,7 +1104,11 @@ static bool server_tick_creeper(struct entity* e, struct server_local* s) {
                && e->data.monster.jump_hold <= 0) {
                 path_found = mob_set_path_direction(e,
                         (int)floorf(e->pos[0] + target_dx),
-                        MOB_TARGET_FLOOR_Y(s->players[target_pid].y),
+                        MOB_TARGET_FLOOR_Y(s->players
+#ifdef SPLITSCREEN
+                            [target_pid]
+#endif
+                            .y),
                         (int)floorf(e->pos[2] + target_dz),
                         e->data.monster.direction, &nav_active);
                 if(!path_found)
@@ -1204,7 +1232,11 @@ static bool server_tick_creeper(struct entity* e, struct server_local* s) {
         if(!sidestepped)
             sidestepped = mob_set_grid_path_direction(
                 e, (int)floorf(e->pos[0] + target_dx),
-                MOB_TARGET_FLOOR_Y(s->players[target_pid].y),
+                MOB_TARGET_FLOOR_Y(s->players
+#ifdef SPLITSCREEN
+                    [target_pid]
+#endif
+                    .y),
                 (int)floorf(e->pos[2] + target_dz),
                 e->data.monster.direction);
         if(sidestepped) {
@@ -1279,7 +1311,11 @@ static bool server_tick_zombie(struct entity* e, struct server_local* s) {
     if(has_target && e->data.monster.detour_time <= 0) {
         if(!mob_set_path_direction(e,
                 (int)floorf(e->pos[0] + target_dx),
-                MOB_TARGET_FLOOR_Y(s->players[target_pid].y),
+                MOB_TARGET_FLOOR_Y(s->players
+#ifdef SPLITSCREEN
+                    [target_pid]
+#endif
+                    .y),
                 (int)floorf(e->pos[2] + target_dz),
                 e->data.monster.direction, &nav_active))
             mob_set_direction(target_dx, target_dz,
@@ -1388,7 +1424,11 @@ static bool server_tick_pig(struct entity* e, struct server_local* s) {
         e->data.monster.flee_time--;
         target_pid = e->data.monster.flee_player_id;
         if(target_pid >= 0 && target_pid < MAX_SERVER_PLAYERS) {
-            const struct server_player* player = &s->players[target_pid];
+            const struct server_player* player = &s->players
+#ifdef SPLITSCREEN
+            [target_pid]
+#endif
+            ;
             if(player->has_pos && player->finished_loading && !player->creative
                && (void*)PWORLD(s, target_pid) == e->world) {
                 mob_set_direction((float)e->pos[0] - (float)player->x,
@@ -1403,7 +1443,11 @@ static bool server_tick_pig(struct entity* e, struct server_local* s) {
         if(e->data.monster.detour_time <= 0
            && !mob_set_path_direction(e,
                 (int)floorf(e->pos[0] + target_dx),
-                MOB_TARGET_FLOOR_Y(s->players[target_pid].y),
+                MOB_TARGET_FLOOR_Y(s->players
+#ifdef SPLITSCREEN
+                    [target_pid]
+#endif
+                    .y),
                 (int)floorf(e->pos[2] + target_dz),
                 e->data.monster.direction, NULL))
             mob_set_direction(target_dx, target_dz,
@@ -1531,7 +1575,11 @@ static bool server_tick_sheep(struct entity* e, struct server_local* s) {
         e->data.monster.flee_time--;
         target_pid = e->data.monster.flee_player_id;
         if(target_pid >= 0 && target_pid < MAX_SERVER_PLAYERS) {
-            const struct server_player* player = &s->players[target_pid];
+            const struct server_player* player = &s->players
+#ifdef SPLITSCREEN
+            [target_pid]
+#endif
+            ;
             if(player->has_pos && player->finished_loading && !player->creative
                && (void*)PWORLD(s, target_pid) == e->world) {
                 mob_set_direction((float)e->pos[0] - (float)player->x,
@@ -1546,7 +1594,11 @@ static bool server_tick_sheep(struct entity* e, struct server_local* s) {
         if(e->data.monster.detour_time <= 0
            && !mob_set_path_direction(e,
                 (int)floorf(e->pos[0] + target_dx),
-                MOB_TARGET_FLOOR_Y(s->players[target_pid].y),
+                MOB_TARGET_FLOOR_Y(s->players
+#ifdef SPLITSCREEN
+                    [target_pid]
+#endif
+                    .y),
                 (int)floorf(e->pos[2] + target_dz),
                 e->data.monster.direction, NULL))
             mob_set_direction(target_dx, target_dz,

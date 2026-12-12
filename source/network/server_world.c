@@ -9777,7 +9777,11 @@ static void server_world_explosion_damage(struct server_local* s, vec3 center,
 
     /* Players */
     for(int i = 0; i < MAX_SERVER_PLAYERS; i++) {
-        const struct server_player* p = &s->players[i];
+        const struct server_player* p = &s->players
+#ifdef SPLITSCREEN
+		[i]
+#endif
+		;
         if(!p->has_pos || !p->finished_loading
            || PWORLD(s, i) != AWORLD(s))
             continue;

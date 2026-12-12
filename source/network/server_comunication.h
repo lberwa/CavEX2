@@ -22,7 +22,7 @@
 
 #include <stdbool.h>
 
-#ifdef PLATFORM_PC
+#if defined(PLATFORM_PC) || defined(PLATFORM_DS)
 #include <stdint.h>
 
 typedef uint8_t u8;

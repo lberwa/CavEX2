@@ -232,7 +232,11 @@ static void entity_render(struct entity* e, mat4 view, float td) {
 	float arm_angle = foot_angle;
 	if(player_index >= 0 && player_index < 4) {
 		const struct held_anim* anim
+#ifdef SPLITSCREEN
 			= &gstate.held_item_animations[player_index];
+#else
+			= &gstate.held_item_animations;
+#endif
 		float punch_lerp
 			= time_diff_s(anim->punch.start, time_get()) / 0.4F;
 		if(punch_lerp >= 0.0F && punch_lerp < 1.0F) {

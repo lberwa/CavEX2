@@ -20,9 +20,9 @@
 #ifndef GAME_STATE_H
 #define GAME_STATE_H
 
-#ifndef SPLITSCREEN
-#define SPLITSCREEN 2
-#endif
+//#ifndef SPLITSCREEN
+//#define SPLITSCREEN 2
+//#endif
 
 // #define FAST_MOVING
 
@@ -168,6 +168,8 @@ struct game_state {
 	/* Dimension, in der sich jeder Spieler aktuell befindet. */
 	enum world_dim player_dims[4];
 #else
+	enum world_dim player_dims;
+	struct held_anim held_item_animations;
 #endif
 };
 
@@ -232,6 +234,15 @@ static inline void gstate_set_capture_input_player(int player, bool enable) {
 #else
 static inline struct window_container** gstate_windows(void) {
 	return gstate.windows;
+}
+
+static inline struct world* gstate_player_world(int p) {
+	return (gstate.player_dims == WORLD_DIM_NETHER)
+	       ? &gstate.world_nether : &gstate.world;
+}
+
+static inline int splitscreen_player_count(void) {
+	return 1;
 }
 
 static inline int gstate_active_player(void) {

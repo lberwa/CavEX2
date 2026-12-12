@@ -262,10 +262,15 @@ static void screen_gsettings_render2D(struct screen* s, int width, int height) {
 		case GAMEMODE:
 		{
 			bool creative_mode[] = {
+#ifdef SPLITSCREEN
 				gstate.local_players[0]
 				&& gstate.local_players[0]->data.local_player.creative,
 				gstate.local_players[1]
 				&& gstate.local_players[1]->data.local_player.creative,
+#else
+				gstate.local_player
+				&& gstate.local_player->data.local_player.creative,
+#endif
 			};
 
 			ROW_LABEL(0, "Creative mode");

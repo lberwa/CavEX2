@@ -36,7 +36,7 @@ struct recipe {
 	} shape[9];
 };
 
-#ifdef PLATFORM_WII
+#if defined(PLATFORM_WII) || defined(PLATFORM_DS)
 ARRAY_DEF(array_recipe, struct recipe, M_POD_OPLIST)
 #endif
 

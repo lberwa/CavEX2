@@ -83,10 +83,18 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 
 	const uint8_t pid = s->active_player_id;
 	// Creative mode: scooping removes the liquid but the bucket stays empty
-	if (s->players[pid].creative) return false;
+	if (s->players
+#ifdef SPLITSCREEN
+        [pid]
+#endif
+        .creative) return false;
 
     // Replace the actually-held hotbar slot with the filled bucket
-	struct inventory* inv = &s->players[pid].inventory;
+	struct inventory* inv = &s->players
+#ifdef SPLITSCREEN
+    [pid]
+#endif
+    .inventory;
     const size_t hotbar_rel = inventory_get_hotbar(inv);             // 0..8
     const size_t slot_abs   = INVENTORY_SLOT_HOTBAR + hotbar_rel;    // absolute index
 

@@ -195,7 +195,11 @@ struct server_player {
 /* Dimension-Index: 0 = Overworld, 1 = Nether */
 #define WDIM_IDX(dim) ((dim) == WORLD_DIM_NETHER ? 1 : 0)
 /* Welt des Spielers pid */
-#define PWORLD(s, pid) (&(s)->worlds[WDIM_IDX((s)->players[pid].dimension)])
+#ifdef SPLITSCREEN
+  #define PWORLD(s, pid) (&(s)->worlds[WDIM_IDX((s)->players[pid].dimension)])
+#else
+  #define PWORLD(s, pid) (&(s)->worlds[WDIM_IDX((s)->players.dimension)])
+#endif
 /* Welt des aktuell verarbeiteten Spielers */
 #define AWORLD(s) PWORLD(s, (s)->active_player_id)
 
@@ -211,8 +215,12 @@ struct server_placement_record {
 
 struct server_local {
 	struct random_gen rand_src;
+#ifdef SPLITSCREEN
 #define MAX_SERVER_PLAYERS 4
 	struct server_player players[MAX_SERVER_PLAYERS];
+#else
+	struct server_player players;
+#endif
 	struct item_data creative_saved_items[CREATIVE_INVENTORY_SIZE];
 	// Player id of the RPC currently being processed (used by block/inventory
 	// callbacks that don't carry player context yet).

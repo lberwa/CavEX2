@@ -56,9 +56,14 @@ static void config_make_parent_dirs(const char* path) {
 static void config_write_frozen(const char* filename) {
 #ifdef PLATFORM_WII
 	const char* content = FROZEN_CONFIG_WII;
-#else
+#endif
+#ifdef PLATFORM_PC
 	const char* content = FROZEN_CONFIG_PC;
 #endif
+#ifdef PLATFORM_DS
+	const char* content = FROZEN_CONFIG_DS;
+#endif
+
 	config_make_parent_dirs(filename);
 	FILE* f = fopen(filename, "wb");
 	if(f) {

@@ -2,7 +2,50 @@ cmake_minimum_required(VERSION 3.14)
 
 project(cavex2 C CXX)
 
-add_compile_definitions(SPLITSCREEN=2 MULTIPLAYER)
+add_compile_definitions(MULTIPLAYER)
+
+# SPLITSCREEN is chosen per build, not per configure:
+#   make -j8                  -> SPLITSCREEN=2 (default)
+#   make -j8 SPLITSCREEN=0    -> SPLITSCREEN undefined (single player)
+#   make -j8 SPLITSCREEN=<n>  -> SPLITSCREEN=<n>
+# make passes command line variables to the environment of its recipes. A
+# script run before every build turns $ENV{SPLITSCREEN} into a header that is
+# force-included into every source file. It only rewrites the header when the
+# value changes, so switching modes rebuilds everything and nothing else does.
+set(CAVEX_SPLITSCREEN_HEADER ${CMAKE_BINARY_DIR}/generated/splitscreen_config.h)
+set(CAVEX_SPLITSCREEN_SCRIPT ${CMAKE_BINARY_DIR}/generated/splitscreen_config.cmake)
+file(WRITE ${CAVEX_SPLITSCREEN_SCRIPT} [=[
+set(value "$ENV{SPLITSCREEN}")
+if(value STREQUAL "")
+	set(value 2)
+endif()
+if(value STREQUAL "0")
+	set(content "/* generated: SPLITSCREEN=0, single player build */\n")
+else()
+	set(content "/* generated: SPLITSCREEN=${value} */\n#ifndef SPLITSCREEN\n#define SPLITSCREEN ${value}\n#endif\n")
+endif()
+set(old "")
+if(EXISTS "${OUT}")
+	file(READ "${OUT}" old)
+endif()
+if(NOT old STREQUAL content)
+	file(WRITE "${OUT}" "${content}")
+	message(STATUS "SPLITSCREEN=${value} (full rebuild)")
+endif()
+]=])
+execute_process(COMMAND ${CMAKE_COMMAND} -DOUT=${CAVEX_SPLITSCREEN_HEADER}
+				-P ${CAVEX_SPLITSCREEN_SCRIPT})
+add_custom_target(splitscreen_config ALL
+	COMMAND ${CMAKE_COMMAND} -DOUT=${CAVEX_SPLITSCREEN_HEADER}
+			-P ${CAVEX_SPLITSCREEN_SCRIPT}
+	BYPRODUCTS ${CAVEX_SPLITSCREEN_HEADER}
+	COMMENT "Checking SPLITSCREEN")
+if(MSVC)
+	add_compile_options(/FI${CAVEX_SPLITSCREEN_HEADER})
+else()
+	add_compile_options(-include ${CAVEX_SPLITSCREEN_HEADER})
+endif()
+
 if(MSVC)
 	add_compile_options(/O2 /Zi)
 else()
@@ -363,6 +406,7 @@ add_executable(cavex2
 # Initializer-Liste auf). Ohne das Makro gibt es 0 Host-APIs -> 0 Geraete ->
 # Pa_GetDefaultOutputDevice() == -1 -> "Device unavailable".
 target_compile_definitions(cavex2 PRIVATE PLATFORM_PC CGLM_ALL_UNALIGNED)
+add_dependencies(cavex2 splitscreen_config)
 if(UNIX AND NOT APPLE)
 	target_compile_definitions(cavex2 PRIVATE PA_USE_ALSA=1)
 elseif(WIN32)
@@ -435,6 +479,7 @@ if(IS_PC_BUILD)
     target_include_directories(test_world PRIVATE source source/cubiomes)
     set_target_properties(test_world PROPERTIES C_STANDARD 99)
     target_compile_definitions(test_world PRIVATE WGEN_TESTING=1)
+    add_dependencies(test_world splitscreen_config)
 	if(NOT WIN32)
 		target_link_libraries(test_world m)
 	endif()

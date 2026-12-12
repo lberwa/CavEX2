@@ -1,0 +1,748 @@
+/*
+	Copyright (c) 2022 ByteBit/xtreme8000
+
+	This file is part of CavEX2.
+
+	CavEX2 is free software: you can redistribute it and/or modify
+	it under the terms of the GNU General Public License as published by
+	the Free Software Foundation, either version 3 of the License, or
+	(at your option) any later version.
+
+	CavEX2 is distributed in the hope that it will be useful,
+	but WITHOUT ANY WARRANTY; without even the implied warranty of
+	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+	GNU General Public License for more details.
+
+	You should have received a copy of the GNU General Public License
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/* Nintendo DS graphics backend (libnds videoGL, main engine 3D).
+ *
+ * The DS 3D engine differs from GX/OpenGL in ways that this file works around:
+ *  - vertices are 4.12 fixed point (range +-8). The shared vertex formats use
+ *    int16 with 8 fractional bits (blocks, entities, lines) or 0 fractional
+ *    bits (GUI), so the modelview matrix gets an extra scale (16 or 4096) per
+ *    draw path. Float vertices are emitted relative to the first vertex of the
+ *    batch, scaled down by 16.
+ *  - texture coordinates are texels in 12.4 fixed point. Callers pass texel
+ *    coordinates of the source image (or of a virtual 256 space), which are
+ *    rescaled to the power-of-two VRAM copy (see ds/texture.c). The texture
+ *    matrix is applied on the CPU.
+ *  - the screen is 256x192. The logical GUI resolution is DS_GUI_W x DS_GUI_H
+ *    and is scaled down by the projection.
+ *  - there is no way to disable the depth test. In GUI mode every draw call
+ *    is moved one step towards the viewer, so later draws stay on top like
+ *    with the painter's algorithm GX/GL use there.
+ *  - blending is global (src alpha / one minus src alpha); additive, multiply
+ *    and invert modes fall back to it. Per-polygon alpha comes from
+ *    POLY_ALPHA; textures have 1 bit alpha.
+ *  - fog is the hardware depth fog, not the Wii fog texture.
+ *  - no scissor, no lines (drawn as degenerate triangles), no framebuffer
+ *    read-back, at most 2048 quads per frame.
+ *
+ * Coordinates handed to gfx_viewport() are logical, top-left based. */
+
+#include <assert.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <nds.h>
+
+#include "../../graphics/texture_atlas.h"
+#include "../../util.h"
+#include "../gfx.h"
+#include "../texture.h"
+
+#define DS_SCREEN_W 256
+#define DS_SCREEN_H 192
+#define DS_GUI_W 512
+#define DS_GUI_H 384
+
+/* Scale that turns the shared int16 formats into 4.12 fixed point units */
+#define DS_SCALE_FRAC8 16.0F   /* 8 fractional bits -> 12 */
+#define DS_SCALE_FRAC0 4096.0F /* integer pixels -> 12 */
+
+/* GUI depth mapping. Matrix entries are 20.12 fixed point, so the depth
+ * factor of the GUI projection must be a multiple of 1/4096 or it rounds
+ * away (a far plane pushed far out gives a factor of 0 and every GUI element
+ * ends up at the same depth). One GUI z unit is mapped to exactly one NDC
+ * step (1/4096). GUI z values (+-DS_GUI_Z_EXTENT) plus one unit per draw call
+ * (up to DS_GUI_LAYER_MAX) are placed at the near end of the depth range,
+ * NDC [-1, -1 + (2 * DS_GUI_Z_EXTENT + DS_GUI_LAYER_MAX) / 4096], in front of
+ * almost all world geometry. */
+#define DS_GUI_Z_EXTENT 256
+#define DS_GUI_LAYER_MAX 2048
+
+/* The game uses clockwise front faces (see pc/gfx.c glFrontFace(GL_CW)).
+ * Set to 0 if the DS treats clockwise as front as well and the world shows
+ * up inside-out. */
+#define DS_SWAP_CULL 1
+
+#define DS_POLY_DEPTH_EQUAL (1 << 14)
+
+static uint8_t colors[256 * 3];
+static rgb colors15[256];
+static rgb colors15_hurt[256];
+static const rgb* light15 = colors15;
+
+static mat4 ds_modelview = GLM_MAT4_IDENTITY_INIT;
+/* last perspective projection and whether a flattened copy of it is loaded
+ * (see ds_load_modelview) */
+static mat4 ds_projection = GLM_MAT4_IDENTITY_INIT;
+static bool ds_projection_flat = false;
+static bool ds_texmtx_enabled = false;
+static mat4 ds_texmtx = GLM_MAT4_IDENTITY_INIT;
+
+static struct tex_gfx* ds_bound_tex = NULL;
+static bool ds_texture_enabled = true;
+static float ds_texcoord_div_x = 256.0F;
+static float ds_texcoord_div_y = 256.0F;
+
+static u32 ds_cull = POLY_CULL_BACK;
+static bool ds_fog_enabled = false;
+static bool ds_depth_equal = false;
+static bool ds_depth_test = true;
+
+static bool ds_gui_mode = false;
+static int ds_gui_layer = 0;
+
+/* depth mapping of the last perspective projection, used for the fog table */
+static float ds_proj_m22 = -1.0F;
+static float ds_proj_m32 = -0.2F;
+
+/* logical viewport (top-left origin), for gfx_depth_range etc. */
+static int current_vp_x = 0;
+static int current_vp_y = 0;
+static int current_vp_w = DS_GUI_W;
+static int current_vp_h = DS_GUI_H;
+
+int gfx_width(void) {
+	return DS_GUI_W;
+}
+
+int gfx_height(void) {
+	return DS_GUI_H;
+}
+
+int gfx_gui_width(void) {
+	return gfx_width();
+}
+
+int gfx_gui_height(void) {
+	return gfx_height();
+}
+
+int gfx_window_width(void) {
+	return gfx_width();
+}
+
+int gfx_window_height(void) {
+	return gfx_height();
+}
+
+void gfx_pointer_to_gui(float* x, float* y) {
+	/* the touch screen is mapped to GUI space by the input layer */
+	(void)x;
+	(void)y;
+}
+
+void gfx_crosshair(struct tex_gfx* tex, int x, int y, int tx, int ty, int sx,
+				   int sy, int width, int height) {
+	/* drawn directly by the caller, like on the Wii */
+	(void)tex;
+	(void)x;
+	(void)y;
+	(void)tx;
+	(void)ty;
+	(void)sx;
+	(void)sy;
+	(void)width;
+	(void)height;
+}
+
+static void ds_load_matrix(const mat4 m) {
+	const float* f = (const float*)m;
+	m4x4 out;
+	for(int k = 0; k < 16; k++)
+		out.m[k] = floattof32(f[k]);
+	glLoadMatrix4x4(&out);
+}
+
+/* Loads modelview * translate(offset) * scale(scale). In GUI mode with the
+ * depth test disabled, each call is moved one step towards the viewer. */
+static void ds_load_modelview(float scale, const float* offset) {
+	mat4 m;
+	glm_mat4_copy(ds_modelview, m);
+
+	if(ds_gui_mode && !ds_depth_test) {
+		glm_translate(m, (vec3) {0.0F, 0.0F, (float)ds_gui_layer});
+		if(ds_gui_layer < DS_GUI_LAYER_MAX)
+			ds_gui_layer++;
+	} else if(!ds_gui_mode && !ds_depth_test && ds_gui_layer > 0) {
+		/* 3D drawn without depth test after GUI elements (the menu panorama
+		 * after gutil_bg): GX/GL just paint over, here the whole draw is
+		 * flattened onto the next GUI layer by making z_clip = c * w_clip.
+		 * 3D without depth test before any GUI (the sky) keeps its depth. */
+		mat4 p;
+		float c = -1.0F
+			+ (float)(DS_GUI_Z_EXTENT + DS_GUI_LAYER_MAX - ds_gui_layer)
+				/ 4096.0F;
+		glm_mat4_copy(ds_projection, p);
+		for(int k = 0; k < 4; k++)
+			p[k][2] = c * p[k][3];
+		glMatrixMode(GL_PROJECTION);
+		ds_load_matrix(p);
+		ds_projection_flat = true;
+		if(ds_gui_layer < DS_GUI_LAYER_MAX)
+			ds_gui_layer++;
+	} else if(ds_projection_flat && !ds_gui_mode) {
+		glMatrixMode(GL_PROJECTION);
+		ds_load_matrix(ds_projection);
+		ds_projection_flat = false;
+	}
+
+	if(offset)
+		glm_translate(m, (float*)offset);
+
+	glm_scale_uni(m, scale);
+	glMatrixMode(GL_MODELVIEW);
+	ds_load_matrix(m);
+}
+
+static void ds_apply_polyfmt(int alpha5) {
+	u32 fmt = POLY_ALPHA(alpha5) | POLY_ID(0) | ds_cull | POLY_MODULATION;
+	if(ds_fog_enabled)
+		fmt |= POLY_FOG;
+	if(ds_depth_equal)
+		fmt |= DS_POLY_DEPTH_EQUAL;
+	glPolyFmt(fmt);
+}
+
+static void ds_apply_texture(void) {
+	/* uploads the texture from RAM to VRAM if it is not resident */
+	glBindTexture(0, (ds_texture_enabled && ds_bound_tex) ?
+						 tex_ds_vram_name(ds_bound_tex) :
+						 0);
+}
+
+/* 16.16 factor converting a caller texcoord into t16 (texels * 16). */
+static int32_t ds_texcoord_factor(bool horizontal) {
+	int size = 0;
+	if(ds_bound_tex)
+		size = horizontal ? ds_bound_tex->ds_width : ds_bound_tex->ds_height;
+	float div = horizontal ? ds_texcoord_div_x : ds_texcoord_div_y;
+	return (int32_t)((float)size * 16.0F * 65536.0F / div);
+}
+
+static inline t16 ds_texcoord_fixed(uint32_t raw, int32_t factor) {
+	return (t16)(((int64_t)raw * factor) >> 16);
+}
+
+/* Texture coordinates of the indexed vertex path (display lists). */
+static void ds_emit_texcoord(uint16_t s, uint16_t t, int32_t fs, int32_t ft) {
+	if(!ds_texmtx_enabled) {
+		glTexCoord2t16(ds_texcoord_fixed(s, fs), ds_texcoord_fixed(t, ft));
+		return;
+	}
+
+	float ns = (float)s / ds_texcoord_div_x;
+	float nt = (float)t / ds_texcoord_div_y;
+	float ms = ds_texmtx[0][0] * ns + ds_texmtx[1][0] * nt + ds_texmtx[3][0];
+	float mt = ds_texmtx[0][1] * ns + ds_texmtx[1][1] * nt + ds_texmtx[3][1];
+	int w = ds_bound_tex ? ds_bound_tex->ds_width : 0;
+	int h = ds_bound_tex ? ds_bound_tex->ds_height : 0;
+	glTexCoord2t16(floattot16(ms * w), floattot16(mt * h));
+}
+
+/* Called by ds/displaylist.c: 11 byte vertices (pos 3x int16 with 8
+ * fractional bits, light index, texcoord 2x uint16). */
+void gfx_ds_draw_vertices(const uint8_t* data, size_t vertex_count) {
+	if(!data || vertex_count < 4)
+		return;
+
+	ds_load_modelview(DS_SCALE_FRAC8, NULL);
+	ds_apply_polyfmt(31);
+
+	int32_t fs = ds_texcoord_factor(true);
+	int32_t ft = ds_texcoord_factor(false);
+
+	glBegin(GL_QUADS);
+	for(size_t k = 0; k < vertex_count; k++, data += 11) {
+		int16_t x, y, z;
+		uint16_t s, t;
+		memcpy(&x, data + 0, 2);
+		memcpy(&y, data + 2, 2);
+		memcpy(&z, data + 4, 2);
+		memcpy(&s, data + 7, 2);
+		memcpy(&t, data + 9, 2);
+
+		glColor(light15[data[6]]);
+		ds_emit_texcoord(s, t, fs, ft);
+		glVertex3v16(x, y, z);
+	}
+	glEnd();
+}
+
+void gfx_setup(void) {
+	videoSetMode(MODE_0_3D);
+	vramSetBankA(VRAM_A_TEXTURE);
+	vramSetBankB(VRAM_B_TEXTURE);
+	vramSetBankC(VRAM_C_TEXTURE);
+	vramSetBankD(VRAM_D_TEXTURE);
+
+	iprintf(" glInit\n");
+	glInit();
+	glEnable(GL_TEXTURE_2D);
+	glEnable(GL_ALPHA_TEST);
+	glEnable(GL_BLEND);
+	glEnable(GL_FOG);
+	glDisable(GL_ANTIALIAS);
+	glAlphaFunc(1);
+
+	gfx_clear_buffers(255, 255, 255);
+	glClearPolyID(63);
+	glClearDepth(GL_MAX_DEPTH);
+
+	gfx_viewport_reset();
+	gfx_fog_color(255, 255, 255);
+
+	glMatrixMode(GL_TEXTURE);
+	glLoadIdentity();
+	glMatrixMode(GL_MODELVIEW);
+	glLoadIdentity();
+
+	iprintf(" tex_init\n");
+	tex_init();
+	gfx_bind_texture(&texture_terrain);
+	iprintf(" gfx_setup done\n");
+}
+
+void gfx_update_light(float daytime, const float* light_lookup) {
+	assert(daytime > -GLM_FLT_EPSILON && daytime < 1.0F + GLM_FLT_EPSILON
+		   && light_lookup);
+
+	for(int sky = 0; sky < 16; sky++) {
+		for(int torch = 0; torch < 16; torch++) {
+			uint8_t gray
+				= roundf(fmaxf(light_lookup[torch], light_lookup[sky] * daytime)
+						 * 255.0F);
+			int idx = torch * 16 + sky;
+			colors[idx * 3 + 0] = gray;
+			colors[idx * 3 + 1] = gray;
+			colors[idx * 3 + 2] = gray;
+			colors15[idx] = RGB15(gray >> 3, gray >> 3, gray >> 3);
+		}
+	}
+}
+
+float gfx_lookup_light(uint8_t light) {
+	return (float)colors[light * 3] / 255.0F;
+}
+
+void gfx_clear_buffers(uint8_t r, uint8_t g, uint8_t b) {
+	glClearColor(r >> 3, g >> 3, b >> 3, 31);
+}
+
+void gfx_finish(bool vsync) {
+	(void)vsync;
+	/* manual sort: translucent polygons keep submission order (GUI) */
+	glFlush(GL_TRANS_MANUALSORT);
+}
+
+void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
+	ptime_t start = time_get();
+	swiWaitForVBlank();
+
+	ds_gui_layer = 0;
+	tex_ds_next_frame();
+
+	if(vsync_wait)
+		*vsync_wait = time_diff_s(start, time_get());
+	if(gpu_wait)
+		*gpu_wait = 0.0F;
+}
+
+void gfx_bind_texture(struct tex_gfx* tex) {
+	assert(tex);
+	ds_bound_tex = tex;
+	ds_texcoord_div_x = tex->width > 0 ? (float)tex->width : 256.0F;
+	ds_texcoord_div_y = tex->height > 0 ? (float)tex->height : 256.0F;
+	ds_apply_texture();
+}
+
+void gfx_set_block_atlas_size(size_t atlas_size) {
+	/* block texcoords are texels of the bound atlas; nothing to do */
+	(void)atlas_size;
+}
+
+void gfx_bind_texture_virtual(struct tex_gfx* tex) {
+	assert(tex);
+	ds_bound_tex = tex;
+	ds_texcoord_div_x = 256.0F;
+	ds_texcoord_div_y = 256.0F;
+	ds_apply_texture();
+}
+
+void gfx_bind_texture_pixels(struct tex_gfx* tex) {
+	gfx_bind_texture(tex);
+}
+
+/* The 3D engine output cannot be read back without display capture; return
+ * the size and a black image. */
+void gfx_copy_framebuffer(uint8_t* dest, size_t* width, size_t* height) {
+	assert(width && height);
+	*width = DS_SCREEN_W;
+	*height = DS_SCREEN_H;
+	if(dest)
+		memset(dest, 0, DS_SCREEN_W * DS_SCREEN_H * 4);
+}
+
+void gfx_copy_world_framebuffer(uint8_t* dest, size_t* width, size_t* height) {
+	gfx_copy_framebuffer(dest, width, height);
+}
+
+void gfx_begin_panorama_capture(int size) {
+	(void)size;
+}
+
+void gfx_end_panorama_capture(void) {
+}
+
+void gfx_mode_world(void) {
+	ds_gui_mode = false;
+	gfx_matrix_texture(false, NULL);
+	gfx_write_buffers(true, true, true);
+}
+
+/* Loads an orthographic GUI projection with the DS depth mapping (see
+ * DS_GUI_Z_EXTENT) and enables the per draw call layering. */
+static void ds_load_gui_projection(mat4 ortho) {
+	mat4 proj;
+	glm_mat4_copy(ortho, proj);
+	/* z_ndc = -z / 4096 + bias: larger z (later draw calls) is nearer, the
+	 * nearest possible z maps to NDC -1 */
+	proj[2][2] = -1.0F / 4096.0F;
+	proj[3][2] = -1.0F + (float)(DS_GUI_Z_EXTENT + DS_GUI_LAYER_MAX) / 4096.0F;
+	glMatrixMode(GL_PROJECTION);
+	ds_load_matrix(proj);
+	ds_projection_flat = false;
+	ds_gui_mode = true;
+}
+
+static void ds_gui_projection(float width, float height) {
+	mat4 proj;
+	glm_ortho(0.0F, width, height, 0.0F, -1.0F, 1.0F, proj);
+	ds_load_gui_projection(proj);
+	gfx_matrix_modelview(GLM_MAT4_IDENTITY);
+}
+
+void gfx_mode_gui(void) {
+	gfx_fog(false);
+	ds_gui_projection(gfx_width(), gfx_height());
+	gfx_lighting(false);
+	gfx_blending(MODE_BLEND);
+	gfx_alpha_test(true);
+	gfx_write_buffers(true, false, false);
+}
+
+void gfx_mode_gui_viewport(uint32_t width, uint32_t height) {
+	gfx_fog(false);
+	ds_gui_projection(width, height);
+	gfx_lighting(false);
+	gfx_blending(MODE_BLEND);
+	gfx_alpha_test(true);
+	gfx_write_buffers(true, false, false);
+}
+
+static int ds_clamp(int v, int lo, int hi) {
+	return v < lo ? lo : (v > hi ? hi : v);
+}
+
+void gfx_viewport(int32_t x, int32_t y, int32_t width, int32_t height) {
+	current_vp_x = x;
+	current_vp_y = y;
+	current_vp_w = width;
+	current_vp_h = height;
+
+	/* logical top-left -> physical, then to the DS convention: bottom-left
+	 * origin and inclusive corners. Off-screen parts are clamped, which
+	 * squeezes the split-screen cover viewport instead of cropping it. */
+	int px0 = x * DS_SCREEN_W / DS_GUI_W;
+	int py0 = y * DS_SCREEN_H / DS_GUI_H;
+	int px1 = (x + width) * DS_SCREEN_W / DS_GUI_W - 1;
+	int py1 = (y + height) * DS_SCREEN_H / DS_GUI_H - 1;
+
+	px0 = ds_clamp(px0, 0, DS_SCREEN_W - 1);
+	px1 = ds_clamp(px1, 0, DS_SCREEN_W - 1);
+	py0 = ds_clamp(py0, 0, DS_SCREEN_H - 1);
+	py1 = ds_clamp(py1, 0, DS_SCREEN_H - 1);
+
+	glViewport(px0, DS_SCREEN_H - 1 - py1, px1, DS_SCREEN_H - 1 - py0);
+}
+
+void gfx_viewport_reset(void) {
+	gfx_viewport(0, 0, DS_GUI_W, DS_GUI_H);
+}
+
+void gfx_matrix_projection(mat4 proj, bool is_perspective) {
+	assert(proj);
+
+	if(!is_perspective) {
+		/* the only orthographic projections are GUI ones (gutil_bg restores
+		 * the GUI after drawing the panorama); they need the DS GUI depth
+		 * mapping, the generic one collapses all GUI layers */
+		ds_load_gui_projection(proj);
+		return;
+	}
+
+	ds_proj_m22 = proj[2][2];
+	ds_proj_m32 = proj[3][2];
+	glm_mat4_copy(proj, ds_projection);
+	ds_projection_flat = false;
+
+	ds_gui_mode = false;
+	glMatrixMode(GL_PROJECTION);
+	ds_load_matrix(proj);
+}
+
+void gfx_matrix_modelview(mat4 mv) {
+	assert(mv);
+	glm_mat4_copy(mv, ds_modelview);
+}
+
+void gfx_matrix_texture(bool enable, mat4 tex) {
+	ds_texmtx_enabled = enable;
+	if(enable) {
+		assert(tex);
+		glm_mat4_copy(tex, ds_texmtx);
+	}
+}
+
+void gfx_fog_color(uint8_t r, uint8_t g, uint8_t b) {
+	glFogColor(r >> 3, g >> 3, b >> 3, 31);
+}
+
+/* Depth buffer value (0..0x7FFF) of a point at eye distance d. */
+static int ds_depth_at(float d) {
+	if(d < 0.01F)
+		d = 0.01F;
+	float ndc = -ds_proj_m22 + ds_proj_m32 / d;
+	float depth = (ndc * 0.5F + 0.5F) * (float)GL_MAX_DEPTH;
+	return ds_clamp((int)depth, 0, GL_MAX_DEPTH);
+}
+
+void gfx_fog_pos(float dx, float dz, float distance) {
+	assert(distance > 0);
+	(void)dx;
+	(void)dz;
+
+	/* fade from 60 % to 100 % of the view distance */
+	int start = ds_depth_at(distance * 0.6F);
+	int end = ds_depth_at(distance);
+	int range = end - start;
+	if(range < 32)
+		range = 32;
+
+	/* each of the 32 table entries covers 0x400 >> shift depth units */
+	int shift = 10;
+	while(shift > 0 && (0x400 >> shift) * 32 < range)
+		shift--;
+
+	glFogShift(shift);
+	glFogOffset(start);
+	for(int k = 0; k < 32; k++)
+		glFogDensity(k, k * 127 / 31);
+}
+
+void gfx_fog(bool enable) {
+	ds_fog_enabled = enable;
+}
+
+void gfx_blending(enum gfx_blend mode) {
+	/* blending is a global switch on the DS; all modes map to alpha blend */
+	(void)mode;
+}
+
+void gfx_alpha_test(bool enable) {
+	/* global as well; stays enabled (threshold 1) */
+	(void)enable;
+}
+
+void gfx_write_buffers(bool color, bool depth, bool depth_test) {
+	(void)color;
+	(void)depth;
+	ds_depth_test = depth_test;
+}
+
+void gfx_depth_range(float depth_near, float depth_far) {
+	(void)depth_near;
+	(void)depth_far;
+}
+
+void gfx_depth_func(enum depth_func func) {
+	ds_depth_equal = (func == MODE_EQUAL);
+}
+
+void gfx_texture(bool enable) {
+	ds_texture_enabled = enable;
+	ds_apply_texture();
+}
+
+void gfx_lighting(bool enable) {
+	/* the vertex format decides: display lists use the light table, the
+	 * gfx_draw_* functions use direct colours */
+	(void)enable;
+}
+
+void gfx_hurt_flash(float amount) {
+	if(amount <= 0.0F) {
+		light15 = colors15;
+		return;
+	}
+
+	if(amount > 1.0F)
+		amount = 1.0F;
+
+	/* same light table, pushed towards red */
+	for(int k = 0; k < 256; k++) {
+		int gray = colors[k * 3];
+		int r = gray + (int)(amount * 110.0F);
+		int gb = (int)(gray * (1.0F - amount * 0.75F));
+		colors15_hurt[k] = RGB15((r > 255 ? 255 : r) >> 3, gb >> 3, gb >> 3);
+	}
+
+	light15 = colors15_hurt;
+}
+
+void gfx_cull_func(enum cull_func func) {
+	switch(func) {
+		case MODE_NONE: ds_cull = POLY_CULL_NONE; break;
+		case MODE_BACK:
+			ds_cull = DS_SWAP_CULL ? POLY_CULL_FRONT : POLY_CULL_BACK;
+			break;
+		case MODE_FRONT:
+			ds_cull = DS_SWAP_CULL ? POLY_CULL_BACK : POLY_CULL_FRONT;
+			break;
+	}
+}
+
+void gfx_scissor(bool enable, uint32_t x, uint32_t y, uint32_t width,
+				 uint32_t height) {
+	/* no scissor on the DS; split-screen strips rely on the viewport */
+	(void)enable;
+	(void)x;
+	(void)y;
+	(void)width;
+	(void)height;
+}
+
+void gfx_draw_lines(size_t vertex_count, const int16_t* vertices,
+					const uint8_t* colors) {
+	assert(vertices && colors);
+
+	ds_load_modelview(DS_SCALE_FRAC8, NULL);
+	ds_apply_polyfmt(31);
+	glBindTexture(0, 0);
+
+	/* a triangle with two equal vertices is rendered as a line */
+	glBegin(GL_TRIANGLES);
+	for(size_t k = 0; k + 1 < vertex_count; k += 2) {
+		const int16_t* a = vertices + k * 3;
+		const int16_t* b = vertices + (k + 1) * 3;
+		glColor3b(colors[k * 4 + 0], colors[k * 4 + 1], colors[k * 4 + 2]);
+		glVertex3v16(a[0], a[1], a[2]);
+		glColor3b(colors[k * 4 + 4], colors[k * 4 + 5], colors[k * 4 + 6]);
+		glVertex3v16(b[0], b[1], b[2]);
+		glVertex3v16(b[0], b[1], b[2]);
+	}
+	glEnd();
+
+	ds_apply_texture();
+}
+
+void gfx_draw_quads(size_t vertex_count, const int16_t* vertices,
+					const uint8_t* colors, const uint16_t* texcoords) {
+	assert(vertices && colors && texcoords);
+
+	ds_load_modelview(DS_SCALE_FRAC0, NULL);
+
+	int32_t fs = ds_texcoord_factor(true);
+	int32_t ft = ds_texcoord_factor(false);
+	int alpha_cur = -1;
+
+	for(size_t q = 0; q + 3 < vertex_count; q += 4) {
+		/* polygon alpha comes from the first vertex; 0 would mean wireframe */
+		int alpha = colors[q * 4 + 3] >> 3;
+		if(alpha == 0)
+			continue;
+
+		if(alpha != alpha_cur) {
+			if(alpha_cur >= 0)
+				glEnd();
+			ds_apply_polyfmt(alpha);
+			glBegin(GL_QUADS);
+			alpha_cur = alpha;
+		}
+
+		for(size_t k = q; k < q + 4; k++) {
+			glColor3b(colors[k * 4 + 0], colors[k * 4 + 1], colors[k * 4 + 2]);
+			glTexCoord2t16(ds_texcoord_fixed(texcoords[k * 2 + 0], fs),
+						   ds_texcoord_fixed(texcoords[k * 2 + 1], ft));
+			glVertex3v16(vertices[k * 3 + 0], vertices[k * 3 + 1],
+						 vertices[k * 3 + 2]);
+		}
+	}
+
+	if(alpha_cur >= 0)
+		glEnd();
+}
+
+void gfx_draw_quads_flt(size_t vertex_count, const float* vertices,
+						const uint8_t* colors, const float* texcoords) {
+	assert(vertices && colors && texcoords);
+
+	if(vertex_count < 4)
+		return;
+
+	/* emit relative to the first vertex so world-space positions fit into
+	 * the +-8 range of v16 (after dividing by 16: +-128 units) */
+	vec3 origin = {vertices[0], vertices[1], vertices[2]};
+	ds_load_modelview(DS_SCALE_FRAC8, origin);
+
+	int w = ds_bound_tex ? ds_bound_tex->ds_width : 0;
+	int h = ds_bound_tex ? ds_bound_tex->ds_height : 0;
+	int alpha_cur = -1;
+
+	for(size_t q = 0; q + 3 < vertex_count; q += 4) {
+		int alpha = colors[q * 4 + 3] >> 3;
+		if(alpha == 0)
+			continue;
+
+		if(alpha != alpha_cur) {
+			if(alpha_cur >= 0)
+				glEnd();
+			ds_apply_polyfmt(alpha);
+			glBegin(GL_QUADS);
+			alpha_cur = alpha;
+		}
+
+		for(size_t k = q; k < q + 4; k++) {
+			glColor3b(colors[k * 4 + 0], colors[k * 4 + 1], colors[k * 4 + 2]);
+			glTexCoord2t16(floattot16(texcoords[k * 2 + 0] * w),
+						   floattot16(texcoords[k * 2 + 1] * h));
+			glVertex3v16(
+				floattov16((vertices[k * 3 + 0] - origin[0]) / DS_SCALE_FRAC8),
+				floattov16((vertices[k * 3 + 1] - origin[1]) / DS_SCALE_FRAC8),
+				floattov16((vertices[k * 3 + 2] - origin[2]) / DS_SCALE_FRAC8));
+		}
+	}
+
+	if(alpha_cur >= 0)
+		glEnd();
+}
+
+void gfx_apply_render_scale(int pct) {
+	(void)pct;
+}

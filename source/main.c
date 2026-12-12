@@ -18,6 +18,7 @@
 */
 
 #include <assert.h>
+#include "platform/big_bss.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,11 +47,17 @@
 #endif
 
 #ifdef PLATFORM_WII
-	#include "fat.h"
+	#include <fat.h>
 	#include <gccore.h>
 	#include <ogc/usb.h>
 	#include <network.h>
 	#include <unistd.h>
+#endif
+
+#ifdef PLATFORM_DS
+  #include <fat.h>
+  #include <unistd.h>
+  #include <nds.h>
 #endif
 
 #include "item/recipe.h"
@@ -432,11 +439,37 @@ static void hitch_end(float* prof_tick_ms, ptime_t time_before) {
 
 
 
+#ifdef PLATFORM_DS
+#define BOOT_LOG(...) iprintf(__VA_ARGS__)
+#else
+#define BOOT_LOG(...) ((void)0)
+#endif
+
 /////////////////////////////////////////////////
 // MAIN()
 /////////////////////////////////////////////////
 int main(int argc, char **argv) 
 {
+#ifdef PLATFORM_DS
+	/* Large buffers live in the extended DSi RAM (see platform/big_bss.h),
+	 * which does not exist on the original DS. */
+	if(!isDSiMode()) {
+		consoleDemoInit();
+		iprintf("CavEX2 requires a Nintendo DSi\n"
+				"(or a 3DS in DSi mode).\n");
+		while(1)
+			swiWaitForVBlank();
+	}
+
+	/* Text console on the bottom screen for status and error output. Uses
+	 * VRAM bank H so banks A-D stay free for 3D textures. */
+	videoSetModeSub(MODE_0_2D);
+	vramSetBankH(VRAM_H_SUB_BG);
+	consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false, true);
+	iprintf("CavEX2 (DSi)\n");
+	/* show a crash screen with registers instead of freezing silently */
+	defaultExceptionHandler();
+#endif
 #ifdef PLATFORM_PC
  #ifndef _WIN32
 	signal(SIGPIPE, SIG_IGN);
@@ -543,12 +576,49 @@ int main(int argc, char **argv)
 	if (!config_create(&gstate.config_user, "config_wii.json")) {
 		CAVEX_DEBUG_PRINTF("Failed to load config.json\n");
 	}
-#else
+#endif
+#ifdef PLATFORM_DS
+	{
+		bool fat_ok = fatInitDefault();
+		char cwd[128];
+		iprintf("FAT: %s\n", fat_ok ? "ok" : "FAILED");
+		iprintf("argc=%d argv0=%s\n", argc,
+				(argc > 0 && argv && argv[0]) ? argv[0] : "(none)");
+		/* Loaders like Unlaunch pass no argv, so the working directory is the
+		 * card root. Fall back to a list of common install directories. */
+		static const char* const game_dirs[] = {
+			".", "sd:/cavex", "sd:/apps/cavex", "sd:/cavex2",
+			"sd:/apps/cavex2", "sd:/", "fat:/cavex", "fat:/apps/cavex",
+			"fat:/cavex2", "fat:/apps/cavex2", "fat:/",
+		};
+		bool found = false;
+		for(size_t k = 0; k < sizeof(game_dirs) / sizeof(*game_dirs); k++) {
+			if(chdir(game_dirs[k]) != 0)
+				continue;
+			FILE* probe = fopen("assets/terrain.png", "rb");
+			if(probe) {
+				fclose(probe);
+				found = true;
+				break;
+			}
+		}
+		iprintf("cwd: %s\n", getcwd(cwd, sizeof(cwd)) ? cwd : "(unknown)");
+		iprintf("assets/terrain.png: %s\n", found ? "found" : "MISSING");
+	}
+
+	/* created from FROZEN_CONFIG_DS in the game directory if missing */
+	if(!config_create(&gstate.config_user, "config_ds.json"))
+		iprintf("config_ds.json: FAILED\n");
+#endif
+#ifdef PLATFORM_PC
 	load_config();
 #endif
 
 	settings_init();
 
+#ifdef PLATFORM_DS
+	iprintf("input_init...\n");
+#endif
 	input_init();
 	blocks_init();
 	items_init();
@@ -556,11 +626,17 @@ int main(int argc, char **argv)
 	//render_monster_init();
 
 	recipe_init();
+#ifdef PLATFORM_DS
+	iprintf("gfx_setup...\n");
+#endif
 	gfx_setup();
 	
+	BOOT_LOG("menu_screen_set...\n");
 	menu_screen_set(&screen_mainmenu);
 
+	BOOT_LOG("world_create ow...\n");
 	world_create(&gstate.world);
+	BOOT_LOG("world_create nether...\n");
 	world_create(&gstate.world_nether);
 	gstate.world_nether.dimension = WORLD_DIM_NETHER;
 #ifdef SPLITSCREEN
@@ -578,11 +654,16 @@ int main(int argc, char **argv)
 		gstate.windows_by_player[0][k] = NULL;
 #endif
 
+	BOOT_LOG("clin_init...\n");
 	clin_init();
+	BOOT_LOG("svin_init...\n");
 	svin_init();
+	BOOT_LOG("chunk_mesher_init...\n");
 	chunk_mesher_init();
+	BOOT_LOG("particle_init...\n");
 	particle_init();
 
+	BOOT_LOG("dict_entity_init...\n");
 	dict_entity_init(gstate.entities);
 	gstate.local_player = NULL;
 	gstate.in_water = false;
@@ -593,8 +674,10 @@ int main(int argc, char **argv)
 	 * main() -- auf der Wii sprengt das mit dem MY=0-Custom-crt0 den kleineren
 	 * Main-Stack und die App startet gar nicht erst. Es gibt nur diese eine
 	 * Instanz und main() laeuft einmal, also statisch in den BSS legen. */
-	static struct server_local server;
+	static struct server_local server BIG_BSS;
+	BOOT_LOG("server_local_create...\n");
 	server_local_create(&server);
+	BOOT_LOG("server_local_create ok\n");
 
 	ptime_t last_frame = time_get();
 	ptime_t last_tick = last_frame;
@@ -616,6 +699,9 @@ int main(int argc, char **argv)
     );
 	#endif /*PLATFORM_WII*/
 
+#ifdef PLATFORM_DS
+	iprintf("sound_init...\n");
+#endif
 	sound_init();
 
 	{
@@ -1449,7 +1535,11 @@ int main(int argc, char **argv)
 					(uint8_t[]){0,0,0,255, 0,0,0,255, 0,0,0,255, 0,0,0,255},
 					(uint16_t[]){0,0, 0,0, 0,0, 0,0});
 				gfx_texture(true);
+#ifdef SPLITSCREEN
 				if(gstate.player_dims[0] == WORLD_DIM_OVERWORLD)
+#else
+				if(gstate.player_dims == WORLD_DIM_OVERWORLD)
+#endif
 					gutil_bg_block(TEXAT_NETHERRACK);
 				else
 					gutil_bg();
@@ -1561,7 +1651,8 @@ int main(int argc, char **argv)
 		} else {
 			boot_dol("boot.dol", NULL);
 		}
-#else
+#endif
+#ifdef PLATFORM_PC
 		boot_dol("boot.dol", NULL);
 #endif
 	}

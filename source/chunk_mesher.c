@@ -22,6 +22,8 @@
 /* ---- CHUNK DEBUG ---- Auf 1 setzen, nur diese Datei neu kompilieren ---- */
 #define CHUNK_MESHER_DEBUG 0
 /* ----------------------------------------------------------------------- */
+#include "platform/big_bss.h"
+
 #if CHUNK_MESHER_DEBUG
 #include <stdarg.h>
 #include <stdio.h>
@@ -82,7 +84,7 @@ struct chunk_mesher_rpc {
 	} result;
 };
 
-static struct chunk_mesher_rpc rpc_msg[CHUNK_MESHER_QLENGTH];
+static struct chunk_mesher_rpc rpc_msg[CHUNK_MESHER_QLENGTH] BIG_BSS;
 static struct thread_channel mesher_requests;
 static struct thread_channel mesher_results;
 static struct thread_channel mesher_empty_msg;
@@ -632,7 +634,9 @@ void chunk_mesher_init() {
 	for(int k = 0; k < CHUNK_MESHER_QLENGTH; k++)
 		tchannel_send(&mesher_empty_msg, rpc_msg + k, true);
 
-	struct thread t;
+	/* static: auf dem DS liegt der calico-Scheduler-Zustand in struct thread,
+	 * der darf nach Rueckkehr dieser Funktion nicht vom Stack verschwinden. */
+	static struct thread t;
 	/* Priority 64: well ABOVE the local server thread (priority 8). On the single-core
 	 * Wii the server (chunk generation) used to preempt the mesher (was priority
 	 * 4), so the mesher starved and a backlog of dirty chunks never got rebuilt --
@@ -640,7 +644,13 @@ void chunk_mesher_init() {
 	 * mesher the higher priority makes meshing win over generation: the worker
 	 * only blocks waiting for requests, so when there is meshing to do it preempts
 	 * generation, and generation transparently uses the leftover time. */
+#ifdef PLATFORM_DS
+	iprintf(" mesher: thread_create\n");
+#endif
 	thread_create(&t, chunk_mesher_local_thread, NULL, 64);
+#ifdef PLATFORM_DS
+	iprintf(" mesher: thread %s\n", t.stack ? "ok" : "NO MEM");
+#endif
 }
 
 void chunk_mesher_receive() {

@@ -142,7 +142,7 @@ static void screen_mainmenu_update(struct screen* s, float dt) {
 			NULL);
 		return;
 	}
-#endif
+#endif /* WITH_PYTHON */
 
 	if (server_failed) {
 		if (input_pressed(IB_ANY, 0)) {

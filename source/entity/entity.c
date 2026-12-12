@@ -722,7 +722,6 @@ float entity_get_horizontal_speed(vec3 delta) {
     return sqrtf(delta[0]*delta[0] + delta[2]*delta[2]);
 }
 
-
 void entity_blend_body_to_head(float* body_yaw, float head_yaw, float factor) {
     float diff = head_yaw - *body_yaw;
     while (diff >  M_PI) diff -= 2.0f * M_PI;

@@ -24,3 +24,7 @@
 #ifdef PLATFORM_PC
 #include "pc/gfx.c"
 #endif
+
+#ifdef PLATFORM_DS
+#include "ds/gfx.c"
+#endif

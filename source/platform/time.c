@@ -113,3 +113,41 @@ int get_random(int from, int to) {
 	return (rand() % to + from);
 }
 #endif
+
+#ifdef PLATFORM_DS
+
+#include <stdlib.h>
+#include <time.h>
+
+#include <calico/system/tick.h>
+
+/* ptime_t counts calico system ticks (TICK_FREQ, about 523 kHz). */
+#define DS_TICKS_PER_MS (TICK_FREQ / 1000)
+
+static u64 ds_time_base = 0;
+
+void time_reset() {
+	ds_time_base = tickGetCount();
+	srand(time(NULL));
+}
+
+ptime_t time_get() {
+	return tickGetCount() - ds_time_base;
+}
+
+ptime_t time_add_ms(ptime_t t, unsigned int ms) {
+	return t + (ptime_t)DS_TICKS_PER_MS * ms;
+}
+
+int32_t time_diff_ms(ptime_t f, ptime_t s) {
+	return (int32_t)((int64_t)(s - f) / DS_TICKS_PER_MS);
+}
+
+float time_diff_s(ptime_t f, ptime_t s) {
+	return (float)(int64_t)(s - f) / (float)TICK_FREQ;
+}
+
+int get_random(int from, int to) {
+	return (rand() % to + from);
+}
+#endif

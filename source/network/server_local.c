@@ -18,6 +18,8 @@
 */
 
 #include <assert.h>
+#include "../platform/big_bss.h"
+#include "../platform/debug_log.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +27,12 @@
 
 #include <stdio.h>
 
+#ifndef SPLITSCREEN
+	#define player players
+	#define DEFAULT_PLAYER_PID 0
+#else
+	#define DEFAULT_PLAYER_PID pid
+#endif
 
 #define PRESSURE_PLATE_DEBUG 0
 
@@ -41,9 +49,7 @@
 #include "../particle.h"
 #include "../platform/thread.h"
 #include "../daytime.h"
-#ifdef SPLITSCREEN
 #include "../game/game_state.h"
-#endif
 #include "client_interface.h"
 #include "inventory_logic.h"
 #include "server_interface.h"
@@ -153,6 +159,7 @@ static int64_t server_local_last_played(void) {
 	return current;
 }
 
+#ifdef SPLITSCREEN
 struct server_player2_save {
 	uint32_t magic;
 	uint32_t version;
@@ -247,6 +254,7 @@ static void server_local_load_player2(struct server_local* s) {
 	player->inventory.picked_item = save.picked_item;
 	memcpy(player->inventory.items, save.items, sizeof(save.items));
 }
+#endif
 
 static const int server_local_spawn_animals[] = {
 	ANIMAIL_PIG,
@@ -620,7 +628,11 @@ static bool portal_scan_axis(struct server_local* s,
 	int reg_x = sx + hdx * h_min;
 	int reg_z = sz + hdz * h_min;
 	server_local_register_portal(s, reg_x, y_min, reg_z,
-	                              s->players[s->active_player_id].dimension);
+	                              s->players
+#ifdef SPLITSCREEN 
+								  [s->active_player_id]
+#endif
+								  .dimension);
 	return true;
 }
 
@@ -676,7 +688,11 @@ void server_local_collapse_portal(struct server_local* s, int x, int y, int z) {
 	/* Nur registrierte Portale löschen, deren Position INNERHALB der
 	 * kollabierten Region liegt (±1 Block Toleranz für die Frame-Kante).
 	 * Ein separates Portal daneben bleibt erhalten. */
-	enum world_dim dim = s->players[s->active_player_id].dimension;
+	enum world_dim dim = s->players
+#ifdef SPLITSCREEN
+	[s->active_player_id]
+#endif
+	.dimension;
 	int di = WDIM_IDX(dim);
 	for(int i = 0; i < MAX_PORTAL_ENTRIES; i++) {
 		if(!s->portal_registry[di][i].valid) continue;
@@ -1077,7 +1093,11 @@ static int server_local_place_destination_portal(struct server_local* s,
 #define PORTAL_SEARCH_RADIUS_OVERWORLD 1024
 
 static void server_local_switch_dimension(struct server_local* s, int player_id) {
-	struct server_player* sp = &s->players[player_id];
+	struct server_player* sp = &s->players
+#ifdef SPLITSCREEN
+	[player_id]
+#endif
+	;
 	enum world_dim dest_dim = (sp->dimension == WORLD_DIM_OVERWORLD)
 	                          ? WORLD_DIM_NETHER : WORLD_DIM_OVERWORLD;
 	double scale = (dest_dim == WORLD_DIM_NETHER) ? (1.0 / 8.0) : 8.0;
@@ -1262,9 +1282,9 @@ struct entity* server_local_spawn_item(vec3 pos, struct item_data* it,
 		float ry = glm_rad(s->players[pid].ry + 90.0F
 						   + (rand_gen_flt(&s->rand_src) - 0.5F) * 22.5F);
 #else
-		float rx = glm_rad(-s->player.rx
+		float rx = glm_rad(-s->players.rx
 						   + (rand_gen_flt(&s->rand_src) - 0.5F) * 22.5F);
-		float ry = glm_rad(s->player.ry + 90.0F
+		float ry = glm_rad(s->players.ry + 90.0F
 						   + (rand_gen_flt(&s->rand_src) - 0.5F) * 22.5F);
 #endif
 		e->vel[0] = sinf(rx) * sinf(ry) * 0.25F;
@@ -1286,7 +1306,11 @@ struct entity* server_local_spawn_item(vec3 pos, struct item_data* it,
 		.payload.spawn_item.item = e->data.item.item,
 		.payload.spawn_item.pos = {e->pos[0], e->pos[1], e->pos[2]},
 		.payload.spawn_item.vel = {e->vel[0], e->vel[1], e->vel[2]},
-		.payload.spawn_item.dimension = s->players[s->active_player_id].dimension,
+		.payload.spawn_item.dimension = s->players
+#ifdef SPLITSCREEN
+		[s->active_player_id]
+#endif
+		.dimension,
 	});
 
 	return e;
@@ -1311,7 +1335,11 @@ struct entity* server_local_spawn_item_velocity(vec3 pos, struct item_data* it,
 		.payload.spawn_item.item = e->data.item.item,
 		.payload.spawn_item.pos = {e->pos[0], e->pos[1], e->pos[2]},
 		.payload.spawn_item.vel = {e->vel[0], e->vel[1], e->vel[2]},
-		.payload.spawn_item.dimension = s->players[s->active_player_id].dimension,
+		.payload.spawn_item.dimension = s->players
+#ifdef SPLITSCREEN
+		[s->active_player_id]
+#endif
+		.dimension,
 	});
 
 	return e;
@@ -1347,7 +1375,11 @@ struct entity* server_local_spawn_monster(vec3 pos, int monster_id,
 		.payload.spawn_monster.entity_id = e->id,
 		.payload.spawn_monster.monster_id = monster_id,
 		.payload.spawn_monster.pos = {e->pos[0], e->pos[1], e->pos[2]},
-		.payload.spawn_monster.dimension = s->players[s->active_player_id].dimension,
+		.payload.spawn_monster.dimension = s->players
+#ifdef SPLITSCREEN
+		[s->active_player_id]
+#endif
+		.dimension,
 	});
 
 	return e;
@@ -1720,7 +1752,7 @@ void server_local_tick_fluids(struct server_local* s) {
 	// Snapshot this round's schedule; cells woken while we process (via
 	// server_world_set_block -> schedule_fluid during the flush below) accumulate
 	// fresh in fluid_sched and are handled next round -> one ring per round.
-	static struct fluid_pos work[MAX_FLUID_UPDATES];
+	static struct fluid_pos work[MAX_FLUID_UPDATES] BIG_BSS;
 	memcpy(work, s->fluid_sched, (size_t)n * sizeof(struct fluid_pos));
 	s->fluid_sched_count = 0;
 	// clear the dedup table so next round's wakes start fresh
@@ -1938,7 +1970,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				= call->payload.window_click.window,
 			});
 
-			server_local_send_inv_changes(pid, changes,
+			server_local_send_inv_changes(DEFAULT_PLAYER_PID, changes,
 										  player->active_inventory,
 										  call->payload.window_click.window);
 			set_inv_slot_clear(changes);
@@ -2170,7 +2202,8 @@ static void server_local_process(struct server_rpc* call, void* user) {
 						}
 
 						server_local_damage_held_item(
-							player, pid,
+							player,
+							DEFAULT_PLAYER_PID, 
 							tool_wear_on_block_break(blocks[blk.type], it));
 					}
 				}
@@ -2180,7 +2213,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 			if(player->has_pos) {
 				clin_rpc_send(&(struct client_rpc) {
 					.type = CRPC_PLAYER_ANIMATION,
-					.payload.player_animation.player_id = pid,
+					.payload.player_animation.player_id = DEFAULT_PLAYER_PID,
 					.payload.player_animation.digging
 						= call->payload.player_animation.digging,
 				});
@@ -2192,7 +2225,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				struct item_data held;
 				if(inventory_get_hotbar_item(&player->inventory, &held)
 				   && server_local_item_is_food(held.id)) {
-					server_local_eat(s, pid, held.id);
+					server_local_eat(s, DEFAULT_PLAYER_PID, held.id);
 					break;
 				}
 			}
@@ -2276,7 +2309,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 						   && server_world_get_block(AWORLD(s), on.x, on.y,
 													 on.z, &blk_after)
 						   && blk_after.type == BLOCK_FARMLAND)
-							server_local_damage_held_item(player, pid, 1);
+							server_local_damage_held_item(player, DEFAULT_PLAYER_PID, 1);
 
 						bool do_place = place_block;
 						place_block = false;
@@ -2286,7 +2319,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 								= call->payload.block_place.placement_id != 0;
 							s->placement_sync_id
 								= call->payload.block_place.placement_id;
-							s->placement_sync_player_id = pid;
+							s->placement_sync_player_id = DEFAULT_PLAYER_PID;
 							placed = it->onItemPlace(
 								s, &it_data, &where, &on,
 								call->payload.block_place.side);
@@ -2297,7 +2330,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 						s->placement_sync_pending
 							= call->payload.block_place.placement_id != 0;
 						s->placement_sync_id = call->payload.block_place.placement_id;
-						s->placement_sync_player_id = pid;
+						s->placement_sync_player_id = DEFAULT_PLAYER_PID;
 						placed = it->onItemPlace(
 							s, &it_data, &where, &on,
 							call->payload.block_place.side);
@@ -2333,7 +2366,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 						size_t slot
 							= inventory_get_hotbar(&player->inventory);
 						struct server_placement_record *record
-							= &s->last_placement[pid];
+							= &s->last_placement[DEFAULT_PLAYER_PID];
 						record->valid = have_placed_block
 							&& call->payload.block_place.placement_id != 0;
 						record->id = call->payload.block_place.placement_id;
@@ -2392,7 +2425,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 			}
 			break;
 		case SRPC_BLOCK_PLACE_REJECT: {
-			struct server_placement_record *record = &s->last_placement[pid];
+			struct server_placement_record *record = &s->last_placement[DEFAULT_PLAYER_PID];
 			struct block_data current;
 			if(record->valid && record->id == call->payload.block_place_reject.placement_id
 			   && record->x == call->payload.block_place_reject.x
@@ -2449,7 +2482,9 @@ static void server_local_process(struct server_rpc* call, void* user) {
 			level_archive_write_player(
 				&s->level, (vec3) {player->x, player->y, player->z},
 				(vec2) {player->rx, player->ry}, NULL, player->dimension);
+#ifdef SPLITSCREEN
 			server_local_save_player2(s);
+#endif
 
 			level_archive_write_inventory(&s->level, &player->inventory);
 			level_archive_write_creative_inventory(
@@ -2516,7 +2551,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		          = inventory_get_hotbar_item(&player->inventory, &weapon_data)
 		          ? item_get(&weapon_data) : NULL;
 		      e->health -= tool_attack_damage(weapon);
-		      server_local_damage_held_item(player, pid,
+		      server_local_damage_held_item(player, DEFAULT_PLAYER_PID,
 		                                    tool_wear_on_attack(weapon));
 		    }
 		    if (e->type == ENTITY_MONSTER) {
@@ -2530,8 +2565,16 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		          && (e->data.monster.id == ANIMAIL_PIG
 		              || e->data.monster.id == ANIMAIL_SHEEP
 		              || e->data.monster.id == MONSTER_CREEPER)) {
-		        float kx = e->pos[0] - (float)s->players[pid].x;
-		        float kz = e->pos[2] - (float)s->players[pid].z;
+		        float kx = e->pos[0] - (float)s->players
+#ifdef SPLITSCREEN
+				[pid]
+#endif				
+				.x;
+		        float kz = e->pos[2] - (float)s->players
+#ifdef SPLITSCREEN
+				[pid]
+#endif
+				.z;
 		        float len = sqrtf(kx * kx + kz * kz);
 		        if (len < 0.001f) {
 		          kx = 1.0f;
@@ -2562,7 +2605,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				if(e->data.monster.id == ANIMAIL_PIG
 				   || e->data.monster.id == ANIMAIL_SHEEP) {
 					e->data.monster.flee_time = 100;
-					e->data.monster.flee_player_id = pid;
+					e->data.monster.flee_player_id = DEFAULT_PLAYER_PID;
 				}
 				bool starting_creeper_fuse =
 					e->data.monster.id == MONSTER_CREEPER
@@ -2620,13 +2663,13 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		  struct item_data it_data;
 		  if(inventory_get_hotbar_item(&player->inventory, &it_data)) {
 		    struct item* it = item_get(&it_data);
-		    if(server_local_eat(s, pid, it_data.id)) {
+		    if(server_local_eat(s, DEFAULT_PLAYER_PID, it_data.id)) {
 		      /* Food use was handled above. */
 		    } else if(it && it_data.id == ITEM_MILK_BUCKET && it->onItemPlace) {
 		      it->onItemPlace(s, &it_data, NULL, NULL, SIDE_TOP);
 		    } else if(it && it_data.id == ITEM_FISHING_ROD) {
 		      // Cast or reel: find an existing hook owned by this player.
-		      uint32_t owner_key = (uint32_t)pid + 1;
+		      uint32_t owner_key = (uint32_t)DEFAULT_PLAYER_PID + 1;
 		      uint32_t existing_id = 0;
 		      bool has_bite = false;
 		      struct item_data catch_item = {.id = 0};
@@ -2675,7 +2718,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 
 		      // Reduce rod durability by 1 on each cast or reel-in.
 		      // If it breaks, clear the hotbar slot.
-		      server_local_damage_held_item(player, pid, 1);
+		      server_local_damage_held_item(player, DEFAULT_PLAYER_PID, 1);
 		    }
 		  }
 		} break;
@@ -2726,7 +2769,10 @@ static void server_local_process(struct server_rpc* call, void* user) {
 #ifdef SRPC_LOAD_WORLD_DEBUG
 			CAVEX_DEBUG_PRINTF("[DEBUG server_local SRPC_LOAD_WORLD] name='%s'\n", string_get_cstr(s->level_name));
 #endif
+			DLOG("srv: load %s%s", string_get_cstr(s->level_name),
+				 s->find_spawn ? " (new)" : "");
 			if(level_archive_create(&s->level, s->level_name)) {
+				DLOG("srv: level.dat ok");
 				memset(s->creative_saved_items, 0,
 					   sizeof(s->creative_saved_items));
 				level_archive_read_creative_inventory(
@@ -2743,6 +2789,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				 * immer in der Oberwelt (Spawn-Punkt ist immer Overworld). */
 				server_world_create(&s->worlds[0], s->level_name, WORLD_DIM_OVERWORLD);
 				server_world_create(&s->worlds[1], s->level_name, WORLD_DIM_NETHER);
+				DLOG("srv: worlds created");
 				{
 					int64_t world_seed = 0;
 					if(!level_archive_read(&s->level, LEVEL_RANDOM_SEED, &world_seed, 0)
@@ -2751,17 +2798,26 @@ static void server_local_process(struct server_rpc* call, void* user) {
 							string_get_cstr(s->level_name));
 						level_archive_write(&s->level, LEVEL_RANDOM_SEED, &world_seed);
 					}
+					DLOG("srv: seed read");
 					server_world_set_seed(&s->worlds[0], world_seed);
+					DLOG("srv: seed overworld set");
 					server_world_set_seed(&s->worlds[1], world_seed);
+					DLOG("srv: seed nether set");
 				}
 				s->world_initialized = true;
 
 				level_archive_read(&s->level, LEVEL_TIME, &s->world_time, 0);
+				DLOG("srv: time read");
 
 				{
 					int32_t gm = 0;
 					level_archive_read(&s->level, LEVEL_PLAYER_GAMEMODE, &gm, 0);
-					s->players[0].creative = (gm == 1);
+					DLOG("srv: gamemode %ld", (long)gm);
+					s->players
+#ifdef SPLITSCREEN
+					[0]
+#endif	
+					.creative = (gm == 1);
 				}
 
 				// Read health/spawn if present (old `level.dat` may not have it).
@@ -2780,6 +2836,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 					level_archive_read(&s->level, LEVEL_PLAYER_SPAWNX, &spawn_x, 0);
 					level_archive_read(&s->level, LEVEL_PLAYER_SPAWNY, &spawn_y, 0);
 					level_archive_read(&s->level, LEVEL_PLAYER_SPAWNZ, &spawn_z, 0);
+					DLOG("srv: health/spawn read");
 
 #ifdef SPLITSCREEN
 						int player_count = splitscreen_player_count();
@@ -2828,21 +2885,29 @@ static void server_local_process(struct server_rpc* call, void* user) {
 						player->active_inventory = &player->inventory;
 						player->finished_loading = false;
 
+						DLOG("srv: reading inventory");
 						level_archive_read_inventory(&s->level, &player->inventory);
 #endif
 					}
 
+				DLOG("srv: player read");
 				chest_archive_read(s->chest_pos, s->chest_items[0], s->level_name);
+				DLOG("srv: chests read");
 					dispenser_archive_read(s->dispenser_pos, s->dispenser_items[0], s->level_name);
 					/* A powered dispenser loaded from disk has no rising edge. */
 				for(int i = 0; i < MAX_DISPENSERS; i++)
 					s->dispenser_state_initialized[i] = false;
+				DLOG("srv: dispensers read");
 				furnace_archive_read(s->furnaces, s->level_name);
+				DLOG("srv: furnaces read");
 				sign_archive_read(s->sign_pos, s->sign_texts[0], s->level_name);
+				DLOG("srv: signs read");
 				server_local_load_portal_registry(s);
+				DLOG("srv: portals read");
 
 				dict_entity_reset(s->entities);
 
+				DLOG("srv: archives read, streaming");
 				clin_rpc_send(&(struct client_rpc) {
 					.type = CRPC_WORLD_RESET,
 					.payload.world_reset.dimension = dim,
@@ -3068,7 +3133,11 @@ static void server_local_update(struct server_local* s) {
 		{
 			bool _ow_tick_player = false;
 			for(int _i = 0; _i < _pc; _i++) {
-				if(s->players[_i].dimension == WORLD_DIM_OVERWORLD) {
+				if(s->players
+#ifdef SPLITSCREEN
+					[_i]
+#endif
+					.dimension == WORLD_DIM_OVERWORLD) {
 					s->active_player_id = (uint8_t)_i;
 					_ow_tick_player = true;
 					break;
@@ -3086,7 +3155,11 @@ static void server_local_update(struct server_local* s) {
 		if(s->worlds[1].initialized) {
 			bool _nether_has_player = false;
 			for(int _i = 0; _i < _pc; _i++) {
-				if(s->players[_i].dimension == WORLD_DIM_NETHER) {
+				if(s->players
+#ifdef SPLITSCREEN
+					[_i]
+#endif
+					.dimension == WORLD_DIM_NETHER) {
 					s->active_player_id = (uint8_t)_i;
 					_nether_has_player = true;
 					break;
@@ -3094,10 +3167,17 @@ static void server_local_update(struct server_local* s) {
 			}
 			if(_nether_has_player) {
 				/* Nether-Spieler-Chunk-Position für den Tick verwenden */
+#ifdef SPLITSCREEN
 				w_coord_t _npx = WCOORD_CHUNK_OFFSET(
 				    floor(s->players[s->active_player_id].x));
 				w_coord_t _npz = WCOORD_CHUNK_OFFSET(
 				    floor(s->players[s->active_player_id].z));
+#else
+				w_coord_t _npx = WCOORD_CHUNK_OFFSET(
+				    floor(s->players.x));
+				w_coord_t _npz = WCOORD_CHUNK_OFFSET(
+				    floor(s->players.z));
+#endif
 				particle_spawn_dim = WORLD_DIM_NETHER;
 			server_world_random_tick(&s->worlds[1], &s->rand_src, s,
 				                         _npx, _npz, vd > 2 ? vd - 2 : 0);
@@ -3656,6 +3736,26 @@ unload_done: ;
 			break;
 		}
 	}
+#ifdef PLATFORM_DS
+	/* loading status once per second on the bottom screen: chunks in the
+	 * server world, loaded/generated in this tick, generation progress of the
+	 * pending chunk, server ticks per second, used heap */
+	{
+		static ptime_t last_status;
+		static int ticks;
+		ptime_t now = time_get();
+		ticks++;
+		if(!finished_loading && time_diff_ms(last_status, now) >= 1000) {
+			int prog = server_world_pending_progress(&s->worlds[0]);
+			DLOG("ch%u l%d g%d p%d%% t%d %uK %s",
+				 (unsigned)dict_server_chunks_size(s->worlds[0].chunks),
+				 loaded_this_tick, generated_this_tick, prog, ticks,
+				 debug_log_heap_kib(), chunk_loop_break ? chunk_loop_break : "-");
+			last_status = now;
+			ticks = 0;
+		}
+	}
+#endif
 	#if WORLD_GENERATOR_DEBUG && defined(PLATFORM_PC)
 	{
 		static ptime_t last_generator_log;
@@ -3877,6 +3977,7 @@ unload_done: ;
 		}
 
 		s->player.finished_loading = true;
+		DLOG("srv: spawn area ready");
 
 		/* spawn area is loaded and the hotbar was sent -> start the game */
 		clin_rpc_send(&(struct client_rpc) {
@@ -4432,6 +4533,45 @@ static void* server_local_thread(void* user) {
 	return NULL;
 }
 
+/* Default state of a server player; used for every split-screen slot or the
+ * single player. */
+static void server_local_init_player(struct server_local* s,
+									 struct server_player* p) {
+	p->has_pos = false;
+	p->finished_loading = false;
+	p->dimension = WORLD_DIM_OVERWORLD;
+	p->rx = 0.0f;
+	p->ry = 0.0f;
+	p->x = 0.0;
+	p->y = 0.0;
+	p->z = 0.0;
+	p->vel_y = 0.0f;
+	p->old_vel_y = 0.0f;
+	p->fall_distance = 0.0f;
+	p->oxygen = MAX_OXYGEN;
+	p->health = MAX_PLAYER_HEALTH;
+	p->food = MAX_PLAYER_FOOD;
+	p->saturation = MAX_PLAYER_FOOD;
+	p->exhaustion = 0.0F;
+	p->food_tick = 0;
+	p->sprinting = false;
+	p->portal_ticks = 0;
+	p->portal_pending_active = false;
+	p->portal_pending_x = 0;
+	p->portal_pending_z = 0;
+	p->portal_pending_respawn = false;
+	p->portal_cooldown = false;
+	p->spawn_x = 0;
+	p->spawn_y = 80;
+	p->spawn_z = 0;
+	memset(p->ender_chest_items, 0,
+		   sizeof(p->ender_chest_items));
+
+	inventory_create(&p->inventory, &inventory_logic_player, s,
+					 INVENTORY_SIZE, 0, 0, 0);
+	p->active_inventory = &p->inventory;
+}
+
 void server_local_create(struct server_local* s) {
 	assert(s);
 	memset(&s->worlds[0], 0, sizeof(s->worlds[0]));
@@ -4476,46 +4616,23 @@ void server_local_create(struct server_local* s) {
 	}
 
 #ifdef SPLITSCREEN
-	for(int i = 0; i < MAX_SERVER_PLAYERS; i++) {
-		s->players[i].has_pos = false;
-		s->players[i].finished_loading = false;
-		s->players[i].dimension = WORLD_DIM_OVERWORLD;
-		s->players[i].rx = 0.0f;
-		s->players[i].ry = 0.0f;
-		s->players[i].x = 0.0;
-		s->players[i].y = 0.0;
-		s->players[i].z = 0.0;
-		s->players[i].vel_y = 0.0f;
-		s->players[i].old_vel_y = 0.0f;
-		s->players[i].fall_distance = 0.0f;
-		s->players[i].oxygen = MAX_OXYGEN;
-		s->players[i].health = MAX_PLAYER_HEALTH;
-		s->players[i].food = MAX_PLAYER_FOOD;
-		s->players[i].saturation = MAX_PLAYER_FOOD;
-		s->players[i].exhaustion = 0.0F;
-		s->players[i].food_tick = 0;
-		s->players[i].sprinting = false;
-		s->players[i].portal_ticks = 0;
-		s->players[i].portal_pending_active = false;
-		s->players[i].portal_pending_x = 0;
-		s->players[i].portal_pending_z = 0;
-		s->players[i].portal_pending_respawn = false;
-		s->players[i].portal_cooldown = false;
-		s->players[i].spawn_x = 0;
-		s->players[i].spawn_y = 80;
-		s->players[i].spawn_z = 0;
-		memset(s->players[i].ender_chest_items, 0,
-			   sizeof(s->players[i].ender_chest_items));
-
-		inventory_create(&s->players[i].inventory, &inventory_logic_player, s,
-						 INVENTORY_SIZE, 0, 0, 0);
-		s->players[i].active_inventory = &s->players[i].inventory;
-	}
+	for(int i = 0; i < MAX_SERVER_PLAYERS; i++)
+		server_local_init_player(s, &s->players[i]);
+#else
+	server_local_init_player(s, &s->players);
 #endif
 
-	struct thread t;
+	/* static: auf dem DS liegt der calico-Scheduler-Zustand in struct thread,
+	 * der darf nach Rueckkehr dieser Funktion nicht vom Stack verschwinden. */
+	static struct thread t;
 	/* Großer Stack (128 KB): der Server-Tick hat die tiefste Aufrufkette
 	 * (Weltgenerierung, RPC-Dispatch, Block-Drops mit VLA). Der libogc-Default
 	 * ist zu klein und lief bei intensiver Nutzung in einen Stack-Overflow. */
+#ifdef PLATFORM_DS
+	iprintf(" server: thread_create\n");
+#endif
 	thread_create_stack(&t, server_local_thread, s, 8, 128 * 1024);
+#ifdef PLATFORM_DS
+	iprintf(" server: thread %s\n", t.stack ? "ok" : "NO MEM");
+#endif
 }

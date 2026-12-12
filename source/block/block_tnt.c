@@ -194,9 +194,15 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	blk_info.block = &blk;
 
 	if(entity_local_player_block_collide(
+#ifdef SPLITSCREEN
 		   (vec3) {s->players[s->active_player_id].x,
 				   s->players[s->active_player_id].y,
 				   s->players[s->active_player_id].z},
+#else
+		   (vec3) {s->players.x,
+				   s->players.y,
+				   s->players.z},
+#endif
 		   &blk_info))
 		return false;
 

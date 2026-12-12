@@ -19,14 +19,11 @@
 
 #include <assert.h>
 #include <math.h>
-#ifdef PLATFORM_PC
+
 #include "particle.h"
-#endif
+
 #include "game/game_state.h"
 #include "graphics/render_block.h"
-#ifdef PLATFORM_WII
-#include "particle.h"
-#endif
 #include "platform/gfx.h"
 #include "graphics/texture_atlas.h"
 #include "platform/texture.h"
@@ -35,7 +32,7 @@
 #define PARTICLES_AREA 8
 #define PARTICLES_VOLUME 64
 
-#ifdef PLATFORM_WII
+#if defined(PLATFORM_WII) || defined(PLATFORM_DS)
 ARRAY_DEF(array_particle, struct particle, M_POD_OPLIST)
 #endif
 

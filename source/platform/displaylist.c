@@ -24,3 +24,7 @@
 #ifdef PLATFORM_PC
 #include "pc/displaylist.c"
 #endif
+
+#ifdef PLATFORM_DS
+#include "ds/displaylist.c"
+#endif

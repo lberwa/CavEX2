@@ -32,6 +32,12 @@
 #include "blocks_data.h"
 #include "face_occlusion.h"
 
+#ifndef SPLITSCREEN
+  #ifndef MAX_SERVER_PLAYERS
+	#define MAX_SERVER_PLAYERS 1
+  #endif
+#endif
+
 struct block {
 	char name[32];
 	enum block_material (*getMaterial)(struct block_info*);

@@ -370,3 +370,7 @@ bool tex_gfx_load_file(struct tex_gfx* tex, const char* filename,
 #ifdef PLATFORM_PC
 #include "pc/texture.c"
 #endif
+
+#ifdef PLATFORM_DS
+#include "ds/texture.c"
+#endif

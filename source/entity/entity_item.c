@@ -189,7 +189,11 @@ static bool entity_server_tick(struct entity* e, struct server_local* s) {
 		int best_pid = -1;
 		float best_d2 = 0.0f;
 		for(int i = 0; i < MAX_SERVER_PLAYERS; i++) {
-			struct server_player* p = &s->players[i];
+			struct server_player* p = &s->players
+#ifdef SPLITSCREEN
+			[i]
+#endif
+			;
 			if(!p->has_pos)
 				continue;
 
@@ -204,7 +208,11 @@ static bool entity_server_tick(struct entity* e, struct server_local* s) {
 		}
 
 		if(best_pid >= 0) {
-			struct server_player* p = &s->players[best_pid];
+			struct server_player* p = &s->players
+#ifdef SPLITSCREEN
+			[best_pid]
+#endif
+			;
 			bool picked_up = p->creative;
 
 			// TODO: case where item cannot be picked up completely

@@ -47,10 +47,26 @@ struct tex_gfx {
 #ifdef PLATFORM_PC
 	GLuint id;
 #endif
+#ifdef PLATFORM_DS
+	int name;        /* videoGL texture name, 0 = not in VRAM */
+	int ds_width;    /* size of the VRAM copy (power of two, <= 256) */
+	int ds_height;
+	uint16_t* ds_texels;   /* RAM copy (GL_RGBA), uploaded to VRAM on demand */
+	uint32_t ds_last_used; /* frame stamp of the last bind (LRU eviction) */
+	bool ds_repeat;        /* wrap mode, applied on every upload */
+	bool ds_registered;    /* listed in the DS texture cache */
+#endif
 	size_t width, height;
 	enum tex_format fmt;
 	uint8_t* data;
 };
+
+#ifdef PLATFORM_DS
+/* VRAM cache (platform/ds/texture.c): returns the VRAM texture name of tex,
+ * uploading it from its RAM copy first if needed (0 if it does not fit). */
+int tex_ds_vram_name(struct tex_gfx* tex);
+void tex_ds_next_frame(void);
+#endif
 
 extern struct tex_gfx texture_fog;
 	extern struct tex_gfx texture_terrain;

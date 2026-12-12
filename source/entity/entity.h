@@ -27,6 +27,12 @@
 #include "../cglm/cglm.h"
 #include "../item/items.h"
 
+#ifndef SPLITSCREEN
+  #ifndef MAX_SERVER_PLAYERS
+	#define MAX_SERVER_PLAYERS 1
+  #endif
+#endif
+
 struct camera;
 
 enum entity_type {
@@ -52,6 +58,9 @@ struct server_local;
 
 struct AABB;
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 #define HURT_FLASH_TICKS 10
 /* Death: the mob keeps existing for DEATH_TOTAL_TICKS, tipping over sideways
