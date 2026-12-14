@@ -153,6 +153,12 @@ struct gen_profile_phase_stats {
 struct gen_profile_stats {
 	uint64_t chunks;
 	struct gen_profile_phase_stats phase[GEN_PROFILE_PHASE_COUNT];
+	/* parts of the phases above, in microseconds: wgen height cache, lazy
+	 * biome lookups (and their count), worm caves */
+	uint64_t heights_us;
+	uint64_t biomes_us;
+	uint64_t biome_lookups;
+	uint64_t caves_us;
 };
 
 static struct gen_profile_stats g_gen_profile;
@@ -164,6 +170,42 @@ static void gen_profile_phase_done(enum gen_profile_phase phase,
 		elapsed = 0;
 	g_gen_profile.phase[phase].calls++;
 	g_gen_profile.phase[phase].ms += (uint64_t)elapsed;
+}
+
+#define GEN_PROFILE_US(start) ((uint64_t)(time_diff_s((start), time_get()) * 1e6f))
+
+#include "../platform/debug_log.h"
+
+/* DS: logs the generator profile every 3 s while chunks are generated (ms in
+ * the window): c chunks finished, t terrain, f features, d deco, z finalize;
+ * of those h heights, b biomes (count), v caves. */
+void server_world_generation_profile_log(void) {
+#ifdef PLATFORM_DS
+	static ptime_t last;
+	static struct gen_profile_stats prev;
+	if(time_diff_ms(last, time_get()) < 3000)
+		return;
+	last = time_get();
+	struct gen_profile_stats* g = &g_gen_profile;
+	unsigned t = (unsigned)(g->phase[GEN_PROFILE_TERRAIN].ms
+							- prev.phase[GEN_PROFILE_TERRAIN].ms);
+	unsigned f = (unsigned)(g->phase[GEN_PROFILE_FEATURES].ms
+							- prev.phase[GEN_PROFILE_FEATURES].ms);
+	unsigned d = (unsigned)(g->phase[GEN_PROFILE_DECO].ms
+							- prev.phase[GEN_PROFILE_DECO].ms);
+	unsigned z = (unsigned)(g->phase[GEN_PROFILE_FINALIZE].ms
+							- prev.phase[GEN_PROFILE_FINALIZE].ms);
+	if(t + f + d + z > 0) {
+		DLOG("gen c%u t%u f%u d%u z%u", (unsigned)(g->chunks - prev.chunks), t,
+			 f, d, z);
+		DLOG(" h%u b%u(%u) v%u",
+			 (unsigned)((g->heights_us - prev.heights_us) / 1000),
+			 (unsigned)((g->biomes_us - prev.biomes_us) / 1000),
+			 (unsigned)(g->biome_lookups - prev.biome_lookups),
+			 (unsigned)((g->caves_us - prev.caves_us) / 1000));
+	}
+	prev = *g;
+#endif
 }
 
 void server_world_generation_profile_save(void) {
@@ -568,24 +610,12 @@ static void gen_biome_cache_fill(Generator* biome_gen, int world_x0, int world_z
 	if(!biome_gen)
 		return;
 
-	Range r = {
-		.scale = 4,
-		.x = *origin_x,
-		.z = *origin_z,
-		.sx = GEN_BIOME_CACHE_WIDTH,
-		.sz = GEN_BIOME_CACHE_WIDTH,
-		.y = 64,
-		.sy = 1,
-	};
-	int* cache = allocCache(biome_gen, r);
-	if(!cache)
-		return;
-
-	if(genBiomes(biome_gen, cache, r) == 0) {
-		memcpy(ids, cache, GEN_BIOME_CACHE_WIDTH * GEN_BIOME_CACHE_WIDTH * sizeof(*ids));
-		*valid = true;
-	}
-	free(cache);
+	/* Filled lazily by gen_biome_at_safe(): the biome lookups of a chunk
+	 * (centre plus the +-8 blending offsets) touch only about three quarters
+	 * of the cells, and every cell costs a full climate noise evaluation.
+	 * getBiomeAt() at scale 4 gives exactly what genBiomes() returned for
+	 * the cell before. */
+	*valid = true;
 }
 
 static void gen_biome_cache_activate(bool valid, int origin_x, int origin_z,
@@ -602,17 +632,71 @@ static void gen_biome_cache_clear_active(void) {
 	gen_active_biome_cache = (struct gen_biome_cache_view) {0};
 }
 
+/* World wide biome cache. One biome evaluation (1.21 climate noise in
+ * double, ~50 Perlin samples) cost about 6 ms on the DSi, and a chunk needs
+ * several hundred because its height blending also samples 8 blocks into
+ * the neighbour chunks, which then computed the same cells again.
+ *  - Biomes are sampled on a 2 block grid (cell centre) and the cell value
+ *    is used for all four blocks; Minecraft itself stores biomes per 4x4
+ *    block cell. Narrow biomes (rivers) survive a 2 block grid.
+ *  - Cells are kept in a direct mapped table shared by all chunks of the
+ *    same seed, so the blending margins come from the neighbours' cells. */
+#include "../platform/big_bss.h"
+static int gen_floor_div(int value, int div);
+#define GEN_BIOME_STEP 2
+#define GEN_BIOME_QCACHE_SIZE 4096 /* power of two */
+static struct gen_biome_qcache_entry {
+	int32_t x, z;
+	int16_t id;
+	bool used;
+} gen_biome_qcache[GEN_BIOME_QCACHE_SIZE] BIG_BSS;
+static uint64_t gen_biome_qcache_seed;
+static bool gen_biome_qcache_valid = false;
+
+static int gen_biome_lookup_cell(Generator* biome_gen, int qx, int qz) {
+	if(!gen_biome_qcache_valid || gen_biome_qcache_seed != biome_gen->seed) {
+		memset(gen_biome_qcache, 0, sizeof(gen_biome_qcache));
+		gen_biome_qcache_seed = biome_gen->seed;
+		gen_biome_qcache_valid = true;
+	}
+
+	uint32_t h = ((uint32_t)qx * 73856093u) ^ ((uint32_t)qz * 19349663u);
+	struct gen_biome_qcache_entry* e
+		= gen_biome_qcache + (h & (GEN_BIOME_QCACHE_SIZE - 1));
+	if(e->used && e->x == qx && e->z == qz)
+		return e->id;
+
+	ptime_t start = time_get();
+	int id = getBiomeAt(biome_gen, 4, qx, 64, qz);
+	g_gen_profile.biomes_us += GEN_PROFILE_US(start);
+	g_gen_profile.biome_lookups++;
+
+	*e = (struct gen_biome_qcache_entry) {
+		.x = qx, .z = qz, .id = (int16_t)id, .used = true};
+	return id;
+}
+
 static int gen_biome_at_safe(Generator* biome_gen, int wx, int wz) {
 	int biome_id = none;
+	int* cell = NULL;
 	if(gen_active_biome_cache.valid && gen_active_biome_cache.ids) {
 		int lx = wx - gen_active_biome_cache.origin_x;
 		int lz = wz - gen_active_biome_cache.origin_z;
 		if(lx >= 0 && lx < GEN_BIOME_CACHE_WIDTH
-		   && lz >= 0 && lz < GEN_BIOME_CACHE_WIDTH)
-			biome_id = gen_active_biome_cache.ids[lx + lz * GEN_BIOME_CACHE_WIDTH];
+		   && lz >= 0 && lz < GEN_BIOME_CACHE_WIDTH) {
+			cell = gen_active_biome_cache.ids + lx + lz * GEN_BIOME_CACHE_WIDTH;
+			biome_id = *cell;
+		}
 	}
-	if(biome_id == none)
-		biome_id = getBiomeAt(biome_gen, 4, wx, 64, wz);
+	if(biome_id == none) {
+		int qx = gen_floor_div(wx, GEN_BIOME_STEP) * GEN_BIOME_STEP
+			+ GEN_BIOME_STEP / 2;
+		int qz = gen_floor_div(wz, GEN_BIOME_STEP) * GEN_BIOME_STEP
+			+ GEN_BIOME_STEP / 2;
+		biome_id = gen_biome_lookup_cell(biome_gen, qx, qz);
+		if(cell)
+			*cell = biome_id; /* lazy cache fill, see gen_biome_cache_fill */
+	}
 	return (biome_id < 0) ? plains : biome_id;
 }
 
@@ -7201,6 +7285,89 @@ static int CAVEX_UNUSED gen_smooth_surface_against_terrain_shape_area(
 	return surface;
 }
 
+
+/* Fills the wgen height cache around a chunk (SERVER_WORLD_WGEN_HEIGHT_WIDTH
+ * squared, origin = chunk origin - SERVER_WORLD_WGEN_HEIGHT_MARGIN). Every
+ * height evaluates five layered double noises (about 44 Perlin samples), and
+ * the full 68x68 area costed 4624 of them per chunk although only the chunk
+ * and a 2 block border need exact values. The far ring is only used by the
+ * shore/water depth tests, which sample every second block anyway: it is
+ * evaluated on a 4 block grid aligned to world coordinates and bilinearly
+ * interpolated. The centre (chunk + 2 blocks, what
+ * wgen_gen_surface_heights_from_raw reads) stays exact. About 700 instead of
+ * 4624 evaluations. */
+#define GEN_HEIGHT_COARSE_STEP 4
+#define GEN_HEIGHT_NODES SERVER_WORLD_WGEN_HEIGHT_NODES
+
+/* Fills the cache step by step: *index counts the grid nodes first, then the
+ * cells of the cache. Returns true once the cache is complete. At most
+ * max_heights terrain heights are evaluated per call (the interpolated cells
+ * are cheap), 0 = no limit. The result is the same however it is split. */
+static bool gen_fill_wgen_height_cache_step(
+	wgen_gen_t* wg, int origin_x, int origin_z, uint8_t* cache,
+	uint8_t nodes[GEN_HEIGHT_NODES][GEN_HEIGHT_NODES], int* index,
+	int max_heights) {
+	ptime_t profile_start = time_get();
+	const int width = SERVER_WORLD_WGEN_HEIGHT_WIDTH;
+	const int step = GEN_HEIGHT_COARSE_STEP;
+	/* grid nodes at world coordinates divisible by step, covering the cache */
+	int gx0 = gen_floor_div(origin_x, step) * step;
+	int gz0 = gen_floor_div(origin_z, step) * step;
+	int nx = (origin_x + width - 1 - gx0) / step + 2;
+	int nz = (origin_z + width - 1 - gz0) / step + 2;
+	if(nx > GEN_HEIGHT_NODES)
+		nx = GEN_HEIGHT_NODES;
+	if(nz > GEN_HEIGHT_NODES)
+		nz = GEN_HEIGHT_NODES;
+	const int node_count = nx * nz;
+	const int total = node_count + width * width;
+
+	const int exact_lo = SERVER_WORLD_WGEN_HEIGHT_MARGIN - 2;
+	const int exact_hi = SERVER_WORLD_WGEN_HEIGHT_MARGIN + CHUNK_SIZE + 2;
+	int evaluated = 0;
+	for(; *index < total; (*index)++) {
+		if(max_heights > 0 && evaluated >= max_heights)
+			break;
+		if(*index < node_count) {
+			int k = *index / nx;
+			int i = *index % nx;
+			nodes[k][i] = (uint8_t)wgen_gen_world_height(wg, gx0 + i * step,
+														 gz0 + k * step);
+			evaluated++;
+			continue;
+		}
+
+		int cell = *index - node_count;
+		int cz = cell / width;
+		int cx = cell % width;
+		int wx = origin_x + cx;
+		int wz = origin_z + cz;
+		if(cx >= exact_lo && cx < exact_hi && cz >= exact_lo && cz < exact_hi) {
+			cache[cx + cz * width] = (uint8_t)wgen_gen_world_height(wg, wx, wz);
+			evaluated++;
+			continue;
+		}
+		int i = (wx - gx0) / step;
+		int k = (wz - gz0) / step;
+		int fx = (wx - gx0) - i * step;
+		int fz = (wz - gz0) - k * step;
+		int top = nodes[k][i] * (step - fx) + nodes[k][i + 1] * fx;
+		int bottom = nodes[k + 1][i] * (step - fx) + nodes[k + 1][i + 1] * fx;
+		int v = top * (step - fz) + bottom * fz;
+		cache[cx + cz * width] = (uint8_t)((v + step * step / 2) / (step * step));
+	}
+	g_gen_profile.heights_us += GEN_PROFILE_US(profile_start);
+	return *index >= total;
+}
+
+static void gen_fill_wgen_height_cache(wgen_gen_t* wg, int origin_x,
+									   int origin_z, uint8_t* cache) {
+	uint8_t nodes[GEN_HEIGHT_NODES][GEN_HEIGHT_NODES];
+	int index = 0;
+	gen_fill_wgen_height_cache_step(wg, origin_x, origin_z, cache, nodes,
+									&index, 0);
+}
+
 static int gen_wgen_height_at(wgen_gen_t* wg, const uint8_t* cache,
 							 int cache_origin_x, int cache_origin_z,
 							 int wx, int wz) {
@@ -7555,11 +7722,8 @@ static void gen_generate_terrain_columns(struct server_world* w,
 	if(!height_cache) {
 		cache_origin_x = world_x0 - SERVER_WORLD_WGEN_HEIGHT_MARGIN;
 		cache_origin_z = world_z0 - SERVER_WORLD_WGEN_HEIGHT_MARGIN;
-		for(int cz = 0; cz < SERVER_WORLD_WGEN_HEIGHT_WIDTH; cz++)
-			for(int cx = 0; cx < SERVER_WORLD_WGEN_HEIGHT_WIDTH; cx++)
-				local_height_cache[cz][cx]
-					= (uint8_t)wgen_gen_world_height(
-						wg, cache_origin_x + cx, cache_origin_z + cz);
+		gen_fill_wgen_height_cache(wg, cache_origin_x, cache_origin_z,
+								   &local_height_cache[0][0]);
 		height_cache = &local_height_cache[0][0];
 	}
 
@@ -7827,8 +7991,14 @@ static void gen_carve_worm_caves(struct server_chunk* sc, int64_t world_seed,
 
 			for(int c = 0; c < n_caves; c++) {
 				float sx = (float)(cx * CHUNK_SIZE + gen_mc_feat_int(&rng, CHUNK_SIZE));
-				/* Höhlen tief unten starten: y=8..45 */
-				float sy = (float)(8 + gen_mc_feat_int(&rng, 37));
+				/* Start height: most tunnels deep down (y 8..44), about a third
+				 * anywhere up to y 112 so mountains get caves as well. The
+				 * per column limit below (5 blocks under the surface) keeps
+				 * them from cutting through the ground: a high tunnel that runs
+				 * under lower terrain simply ends there. */
+				float sy = (gen_mc_feat_int(&rng, 3) == 0) ?
+					(float)(40 + gen_mc_feat_int(&rng, 73)) :
+					(float)(8 + gen_mc_feat_int(&rng, 37));
 				float sz = (float)(cz * CHUNK_SIZE + gen_mc_feat_int(&rng, CHUNK_SIZE));
 
 				/* Radius 2.5..5.0 → runde Höhlen. Grosse Kammern (Radius bis 7)
@@ -7843,6 +8013,25 @@ static void gen_carve_worm_caves(struct server_chunk* sc, int64_t world_seed,
 
 				int max_steps = 100 + gen_mc_feat_int(&rng, 150);
 				for(int step = 0; step < max_steps; step++) {
+					/* A tunnel moves at most one block per step: once it is
+					 * farther from this chunk than its remaining steps (plus
+					 * its radius), it cannot carve anything here any more.
+					 * Most of the 11x11 neighbour tunnels never come close;
+					 * simulating them to the end (sin/cos per step) was a large
+					 * part of the cave cost. Chebyshev distance is a lower
+					 * bound of the real distance. */
+					{
+						float ox = 0.0f, oz = 0.0f;
+						if(sx < (float)world_x0) ox = (float)world_x0 - sx;
+						else if(sx > (float)(world_x0 + CHUNK_SIZE))
+							ox = sx - (float)(world_x0 + CHUNK_SIZE);
+						if(sz < (float)world_z0) oz = (float)world_z0 - sz;
+						else if(sz > (float)(world_z0 + CHUNK_SIZE))
+							oz = sz - (float)(world_z0 + CHUNK_SIZE);
+						float away = ox > oz ? ox : oz;
+						if(away - (radius + 1.0f) > (float)(max_steps - step))
+							break;
+					}
 					float dx = cosf(yaw) * cosf(pitch);
 					float dy = sinf(pitch);
 					float dz = sinf(yaw) * cosf(pitch);
@@ -7914,7 +8103,7 @@ static void gen_carve_worm_caves(struct server_chunk* sc, int64_t world_seed,
 						}
 					}
 
-					if(sy < 2.0f || sy > 54.0f) break;
+					if(sy < 2.0f || sy > (float)(WORLD_HEIGHT - 8)) break;
 				}
 			}
 		}
@@ -7935,8 +8124,10 @@ static void gen_apply_feature_step(struct server_world* w, struct server_chunk* 
 			(void)chunk_x;
 			(void)chunk_z;
 			(void)biome_gen;
+			ptime_t caves_start = time_get();
 			gen_carve_worm_caves(sc, w->world_seed, world_x0, world_z0,
 								 gen_args->sea_level, surface_map);
+			g_gen_profile.caves_us += GEN_PROFILE_US(caves_start);
 		}
 		return;
 	case 1:
@@ -8679,6 +8870,9 @@ static bool CAVEX_UNUSED server_world_generate_chunk(struct server_world* w, w_c
 	return ok;
 }
 
+/* start of the chunk being generated (log of the generation time) */
+static ptime_t gen_chunk_started;
+
 static void server_world_pending_clear(struct server_world* w) {
 	if(!w->pending_chunk.active)
 		return;
@@ -8694,35 +8888,53 @@ static bool server_world_pending_start(struct server_world* w, w_coord_t x,
 	w->pending_chunk.active = true;
 	w->pending_chunk.x = x;
 	w->pending_chunk.z = z;
+	gen_chunk_started = time_get();
 	w->pending_chunk.phase = SERVER_WORLD_PENDING_TERRAIN;
 	w->pending_chunk.next_column = 0;
 	memset(w->pending_chunk.surface_map, 0, sizeof(w->pending_chunk.surface_map));
 	gen_pending_biome_cache = (struct gen_biome_cache_storage) {0};
-	if(w->dimension == WORLD_DIM_OVERWORLD) {
-		ptime_t height_cache_start = time_get();
-		Generator* biome_gen = server_world_biome_gen(w);
-		wgen_gen_t* wg = server_world_wgen_gen(w);
-		int cache_origin_x = x * CHUNK_SIZE - SERVER_WORLD_WGEN_HEIGHT_MARGIN;
-		int cache_origin_z = z * CHUNK_SIZE - SERVER_WORLD_WGEN_HEIGHT_MARGIN;
-		for(int cz = 0; cz < SERVER_WORLD_WGEN_HEIGHT_WIDTH; cz++)
-			for(int cx = 0; cx < SERVER_WORLD_WGEN_HEIGHT_WIDTH; cx++)
-				w->pending_chunk.wgen_height_cache[cz][cx]
-					= (uint8_t)wgen_gen_world_height(
-						wg, cache_origin_x + cx,
-						cache_origin_z + cz);
+	/* the overworld first fills its height cache, in steps (see
+	 * gen_pending_heights_step) */
+	if(w->dimension == WORLD_DIM_OVERWORLD)
+		w->pending_chunk.phase = SERVER_WORLD_PENDING_HEIGHTS;
+	return true;
+}
+
+/* Terrain heights evaluated per generation step while the height cache of a
+ * chunk is filled. A height costs ~5 ms on the DSi and the cache needs a few
+ * hundred: filled in one go it held the server thread (above the chunk
+ * mesher) for 2-3 s, beyond any per tick budget. Elsewhere one step. */
+#ifdef PLATFORM_DS
+#define GEN_HEIGHTS_PER_STEP 8
+#else
+#define GEN_HEIGHTS_PER_STEP 0 /* no limit */
+#endif
+
+static void gen_pending_heights_step(struct server_world* w) {
+	ptime_t phase_start = time_get();
+	int x = w->pending_chunk.x;
+	int z = w->pending_chunk.z;
+	bool done = gen_fill_wgen_height_cache_step(
+		server_world_wgen_gen(w), x * CHUNK_SIZE - SERVER_WORLD_WGEN_HEIGHT_MARGIN,
+		z * CHUNK_SIZE - SERVER_WORLD_WGEN_HEIGHT_MARGIN,
+		&w->pending_chunk.wgen_height_cache[0][0],
+		w->pending_chunk.wgen_height_nodes, &w->pending_chunk.next_column,
+		GEN_HEIGHTS_PER_STEP);
+	if(done) {
 		wgen_gen_surface_heights_from_raw(
 			w->pending_chunk.wgen_height_cache[0],
 			SERVER_WORLD_WGEN_HEIGHT_WIDTH,
 			SERVER_WORLD_WGEN_HEIGHT_MARGIN - 2,
 			w->pending_chunk.wgen_heights);
-		gen_profile_phase_done(GEN_PROFILE_TERRAIN, height_cache_start);
-		gen_biome_cache_fill(biome_gen, x * CHUNK_SIZE, z * CHUNK_SIZE,
-							 &gen_pending_biome_cache.valid,
+		gen_biome_cache_fill(server_world_biome_gen(w), x * CHUNK_SIZE,
+							 z * CHUNK_SIZE, &gen_pending_biome_cache.valid,
 							 &gen_pending_biome_cache.origin_x,
 							 &gen_pending_biome_cache.origin_z,
 							 gen_pending_biome_cache.ids);
+		w->pending_chunk.phase = SERVER_WORLD_PENDING_TERRAIN;
+		w->pending_chunk.next_column = 0;
 	}
-	return true;
+	gen_profile_phase_done(GEN_PROFILE_TERRAIN, phase_start);
 }
 
 bool server_world_pending_chunk(struct server_world* w, w_coord_t* x,
@@ -8744,8 +8956,14 @@ int server_world_pending_progress(struct server_world* w) {
 		return -1;
 	int nc = w->pending_chunk.next_column;
 	switch(w->pending_chunk.phase) {
+		case SERVER_WORLD_PENDING_HEIGHTS: {
+			int total = SERVER_WORLD_WGEN_HEIGHT_NODES
+					* SERVER_WORLD_WGEN_HEIGHT_NODES
+				+ SERVER_WORLD_WGEN_HEIGHT_WIDTH * SERVER_WORLD_WGEN_HEIGHT_WIDTH;
+			return (int)(15.0 * nc / total);
+		}
 		case SERVER_WORLD_PENDING_TERRAIN:
-			return (int)(45.0 * nc / (CHUNK_SIZE * CHUNK_SIZE));
+			return 15 + (int)(30.0 * nc / (CHUNK_SIZE * CHUNK_SIZE));
 		case SERVER_WORLD_PENDING_FEATURES:
 			return 45 + (int)(10.0 * nc / GEN_FEATURE_STEP_COUNT);
 		case SERVER_WORLD_PENDING_DECO:
@@ -8797,6 +9015,9 @@ static bool server_world_advance_pending(struct server_world* w,
 			gen_profile_phase_done(GEN_PROFILE_FINALIZE, phase_start);
 			if(ok) {
 				g_gen_profile.chunks++;
+				DLOG("gen %d,%d %ums", (int)w->pending_chunk.x,
+					 (int)w->pending_chunk.z,
+					 (unsigned)time_diff_ms(gen_chunk_started, time_get()));
 				memset(&w->pending_chunk, 0, sizeof(w->pending_chunk));
 			}
 			return ok;
@@ -8819,6 +9040,10 @@ static bool server_world_advance_pending(struct server_world* w,
 							 gen_pending_biome_cache.ids);
 
 	switch(w->pending_chunk.phase) {
+	case SERVER_WORLD_PENDING_HEIGHTS:
+		gen_pending_heights_step(w);
+		return false;
+
 	case SERVER_WORLD_PENDING_TERRAIN: {
 		ptime_t phase_start = time_get();
 		gen_generate_terrain_columns(w, &w->pending_chunk.chunk,
@@ -8897,6 +9122,9 @@ static bool server_world_advance_pending(struct server_world* w,
 		if(ok || w->pending_chunk.next_column >= GEN_FINALIZE_STEP_COUNT) {
 			if(ok)
 				g_gen_profile.chunks++;
+				DLOG("gen %d,%d %ums", (int)w->pending_chunk.x,
+					 (int)w->pending_chunk.z,
+					 (unsigned)time_diff_ms(gen_chunk_started, time_get()));
 			memset(&w->pending_chunk, 0, sizeof(w->pending_chunk));
 			gen_biome_cache_clear_active();
 		}
@@ -9215,12 +9443,13 @@ int server_world_find_ground_y(struct server_world* w, w_coord_t x,
 	return -1; /* no grass/dirt surface with air above */
 }
 
-bool server_world_find_spawn(struct server_world* w, w_coord_t x0, w_coord_t z0,
-							 int max_radius, w_coord_t* out_x, int* out_y,
-							 w_coord_t* out_z) {
+bool server_world_find_spawn_ground(struct server_world* w, w_coord_t x0,
+									w_coord_t z0, int max_radius,
+									w_coord_t* out_x, int* out_y,
+									w_coord_t* out_z) {
 	assert(w && out_x && out_y && out_z);
 
-	/* 1) prefer real ground (grass/dirt) -> spiral outward from the centre */
+	/* real ground (grass/dirt) -> spiral outward from the centre */
 	for(int r = 0; r <= max_radius; r++) {
 		for(int dz = -r; dz <= r; dz++) {
 			for(int dx = -r; dx <= r; dx++) {
@@ -9237,6 +9466,18 @@ bool server_world_find_spawn(struct server_world* w, w_coord_t x0, w_coord_t z0,
 			}
 		}
 	}
+	return false;
+}
+
+bool server_world_find_spawn(struct server_world* w, w_coord_t x0, w_coord_t z0,
+							 int max_radius, w_coord_t* out_x, int* out_y,
+							 w_coord_t* out_z) {
+	assert(w && out_x && out_y && out_z);
+
+	/* 1) prefer real ground (grass/dirt) */
+	if(server_world_find_spawn_ground(w, x0, z0, max_radius, out_x, out_y,
+									  out_z))
+		return true;
 
 	/* 2) fallback: no land nearby (e.g. ocean) -> stand on the topmost block of
 	 * the centre column so the player never spawns mid-air */
@@ -9288,13 +9529,24 @@ bool server_world_set_block(struct server_local* s, w_coord_t x, w_coord_t y, w_
 		}
 		sc->ids[idx] = blk.type;
 		nibble_write(sc->metadata, idx, blk.metadata);
-		sc->tick_valid = false; /* tick_count neu zaehlen beim naechsten Tick */
+		/* keep the count of onWorldTick blocks up to date instead of
+		 * recounting all 32768 blocks on the next tick (fluids change blocks
+		 * in many chunks every few ticks) */
+		if(sc->tick_valid) {
+			if(blocks[old_blk.type] && blocks[old_blk.type]->onWorldTick
+			   && sc->tick_count > 0)
+				sc->tick_count--;
+			if(blocks[blk.type] && blocks[blk.type]->onWorldTick)
+				sc->tick_count++;
+		}
 
 		if(w->dimension != WORLD_DIM_NETHER)
 			lighting_heightmap_update(sc->heightmap, W2C_COORD(x), y,
 									  W2C_COORD(z), blk.type,
 									  server_chunk_get_block, sc);
 
+		/* blocks are only set from the server thread */
+		static struct lighting_scratch light_scratch;
 		if(!redstone_visual_update)
 			lighting_update_at_block(
 				(struct world_modification_entry) {
@@ -9304,7 +9556,7 @@ bool server_world_set_block(struct server_local* s, w_coord_t x, w_coord_t y, w_
 					.blk = blk,
 				},
 				w->dimension == WORLD_DIM_NETHER, server_world_light_get_block,
-				server_world_light_set_light, w);
+				server_world_light_set_light, w, &light_scratch);
 
 		struct client_rpc set_block_call = {
 			.type = CRPC_SET_BLOCK,
@@ -9500,10 +9752,13 @@ bool server_world_load_chunk(struct server_world* w, w_coord_t x, w_coord_t z,
 		return false;
 	tmp.modified = false; /* frisch von Disk -> unveraendert, kein Save noetig */
 
+	ptime_t disk_start = time_get();
 	if(!region_archive_get_blocks(ra, x, z, &tmp)) {
 		server_world_chunk_destroy(&tmp); /* Pool-Slot zurueckgeben */
 		return false;
 	}
+	DLOG("disk %d,%d %ums", (int)x, (int)z,
+		 (unsigned)time_diff_ms(disk_start, time_get()));
 
 	dict_server_chunks_set_at(w->chunks, S_CHUNK_ID(x, z), tmp);
 	*sc = dict_server_chunks_get(w->chunks, S_CHUNK_ID(x, z));
@@ -9646,15 +9901,24 @@ void server_world_tick(struct server_world* w, struct server_local* s) {
             continue;
         }
 
-        for (int cx = 0; cx < CHUNK_SIZE; cx++) {
-            for (int cz = 0; cz < CHUNK_SIZE; cz++) {
-                for (int y = 0; y < WORLD_HEIGHT; y++) {
+        /* Linear walk over the block ids, filtering on the id before the
+         * full block_data (three nibble arrays) is decoded, and stopping once
+         * all tick_count blocks were visited. The full decode of all 32768
+         * blocks of a chunk holding a single torch cost ~40 ms per tick on
+         * the DSi. Index order: y fastest, then z, then x (S_CHUNK_IDX). */
+        int remaining = sc->tick_count;
+        for (int idx = 0; idx < CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT
+             && remaining > 0; idx++) {
+                    const struct block* b = blocks[sc->ids[idx]];
+                    if (!b || !b->onWorldTick)
+                        continue;
+                    remaining--;
+                    const int y  = idx % WORLD_HEIGHT;
+                    const int cz = (idx / WORLD_HEIGHT) % CHUNK_SIZE;
+                    const int cx = idx / (WORLD_HEIGHT * CHUNK_SIZE);
+
                     struct block_data blk;
                     if (!server_chunk_get_block(sc, cx, y, cz, &blk))
-                        continue;
-
-                    const struct block* b = blocks[blk.type];
-                    if (!b || !b->onWorldTick)
                         continue;
 
                     bool needNeighbours =
@@ -9708,8 +9972,6 @@ void server_world_tick(struct server_world* w, struct server_local* s) {
 						b->onDay(s, &info);
 					if (b->onNight && time >= 13000.0f && time < 24000.0f)
 						b->onNight(s, &info);
-                }
-            }
         }
 
         dict_server_chunks_next(it);

@@ -69,6 +69,7 @@
 #include "complex_block_archive.h"
 #include "../parson/parson.h"
 #include "../entity/entity_monster.h"
+#include "../chunk_mesher.h"
 #ifdef PLATFORM_WII
 #include <malloc.h>
 #include <ogc/system.h>
@@ -3406,7 +3407,7 @@ static void server_local_update(struct server_local* s) {
 			int loaded = 0, missing = 0;
 			for(w_coord_t cz = ppz - vd; cz <= ppz + vd; cz++) {
 				for(w_coord_t cx = ppx - vd; cx <= ppx + vd; cx++) {
-					if(CHUNK_DIST2(ppx, cx, ppz, cz) > vd * vd)
+					if(CHUNK_DIST2(ppx, cx, ppz, cz) > VIEW_RADIUS2(vd))
 						continue;
 					if(server_world_is_chunk_loaded(&s->worlds[0], cx, cz))
 						loaded++;
@@ -3490,7 +3491,7 @@ static void server_local_update(struct server_local* s) {
 				w_coord_t d1 = CHUNK_DIST2(px1, ucx, pz1, ucz);
 				if(d1 < d) d = d1;
 			}
-			if(d > vd * vd) {
+			if(d > VIEW_RADIUS2(vd)) {
 				evict_x[evict_count] = ucx;
 				evict_z[evict_count] = ucz;
 				evict_count++;
@@ -3591,6 +3592,21 @@ unload_done: ;
 		if(chunk_budget_ms < 1)
 			chunk_budget_ms = 1;
 		load_per_tick = chunk_build;
+#ifdef PLATFORM_DS
+		/* On the DS the chunk mesher runs below this thread and there is a
+		 * single core. While its queue is full, more generated chunks only
+		 * add to its backlog and the world around the player stays
+		 * invisible: then generate one step every 4th tick only, so the
+		 * mesher gets the CPU (not none at all, chunks kept dirty by flowing
+		 * water must not stop the generation). */
+		if(chunk_mesher_dbg_sent - chunk_mesher_dbg_built
+		   >= CHUNK_MESHER_QLENGTH) {
+			static unsigned backlog_ticks;
+			chunk_budget_ms = 1;
+			if(backlog_ticks++ % 4 != 0)
+				load_per_tick = 0;
+		}
+#endif
 	} else {
 		/* LOADING SCREEN: always run at full speed, independent of the in-game
 		 * settings (the server spins back-to-back here, nothing to keep at 50ms). */
@@ -3682,7 +3698,7 @@ unload_done: ;
 			for(w_coord_t z = center_z - vd; z <= center_z + vd; z++) {
 				for(w_coord_t x = center_x - vd; x <= center_x + vd; x++) {
 					w_coord_t d = CHUNK_DIST2(center_x, x, center_z, z);
-				if(d > vd * vd)
+				if(d > VIEW_RADIUS2(vd))
 					continue;
 				if(!server_world_is_chunk_loaded(&s->worlds[0], x, z)
 				   && (d < cand_dist2 || !c_found)) {
@@ -3899,6 +3915,29 @@ unload_done: ;
 	 *    from disk (loaded_this_tick == 0). Missing chunks are generated later,
 	 *    in-game, while walking. */
 	bool load_done = s->find_spawn ? all_loaded : (loaded_this_tick == 0);
+#ifdef PLATFORM_DS
+	/* DS, new world: start once the 3x3 columns around the spawn exist (the
+	 * nearest ones are generated first). A whole view area took over two
+	 * minutes on the loading screen, and the mesher only got to work after
+	 * it. The rest is generated in game like for a loaded world, nearest
+	 * first, while the mesher keeps up. */
+	if(s->find_spawn && !load_done && loaded_this_tick > 0) {
+		bool spawn_area = true;
+		for(w_coord_t z = pz - 1; z <= pz + 1 && spawn_area; z++)
+			for(w_coord_t x = px - 1; x <= px + 1 && spawn_area; x++)
+				spawn_area = server_world_is_chunk_loaded(&s->worlds[0], x, z);
+		/* ... and only with real ground in reach. Otherwise (ocean) keep
+		 * loading like before, the full area may still hold land. Checked
+		 * when a chunk was finished, not every tick. */
+		w_coord_t gx, gz;
+		int gy;
+		load_done = spawn_area
+			&& server_world_find_spawn_ground(
+				&s->worlds[0], (w_coord_t)floor(s->player.x),
+				(w_coord_t)floor(s->player.z),
+				(vd > 1 ? vd - 1 : 1) * CHUNK_SIZE, &gx, &gy, &gz);
+	}
+#endif
 
 #ifdef SPLITSCREEN
 	if(load_done && !finished_loading) {
@@ -4482,7 +4521,7 @@ unload_done: ;
 				for(w_coord_t nz = ncz - nvd; nz <= ncz + nvd; nz++) {
 					for(w_coord_t nx = ncx - nvd; nx <= ncx + nvd; nx++) {
 						w_coord_t nd = CHUNK_DIST2(ncx, nx, ncz, nz);
-						if(nd > (w_coord_t)(nvd * nvd)) continue;
+						if(nd > (w_coord_t)VIEW_RADIUS2(nvd)) continue;
 						if(!server_world_is_chunk_loaded(&s->worlds[1], nx, nz)
 						   && (!n_found || nd < best_d)) {
 							best_d = nd; best_x = nx; best_z = nz;
@@ -4533,7 +4572,7 @@ unload_done: ;
 				while(!dict_server_chunks_end_p(nit) && nevict_count < 8) {
 					int64_t nid = dict_server_chunks_ref(nit)->key;
 					w_coord_t ucx = S_CHUNK_X(nid), ucz = S_CHUNK_Z(nid);
-					if(CHUNK_DIST2(ncx, ucx, ncz, ucz) > (w_coord_t)(nvd * nvd)) {
+					if(CHUNK_DIST2(ncx, ucx, ncz, ucz) > (w_coord_t)VIEW_RADIUS2(nvd)) {
 						nevict_x[nevict_count] = ucx;
 						nevict_z[nevict_count] = ucz;
 						nevict_count++;
@@ -4581,6 +4620,7 @@ static void* server_local_thread(void* user) {
 #endif
 		server_local_update(s);
 		SRV_PROF(SRV_PROF_CHUNK); /* rest of the tick: chunk loading */
+		server_world_generation_profile_log();
 
 		/* pure work time of one tick (world tick + fluids + chunk gen). If this
 		 * exceeds 50ms the 20 TPS target can't be met -> water/mobs slow down. */
@@ -4590,7 +4630,7 @@ static void* server_local_thread(void* user) {
 #ifdef PLATFORM_DS
 		/* The server runs above the mesher (see server_local_init); without
 		 * a minimum sleep an overloaded server would never let it run. */
-#define SERVER_MIN_SLEEP_MS(loading) ((loading) ? 5 : 15)
+#define SERVER_MIN_SLEEP_MS(loading) ((loading) ? 10 : 15)
 #else
 #define SERVER_MIN_SLEEP_MS(loading) 1
 #endif

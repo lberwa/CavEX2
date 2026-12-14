@@ -57,6 +57,7 @@
 
 #ifdef PLATFORM_DS
   #include <fat.h>
+  #include <dvm.h>
   #include <unistd.h>
   #include <nds.h>
 #endif
@@ -446,6 +447,75 @@ static void hitch_end(float* prof_tick_ms, ptime_t time_before) {
 #define BOOT_LOG(...) ((void)0)
 #endif
 
+// for MelonDS
+#ifdef PLATFORM_DS
+/* DSi SD card as a plain DISC_INTERFACE on top of calico's block devices.
+ * A disc created from it has no known sector count, so libdvm trusts the
+ * partition table instead of the capacity the card reports. */
+static bool ds_sd_startup(void) {
+	return blkDevInit(BlkDevice_TwlSdCard);
+}
+
+static bool ds_sd_inserted(void) {
+	return blkDevIsPresent(BlkDevice_TwlSdCard);
+}
+
+static bool ds_sd_read(sec_t sector, sec_t count, void* buffer) {
+	return blkDevReadSectors(BlkDevice_TwlSdCard, buffer, sector, count);
+}
+
+static bool ds_sd_write(sec_t sector, sec_t count, const void* buffer) {
+	return blkDevWriteSectors(BlkDevice_TwlSdCard, buffer, sector, count);
+}
+
+static bool ds_sd_nop(void) {
+	return true;
+}
+
+static const DISC_INTERFACE ds_sd_iface = {
+	.ioType = 0x44534453, /* "SDSD" */
+	.features = FEATURE_MEDIUM_CANREAD | FEATURE_MEDIUM_CANWRITE,
+	.startup = ds_sd_startup,
+	.isInserted = ds_sd_inserted,
+	.readSectors = ds_sd_read,
+	.writeSectors = ds_sd_write,
+	.clearStatus = ds_sd_nop,
+	.shutdown = ds_sd_nop,
+};
+
+/* fatInitDefault() rejects a partition that ends beyond the capacity the
+ * card reports. melonDS always reports ~240 MiB (fixed CSD) while its
+ * auto-sized SD images are larger, so "sd:" never gets mounted there. */
+static bool ds_mount_sd_fallback(void) {
+	if(!isDSiMode())
+		return false;
+
+	DvmDisc* raw = dvmDiscCreate(&ds_sd_iface);
+	if(!raw)
+		return false;
+
+	/* also replaces the unknown sector count with the partition end */
+	DvmPartInfo parts[4];
+	unsigned count = dvmReadPartitionTable(raw, parts, 4, DVM_IDENT_FSTYPE);
+
+	/* 8 pages of 8 sectors; 0 is rejected here (unlike in fatInit) */
+	DvmDisc* disc = dvmDiscCacheCreate(raw, 8, 8);
+	if(!disc) {
+		raw->vt->destroy(raw);
+		return false;
+	}
+
+	for(unsigned k = 0; k < count; k++) {
+		if(parts[k].fstype && strcmp(parts[k].fstype, "vfat") == 0
+		   && dvmMountVolume("sd", disc, parts[k].start_sector, "vfat"))
+			return true;
+	}
+
+	disc->vt->destroy(disc);
+	return false;
+}
+#endif
+
 /////////////////////////////////////////////////
 // MAIN()
 /////////////////////////////////////////////////
@@ -477,6 +547,7 @@ int main(int argc, char **argv)
 	 * DS, but only when requested. */
 	bool fast_cpu = setCpuClock(true);
 	iprintf("CPU: %s\n", fast_cpu ? "134 MHz" : "67 MHz (switch failed)");
+	debug_log_idle_monitor_start(fast_cpu);
 #endif
 #ifdef PLATFORM_PC
  #ifndef _WIN32
@@ -590,6 +661,8 @@ int main(int argc, char **argv)
 		bool fat_ok = fatInitDefault();
 		char cwd[128];
 		iprintf("FAT: %s\n", fat_ok ? "ok" : "FAILED");
+		if(!fat_ok && ds_mount_sd_fallback())
+			iprintf("SD: mounted via fallback\n");
 		iprintf("argc=%d argv0=%s\n", argc,
 				(argc > 0 && argv && argv[0]) ? argv[0] : "(none)");
 		/* Loaders like Unlaunch pass no argv, so the working directory is the
@@ -612,6 +685,17 @@ int main(int argc, char **argv)
 		}
 		iprintf("cwd: %s\n", getcwd(cwd, sizeof(cwd)) ? cwd : "(unknown)");
 		iprintf("assets/terrain.png: %s\n", found ? "found" : "MISSING");
+		if(!found) {
+			/* keep the boot messages readable instead of scrolling them away
+			 * and continuing with missing textures */
+			iprintf("Put the game in sd:/cavex/\n(with assets/). Press A.\n");
+			while(1) {
+				swiWaitForVBlank();
+				scanKeys();
+				if(keysDown() & KEY_A)
+					break;
+			}
+		}
 	}
 
 	{
@@ -1100,6 +1184,36 @@ int main(int argc, char **argv)
 		ptime_t _prof_screen0 = time_get();
 	#endif
 
+#ifdef CAVEX_DS_AUTOTEST
+		{ /* test builds only: straight into a new world, one player */
+			static bool autotest_started = false;
+			static int autotest_frames = 0;
+			if(!autotest_started && ++autotest_frames > 30) {
+				autotest_started = true;
+				gstate.num_players = 1;
+				gstate.player_sequence[0] = 0;
+#if CAVEX_DS_AUTOTEST == 2
+				DLOG("autotest: load Glacier");
+				struct server_rpc rpc = {0};
+				rpc.type = SRPC_LOAD_WORLD;
+				string_init_set_str(rpc.payload.load_world.name,
+									"saves/Glacier");
+				svin_rpc_send(&rpc);
+				screen_set(&screen_load_world);
+#else
+				DLOG("autotest: new world");
+				screen_new_world_autotest();
+#endif
+			}
+			/* chunks still waiting for the mesher, every 3 s */
+			static ptime_t autotest_last;
+			if(time_diff_ms(autotest_last, time_get()) >= 3000) {
+				autotest_last = time_get();
+				DLOG("autotest: dirty %u",
+					 (unsigned)world_count_dirty_chunks(&gstate.world));
+			}
+		}
+#endif
 		if(gstate.current_screen->update)
 			gstate.current_screen->update(gstate.current_screen,
 											gstate.stats.dt);

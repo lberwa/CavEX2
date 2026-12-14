@@ -37,6 +37,10 @@ void debug_log_heap_free(unsigned* free_kib, unsigned* total_kib);
 /* Marks the following exit() as the normal end of the program (return from
  * main); any other exit() call is reported on the bottom screen. */
 void debug_log_allow_exit(void);
+/* Starts a thread at the lowest priority that measures how much CPU time is
+ * left over (it only runs when every other thread waits) and logs it every
+ * 3 s together with the CPU clock: "idle 35% 134MHz". */
+void debug_log_idle_monitor_start(int fast_cpu);
 /* Shows "*** what(value) ***" with the caller address on the bottom screen
  * and waits for START, then ends the program. */
 void debug_log_fatal(const char* what, int value, void* caller)

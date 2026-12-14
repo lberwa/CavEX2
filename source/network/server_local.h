@@ -46,6 +46,13 @@
 #else
 #define MAX_VIEW_DISTANCE 15 // in chunks, obere Grenze (PC)
 #endif
+
+/* Squared chunk distance up to which columns are loaded for view distance
+ * vd. A radius of vd + 1/2 (vd * vd + vd) gives a rounder circle, but at the
+ * DS view distance 3 that is 37 instead of 29 columns on the server and the
+ * client, which left the DSi with 40-300 KiB of free heap and crashed it in
+ * allocations (light updates, new chunks). */
+#define VIEW_RADIUS2(vd) ((vd) * (vd))
 /* Untere Grenze der Sichtweite. vd=1 (nur der eigene + 4 Nachbar-Chunks) ist ein
  * kaputter Grenzfall: der Spieler ueberrennt beim Laufen das Nachladen sofort und
  * das Spiel stuerzt still ins HBC. Bei 1 ist ohnehin nur ~16 Bloecke Sicht, also

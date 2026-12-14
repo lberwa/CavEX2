@@ -20,11 +20,30 @@
 #ifndef LIGHTING_H
 #define LIGHTING_H
 
+#include "stack.h"
 #include "world.h"
+
+/* Range of one light update around the changed block (cube half size). */
+#define LIGHTING_UPDATE_RADIUS 18
+#define LIGHTING_UPDATE_SIDE (LIGHTING_UPDATE_RADIUS * 2 + 1)
+
+/* Working memory of lighting_update_at_block(), kept by a caller that updates
+ * light often (one per thread) so that no update has to allocate and clear
+ * it. Zero-initialise; the queued bitset is all zero again after every
+ * update, the queue keeps its capacity. */
+struct lighting_scratch {
+	uint8_t queued[(LIGHTING_UPDATE_SIDE * LIGHTING_UPDATE_SIDE
+					* LIGHTING_UPDATE_SIDE + 7) / 8];
+	struct stack queue;
+	bool queue_ready;
+	bool busy; /* another thread got here first: it uses a temporary one */
+};
 
 struct world_modification_entry {
 	w_coord_t x, y, z;
 	struct block_data blk;
+	/* the block was already set when queued, only the light is pending */
+	bool applied;
 };
 
 void lighting_heightmap_update(uint8_t* heightmap, c_coord_t x, w_coord_t y,
@@ -40,6 +59,6 @@ void lighting_update_at_block(
 					  struct block_data* blk, uint8_t* height),
 	void (*set_light)(void* user, w_coord_t x, w_coord_t y, w_coord_t z,
 					  uint8_t light),
-	void* user);
+	void* user, struct lighting_scratch* scratch);
 
 #endif

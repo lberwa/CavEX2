@@ -47,6 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <nds.h>
 
@@ -263,11 +264,38 @@ static void ds_tex_stream(struct tex_gfx* tex, size_t index) {
 	tex->ds_texels = NULL;
 }
 
+/* Textures needed nearly all the time keep their RAM copy: re-reading one
+ * from the SD card after a VRAM eviction needs a temporary buffer of up to
+ * 128 KiB and the card. When that failed (low or fragmented heap, card busy
+ * with the world) the texture stayed missing and was only retried 30 frames
+ * later: the inventory turned white, the loading screen lost its font and
+ * background. Re-uploading from RAM cannot fail. ~0.5 MiB. */
+static bool ds_tex_keep_in_ram(const struct tex_gfx* tex) {
+	return tex == &texture_terrain || tex == &texture_items
+		|| tex == &texture_font || tex == &texture_gui2
+		|| tex == &texture_gui_inventory
+		|| tex == &texture_gui_creative_inventory
+		|| tex == &texture_gui_crafting || tex == &texture_gui_chest
+		|| tex == &texture_anim || tex == &texture_fog
+		|| tex == &texture_pointer;
+}
+
 void tex_ds_stream_all(void) {
-	/* rewritten on every start, the texture pack may have changed */
-	mkdir(DS_TEX_STREAM_DIR, 0777);
-	for(size_t k = 0; k < ds_tex_cache_count; k++)
-		ds_tex_stream(ds_tex_cache[k], k);
+	/* rewritten on every start, the texture pack may have changed.
+	 * libsysbase's mkdir() does not resolve relative paths against the
+	 * working directory: without a device prefix it uses the default device,
+	 * which is unset (-1) here, and then indexes devoptab_list[-1]. */
+	char dir[160];
+	if(!getcwd(dir, sizeof(dir)) || !strchr(dir, ':'))
+		return; /* no filesystem mounted, keep all texels in RAM */
+	size_t len = strlen(dir);
+	snprintf(dir + len, sizeof(dir) - len, "%s" DS_TEX_STREAM_DIR,
+			 (len > 0 && dir[len - 1] == '/') ? "" : "/");
+	mkdir(dir, 0777);
+	for(size_t k = 0; k < ds_tex_cache_count; k++) {
+		if(!ds_tex_keep_in_ram(ds_tex_cache[k]))
+			ds_tex_stream(ds_tex_cache[k], k);
+	}
 }
 
 void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,

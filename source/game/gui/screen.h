@@ -43,6 +43,9 @@ extern struct screen screen_generate_world;
 
 extern struct screen screen_select_world;
 extern struct screen screen_new_world;
+#ifdef CAVEX_DS_AUTOTEST
+void screen_new_world_autotest(void);
+#endif
 extern struct screen screen_mainmenu;
 extern struct screen spieleranzahl_auswählen;
 extern struct screen screen_controllerauswahl;

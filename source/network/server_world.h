@@ -65,11 +65,15 @@ enum server_world_pending_phase {
 	SERVER_WORLD_PENDING_FEATURES,
 	SERVER_WORLD_PENDING_DECO,
 	SERVER_WORLD_PENDING_FINALIZE,
+	/* filling the wgen height cache, before TERRAIN (overworld) */
+	SERVER_WORLD_PENDING_HEIGHTS,
 };
 
 #define SERVER_WORLD_WGEN_HEIGHT_MARGIN 26
 #define SERVER_WORLD_WGEN_HEIGHT_WIDTH \
 	(CHUNK_SIZE + SERVER_WORLD_WGEN_HEIGHT_MARGIN * 2)
+/* coarse grid of the height cache: every 4th block, plus one on each end */
+#define SERVER_WORLD_WGEN_HEIGHT_NODES (SERVER_WORLD_WGEN_HEIGHT_WIDTH / 4 + 2)
 
 struct server_world_pending_chunk {
 	bool active;
@@ -81,6 +85,8 @@ struct server_world_pending_chunk {
 	uint8_t wgen_heights[CHUNK_SIZE][CHUNK_SIZE];
 	uint8_t wgen_height_cache[SERVER_WORLD_WGEN_HEIGHT_WIDTH]
 		[SERVER_WORLD_WGEN_HEIGHT_WIDTH];
+	uint8_t wgen_height_nodes[SERVER_WORLD_WGEN_HEIGHT_NODES]
+		[SERVER_WORLD_WGEN_HEIGHT_NODES];
 	struct server_chunk chunk;
 };
 
@@ -226,6 +232,8 @@ void server_world_destroy(struct server_world* w);
 
 /* Writes and resets the generator timing summary for the current world. */
 void server_world_generation_profile_save(void);
+/* DS: generator profile on the bottom screen every 3 s */
+void server_world_generation_profile_log(void);
 
 bool server_world_get_block(struct server_world* w, w_coord_t x, w_coord_t y,
 							w_coord_t z, struct block_data* blk);
@@ -235,6 +243,11 @@ int server_world_find_ground_y(struct server_world* w, w_coord_t x, w_coord_t z)
 /* Find a spawn near (x0,z0): spirals out (up to max_radius blocks) for real
    ground (grass/dirt); falls back to the topmost block of the centre column so
    the player never spawns mid-air. Returns feet x/y/z. */
+/* Only the real ground part of server_world_find_spawn (no fallback). */
+bool server_world_find_spawn_ground(struct server_world* w, w_coord_t x0,
+									w_coord_t z0, int max_radius,
+									w_coord_t* out_x, int* out_y,
+									w_coord_t* out_z);
 bool server_world_find_spawn(struct server_world* w, w_coord_t x0, w_coord_t z0,
 							 int max_radius, w_coord_t* out_x, int* out_y,
 							 w_coord_t* out_z);

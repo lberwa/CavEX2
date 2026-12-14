@@ -45,6 +45,11 @@ ARCH		:=	-march=armv5te -mtune=arm946e-s -mthumb
 CFLAGS		:=	-g -Wall -Wextra -Wno-unused-parameter -Ofast -fno-finite-math-only \
 				-ffunction-sections -fdata-sections \
 				$(ARCH) -std=gnu99 -DARM9 -DPLATFORM_DS -DCAVEX_NO_PYTHON
+# Measurement builds: AUTOTEST=1 starts straight into a new world,
+# AUTOTEST=2 loads saves/Glacier (no input needed)
+ifneq ($(AUTOTEST),)
+CFLAGS		+=	-DCAVEX_DS_AUTOTEST=$(AUTOTEST)
+endif
 CFLAGS		+=	$(INCLUDE)
 CXXFLAGS	:=	$(filter-out -std=gnu99,$(CFLAGS)) -fno-rtti -fno-exceptions
 ASFLAGS		:=	-g $(ARCH)

@@ -305,8 +305,16 @@ static bool mob_block_is_solid(struct entity* e, int x, int y, int z) {
      * instead, while the navigation adapter later represents every such
      * collidable block as a full cube. */
     if(blocks[block.type]->getBoundingBox) {
-        struct block_data neighbours[SIDE_MAX];
-        for(int side = 0; side < SIDE_MAX; side++) {
+        /* Only fences, panes, iron bars and doors shape their box after the
+         * neighbours. For every other block the six extra world lookups are
+         * skipped (they made up most of a navmesh tile build, which samples
+         * ~16000 cells); those get plain air neighbours. */
+        bool needs_neighbours = block.type == BLOCK_FENCE
+            || block.type == BLOCK_NETHER_BRICK_FENCE
+            || block.type == BLOCK_GLASS_PANE || block.type == BLOCK_IRON_BARS
+            || block.type == BLOCK_DOOR_WOOD || block.type == BLOCK_DOOR_IRON;
+        struct block_data neighbours[SIDE_MAX] = {0};
+        for(int side = 0; side < SIDE_MAX && needs_neighbours; side++) {
             int ox, oy, oz;
             blocks_side_offset((enum side)side, &ox, &oy, &oz);
             if(!entity_get_block(e, x + ox, y + oy, z + oz,

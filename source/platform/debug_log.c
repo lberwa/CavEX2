@@ -204,6 +204,46 @@ void debug_log_allow_exit(void) {
 	debug_log_exit_allowed = true;
 }
 
+/* --- idle monitor --------------------------------------------------------- */
+
+static Thread debug_log_idle_thread;
+static u8 debug_log_idle_stack[1024] __attribute__((aligned(8)));
+static bool debug_log_fast_cpu;
+
+/* Spins at the lowest priority. Consecutive tick readings that are close
+ * together mean this thread kept the CPU (idle time); a large gap means it
+ * was preempted by a busier thread. */
+static int debug_log_idle_entry(void* arg) {
+	(void)arg;
+	u64 idle = 0;
+	u64 window_start = tickGetCount();
+	u64 last = window_start;
+	const u64 gap = TICK_FREQ / 10000; /* 0.1 ms */
+	while(1) {
+		u64 now = tickGetCount();
+		if(now - last < gap)
+			idle += now - last;
+		last = now;
+		if(now - window_start >= TICK_FREQ * 3) {
+			DLOG("idle %u%% %s", (unsigned)(idle * 100 / (now - window_start)),
+				 debug_log_fast_cpu ? "134MHz" : "67MHz");
+			idle = 0;
+			window_start = now;
+			last = tickGetCount();
+		}
+	}
+	return 0;
+}
+
+void debug_log_idle_monitor_start(int fast_cpu) {
+	debug_log_fast_cpu = fast_cpu;
+	threadPrepare(&debug_log_idle_thread, debug_log_idle_entry, NULL,
+				  debug_log_idle_stack + sizeof(debug_log_idle_stack),
+				  THREAD_MIN_PRIO);
+	threadAttachLocalStorage(&debug_log_idle_thread, NULL);
+	threadStart(&debug_log_idle_thread);
+}
+
 void __call_exitprocs(int code, void* d);
 
 /* exit() replacement: unexpected calls show a message and wait for START.

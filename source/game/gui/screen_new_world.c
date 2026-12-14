@@ -279,6 +279,17 @@ static void new_world_generate(void) {
 	screen_set(&screen_generate_world);
 }
 
+#ifdef CAVEX_DS_AUTOTEST
+/* Test builds only (make -f Makefile.ds AUTOTEST=1): skips the menus and
+ * creates a world with a fixed seed, so the world generation and meshing can
+ * be measured without input. */
+void screen_new_world_autotest(void) {
+	snprintf(world_name, sizeof(world_name), "autotest");
+	snprintf(world_seed_str, sizeof(world_seed_str), "12345");
+	new_world_generate();
+}
+#endif
+
 void screen_new_world_reset(struct screen* s, int width, int height) {
 	(void)s;
 	(void)width;

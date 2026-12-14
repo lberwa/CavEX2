@@ -48,7 +48,7 @@ static float screen_lworld_progress(void) {
 	int target = 0;
 	for(int z = -vd; z <= vd; z++) {
 		for(int x = -vd; x <= vd; x++) {
-			if(x * x + z * z <= vd * vd)
+			if(x * x + z * z <= VIEW_RADIUS2(vd))
 				target++;
 		}
 	}

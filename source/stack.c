@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "stack.h"
+#include "platform/debug_log.h"
 
 void stack_create(struct stack* stk, size_t inital_size, size_t element_size) {
 	assert(stk != NULL && inital_size > 0 && element_size > 0);
@@ -40,6 +41,11 @@ void stack_push(struct stack* stk, void* obj) {
 	if(stk->index >= stk->length) {
 		stk->length *= 2;
 		stk->data = realloc(stk->data, stk->length * stk->element_size);
+#ifdef PLATFORM_DS
+		if(!stk->data) /* show who ran out of memory */
+			debug_log_fatal("stack_push OOM", (int)stk->length,
+							__builtin_return_address(0));
+#endif
 		assert(stk->data);
 	}
 

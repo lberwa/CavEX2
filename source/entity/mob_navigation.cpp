@@ -21,7 +21,10 @@ static long g_bc = 0;
 #ifdef PLATFORM_DS
 extern "C" {
 #include "../platform/debug_log.h"
+#include "../platform/time.h"
 }
+/* minimum time between two tile builds of all mobs together */
+#define NAV_TILE_INTERVAL_MS 250
 /* A tile build allocates several std::vector buffers and Recast data; without
  * exceptions a failed allocation ends the program (std::terminate). Tiles are
  * only built while at least this much heap is free. */
@@ -109,7 +112,45 @@ const int FACE_DZ[6] = {-1, 1, 0, 0, 0, 0};
 
 int g_active_navs = 0;
 
-inline bool arr_solid(const std::vector<unsigned char>& solid, int ex, int ez,
+/* Growable array on malloc for the tile build. A failed std::vector
+ * allocation cannot be caught without exceptions (it ends the program); here
+ * reserve() reports the failure and the tile is simply not built. Capacity
+ * is reserved once, push_back never grows the buffer. */
+template <typename T> struct nav_array {
+    T* data = 0;
+    size_t count = 0;
+    size_t capacity = 0;
+
+    nav_array() {}
+    nav_array(const nav_array&) = delete;
+    nav_array& operator=(const nav_array&) = delete;
+    ~nav_array() { std::free(data); }
+
+    bool reserve(size_t n) {
+        std::free(data);
+        count = 0;
+        capacity = n;
+        data = (T*)std::malloc((n ? n : 1) * sizeof(T));
+        return data != 0;
+    }
+    bool reserve_zero(size_t n) {
+        if(!reserve(n))
+            return false;
+        std::memset(data, 0, n * sizeof(T));
+        count = n;
+        return true;
+    }
+    void push_back(const T& v) {
+        if(count < capacity)
+            data[count++] = v;
+    }
+    size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    T& operator[](size_t i) { return data[i]; }
+    const T& operator[](size_t i) const { return data[i]; }
+};
+
+inline bool arr_solid(const nav_array<unsigned char>& solid, int ex, int ez,
                       int ey, int x, int y, int z) {
     if(x < 0 || x >= ex || y < 0 || y >= ey || z < 0 || z >= ez)
         return false;
@@ -118,7 +159,7 @@ inline bool arr_solid(const std::vector<unsigned char>& solid, int ex, int ez,
 
 /* Highest standable floor in a column: a solid block with two air cells above.
  * Returns the world y of that solid block, or INT_MIN if none. */
-int column_floor(const std::vector<unsigned char>& solid, int ex, int ez,
+int column_floor(const nav_array<unsigned char>& solid, int ex, int ez,
                  int ey, int y_base, int x, int z) {
     for(int y = ey - 3; y >= 0; y--) {
         if(arr_solid(solid, ex, ez, ey, x, y, z)
@@ -197,9 +238,10 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
 
     /* Snapshot the solid volume once; the triangle soup and the drop detection
      * both read from it, so the world is queried a single time. */
-    if(!nav_can_alloc((size_t)ex * ez * ey))
+    nav_array<unsigned char> solid;
+    if(!nav_can_alloc((size_t)ex * ez * ey)
+       || !solid.reserve_zero((size_t)ex * ez * ey))
         return false;
-    std::vector<unsigned char> solid((size_t)ex * ez * ey, 0);
     for(int y = 0; y < ey; y++)
         for(int z = 0; z < ez; z++)
             for(int x = 0; x < ex; x++)
@@ -234,10 +276,10 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
                       + offmesh_bytes))
         return false;
 
-    std::vector<float> verts;
-    std::vector<int> tris;
-    verts.reserve(face_count * 12);
-    tris.reserve(face_count * 6);
+    nav_array<float> verts;
+    nav_array<int> tris;
+    if(!verts.reserve(face_count * 12) || !tris.reserve(face_count * 6))
+        return false;
     for(int y = 0; y < ey; y++) {
         for(int z = 0; z < ez; z++) {
             for(int x = 0; x < ex; x++) {
@@ -258,7 +300,8 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
                     }
                     const int t[6] = {base, base + 1, base + 2,
                                       base, base + 2, base + 3};
-                    tris.insert(tris.end(), t, t + 6);
+                    for(int k = 0; k < 6; k++)
+                        tris.push_back(t[k]);
                 }
             }
         }
@@ -271,18 +314,19 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
     /* Down-only off-mesh links for 2-3 block drops at walkable surface edges.
      * One-block steps are handled by walkableClimb; larger drops are left out
      * so the mob stops at the edge instead of plunging. */
-    std::vector<float> oc_verts;
-    std::vector<float> oc_rad;
-    std::vector<unsigned char> oc_dir;
-    std::vector<unsigned char> oc_areas;
-    std::vector<unsigned short> oc_flags;
-    std::vector<unsigned int> oc_ids;
-    oc_verts.reserve(MAX_OFFMESH_PER_TILE * 6);
-    oc_rad.reserve(MAX_OFFMESH_PER_TILE);
-    oc_dir.reserve(MAX_OFFMESH_PER_TILE);
-    oc_areas.reserve(MAX_OFFMESH_PER_TILE);
-    oc_flags.reserve(MAX_OFFMESH_PER_TILE);
-    oc_ids.reserve(MAX_OFFMESH_PER_TILE);
+    nav_array<float> oc_verts;
+    nav_array<float> oc_rad;
+    nav_array<unsigned char> oc_dir;
+    nav_array<unsigned char> oc_areas;
+    nav_array<unsigned short> oc_flags;
+    nav_array<unsigned int> oc_ids;
+    if(!oc_verts.reserve(MAX_OFFMESH_PER_TILE * 6)
+       || !oc_rad.reserve(MAX_OFFMESH_PER_TILE)
+       || !oc_dir.reserve(MAX_OFFMESH_PER_TILE)
+       || !oc_areas.reserve(MAX_OFFMESH_PER_TILE)
+       || !oc_flags.reserve(MAX_OFFMESH_PER_TILE)
+       || !oc_ids.reserve(MAX_OFFMESH_PER_TILE))
+        return false;
     int oc_count = 0;
     const int nb_dx[4] = {1, -1, 0, 0};
     const int nb_dz[4] = {0, 0, 1, -1};
@@ -358,7 +402,9 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
 
     const int num_verts = (int)verts.size() / 3;
     const int num_tris = (int)tris.size() / 3;
-    std::vector<unsigned char> areas((size_t)num_tris, 0);
+    nav_array<unsigned char> areas;
+    if(!areas.reserve_zero((size_t)num_tris))
+        return false;
 
     rcContext rc_ctx(false);
     rcHeightfield* hf = 0;
@@ -524,10 +570,48 @@ static void mob_nav_update_tiles(mob_nav* nav, void* ctx, float mob_x,
             nav->mesh->removeTile(cmesh->getTileRef(tile), 0, 0);
     }
 
-    for(int tz = mtz - TILE_RADIUS; tz <= mtz + TILE_RADIUS; tz++)
-        for(int tx = mtx - TILE_RADIUS; tx <= mtx + TILE_RADIUS; tx++)
-            if(!nav->mesh->getTileAt(tx, tz, 0))
-                mob_nav_build_tile(nav, ctx, tx, tz);
+    /* Build the mob's own tile first, then the ring around it. On the DS a
+     * tile costs tens of milliseconds on the server thread, which runs above
+     * the chunk mesher: building all nine at once (first contact, or after a
+     * recenter of the Y window) stalled meshing for seconds. There the
+     * remaining tiles follow one per update. */
+#ifdef PLATFORM_DS
+    /* Every mob keeps its own navmesh: with ten mobs around, one tile per
+     * mob and tick still cost ~750 ms per server tick (Recast rasterizes in
+     * float, the DS has no FPU, a tile takes up to ~500 ms). All mobs
+     * together build one tile, then wait three times as long as it took (at
+     * least NAV_TILE_INTERVAL_MS): navmeshes get at most a quarter of the
+     * time. Meanwhile the BFS fallback steers. */
+    static ptime_t next_tile_build;
+    static bool built_before = false;
+    int budget = (!built_before
+                  || time_diff_ms(next_tile_build, time_get()) >= 0) ? 1 : 0;
+#else
+    int budget = (2 * TILE_RADIUS + 1) * (2 * TILE_RADIUS + 1);
+#endif
+    for(int r = 0; r <= TILE_RADIUS && budget > 0; r++) {
+        for(int tz = mtz - r; tz <= mtz + r && budget > 0; tz++) {
+            for(int tx = mtx - r; tx <= mtx + r && budget > 0; tx++) {
+                if(abs(tx - mtx) != r && abs(tz - mtz) != r)
+                    continue; /* inner rings were handled before */
+                if(!nav->mesh->getTileAt(tx, tz, 0)) {
+#ifdef PLATFORM_DS
+                    ptime_t start = time_get();
+#endif
+                    mob_nav_build_tile(nav, ctx, tx, tz);
+                    budget--;
+#ifdef PLATFORM_DS
+                    int32_t took = time_diff_ms(start, time_get());
+                    int32_t wait = took * 3;
+                    if(wait < NAV_TILE_INTERVAL_MS)
+                        wait = NAV_TILE_INTERVAL_MS;
+                    next_tile_build = time_add_ms(time_get(), wait);
+                    built_before = true;
+#endif
+                }
+            }
+        }
+    }
 }
 
 #ifdef FIND_MOB_PATH_DEBUG

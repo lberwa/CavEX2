@@ -22,6 +22,9 @@
 #include <string.h>
 
 #include "lighting.h"
+#ifdef PLATFORM_DS
+#include <nds.h>
+#endif
 
 void lighting_heightmap_update(uint8_t* heightmap, c_coord_t x, w_coord_t y,
 							   c_coord_t z, uint8_t type,
@@ -73,12 +76,35 @@ static bool lighting_queue_push_once(struct stack* queue, uint8_t* queued,
 	size_t idx = (size_t)(dx + radius)
 		+ (size_t)(dy + radius) * (size_t)side
 		+ (size_t)(dz + radius) * (size_t)side * (size_t)side;
-	if(queued[idx])
+	if(queued[idx >> 3] & (1u << (idx & 7)))
 		return false;
 
-	queued[idx] = 1;
+	queued[idx >> 3] |= (uint8_t)(1u << (idx & 7));
 	stack_push(queue, &entry);
 	return true;
+}
+
+/* Takes the scratch unless another thread is using it. The ARMv5 of the DS
+ * has no atomic exchange, a short interrupt lock does the same there (one
+ * core, threads only switch from interrupts or blocking calls). */
+static bool lighting_scratch_claim(struct lighting_scratch* scratch) {
+#ifdef PLATFORM_DS
+	ArmIrqState st = armIrqLockByPsr();
+	bool was_busy = scratch->busy;
+	scratch->busy = true;
+	armIrqUnlockByPsr(st);
+	return !was_busy;
+#else
+	return !__atomic_exchange_n(&scratch->busy, true, __ATOMIC_ACQUIRE);
+#endif
+}
+
+static void lighting_scratch_release(struct lighting_scratch* scratch) {
+#ifdef PLATFORM_DS
+	scratch->busy = false;
+#else
+	__atomic_store_n(&scratch->busy, false, __ATOMIC_RELEASE);
+#endif
 }
 
 void lighting_update_at_block(
@@ -87,28 +113,45 @@ void lighting_update_at_block(
 					  struct block_data* blk, uint8_t* height),
 	void (*set_light)(void* user, w_coord_t x, w_coord_t y, w_coord_t z,
 					  uint8_t light),
-	void* user) {
+	void* user, struct lighting_scratch* scratch) {
 	assert(get_block && set_light);
 
-	const int radius = 18;
-	int side = radius * 2 + 1;
-	size_t queued_count = (size_t)side * (size_t)side * (size_t)side;
-	uint8_t* queued = calloc(queued_count, 1);
-	if(!queued)
-		return;
+	const int radius = LIGHTING_UPDATE_RADIUS;
+	int side = LIGHTING_UPDATE_SIDE;
 
-	struct stack queue;
-	stack_create(&queue, 128, sizeof(struct lighting_update_entry));
+	/* Without a caller provided scratch, use a temporary one: the queued
+	 * bitset takes one bit per cell, 6.3 KiB instead of 50 KiB. */
+	struct lighting_scratch* tmp = NULL;
+	struct lighting_scratch* claimed = NULL;
+	if(scratch) {
+		if(lighting_scratch_claim(scratch))
+			claimed = scratch;
+		else
+			scratch = NULL;
+	}
+	if(!scratch) {
+		tmp = calloc(1, sizeof(*tmp));
+		if(!tmp)
+			return;
+		scratch = tmp;
+	}
+	if(!scratch->queue_ready) {
+		stack_create(&scratch->queue, 128,
+					 sizeof(struct lighting_update_entry));
+		scratch->queue_ready = true;
+	}
+	uint8_t* queued = scratch->queued;
+	struct stack* queue = &scratch->queue;
 	struct lighting_update_entry origin = {
 		.x = source.x,
 		.y = source.y,
 		.z = source.z,
 	};
-	lighting_queue_push_once(&queue, queued, radius, origin, origin);
+	lighting_queue_push_once(queue, queued, radius, origin, origin);
 
-	while(!stack_empty(&queue)) {
+	while(!stack_empty(queue)) {
 		struct lighting_update_entry current;
-		stack_pop(&queue, &current);
+		stack_pop(queue, &current);
 
 		/* Allow this block to be queued again: a neighbour processed later may
 		 * still change its light. Only duplicates *while queued* are avoided. */
@@ -116,9 +159,9 @@ void lighting_update_at_block(
 			int dx = current.x - origin.x + radius;
 			int dy = current.y - origin.y + radius;
 			int dz = current.z - origin.z + radius;
-			queued[(size_t)dx + (size_t)dy * (size_t)side
-				   + (size_t)dz * (size_t)side * (size_t)side]
-				= 0;
+			size_t idx = (size_t)dx + (size_t)dy * (size_t)side
+				+ (size_t)dz * (size_t)side * (size_t)side;
+			queued[idx >> 3] &= (uint8_t)~(1u << (idx & 7));
 		}
 
 		uint8_t column_height;
@@ -174,7 +217,7 @@ void lighting_update_at_block(
 
 				if(get_block(user, current.x + x, current.y + y, current.z + z,
 							 NULL, NULL)) {
-					lighting_queue_push_once(&queue, queued, radius, origin,
+					lighting_queue_push_once(queue, queued, radius, origin,
 											  (struct lighting_update_entry) {
 												  .x = current.x + x,
 												  .y = current.y + y,
@@ -185,6 +228,10 @@ void lighting_update_at_block(
 		}
 	}
 
-	stack_destroy(&queue);
-	free(queued);
+	if(tmp) {
+		stack_destroy(&tmp->queue);
+		free(tmp);
+	}
+	if(claimed)
+		lighting_scratch_release(claimed);
 }

@@ -49,7 +49,7 @@ static float screen_gworld_progress(void) {
 	int target = 0;
 	for(int z = -vd; z <= vd; z++) {
 		for(int x = -vd; x <= vd; x++) {
-			if(x * x + z * z <= vd * vd)
+			if(x * x + z * z <= VIEW_RADIUS2(vd))
 				target++;
 		}
 	}
@@ -59,7 +59,22 @@ static float screen_gworld_progress(void) {
 	float current = (float)gstate.gen_debug.built;
 	if(gstate.gen_debug.active)
 		current += (float)gstate.gen_debug.percent / 100.0f;
+#ifdef PLATFORM_DS
+	/* The DS starts a new world once the 3x3 columns around the spawn exist
+	 * (with land in reach, see server_local.c). Measured against the whole
+	 * view area the bar crept to a third and then jumped: the first 9
+	 * columns fill 85 %, further ones (no land yet) the rest. */
+	const float spawn_columns = 9.0f;
+	float progress;
+	if(current < spawn_columns || target <= (int)spawn_columns)
+		progress = 0.85f * current / spawn_columns;
+	else
+		progress = 0.85f
+			+ 0.15f * (current - spawn_columns)
+				/ ((float)target - spawn_columns);
+#else
 	float progress = current / (float)target;
+#endif
 	if(progress < 0.0f)
 		progress = 0.0f;
 	if(progress > 1.0f)

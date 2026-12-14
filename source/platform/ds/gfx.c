@@ -412,6 +412,8 @@ static bool ds_world_budget_ok(size_t vertex_count) {
  * frame's geometry budget (chunk.c). A chunk that does not fit is skipped
  * as a whole: checked list by list, a chunk could end up half drawn (its
  * dark bottom faces without the top faces). */
+
+
 bool gfx_ds_world_fits(size_t vertex_count) {
 	return ds_world_budget_ok(vertex_count);
 }
@@ -685,6 +687,13 @@ void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
 	ptime_t start = time_get();
 	u64 wait_start = tickGetCount();
 	swiWaitForVBlank();
+	/* After a heavy frame the geometry engine finishes after this VBlank and
+	 * swaps one VBlank later. Until then the RAM counters still hold the old
+	 * frame (nothing of the new one is sent yet, so any count is old): the
+	 * world budget would see a nearly full frame. Waiting gives the time to
+	 * the other threads, the old frame stays on screen meanwhile anyway. */
+	for(int k = 0; k < 2 && (DS_VERTEX_COUNT || DS_POLYGON_COUNT); k++)
+		swiWaitForVBlank();
 	/* VBlank just started: the next frame is not being rendered yet */
 	ds_fog_apply();
 	threadSleep((ds_frame_skipped ? DS_IDLE_SLEEP_MS : DS_WORKER_SLICE_MS)

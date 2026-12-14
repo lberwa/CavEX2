@@ -68,6 +68,7 @@ static void _mdbg(const char* fmt, ...) {
 
 struct chunk_mesher_rpc {
 	struct chunk* chunk;
+	bool priority; /* a block of the chunk was dug or placed */
 	// ingoing
 	struct {
 		struct block_data* blocks;
@@ -102,6 +103,23 @@ volatile unsigned long chunk_mesher_dbg_built = 0;
 volatile float chunk_mesher_stat_ms_per_build = 0.0f;
 volatile float chunk_mesher_stat_builds_per_sec = 0.0f;
 volatile int   chunk_mesher_stat_queue_depth = 0;
+
+#ifdef PLATFORM_DS
+#include <nds.h>
+#include "platform/debug_log.h"
+/* Mesher profile (DS), ticks summed between two log lines: s copy of the
+ * block neighbourhood in chunk_mesher_send (main thread), l vertex light, t
+ * whole build, r reachability search; q quads built. Logged every 3 s as
+ * average ms per build. Wall time: includes preemption by higher priority
+ * threads. */
+static volatile u64 mprof_send, mprof_light, mprof_total, mprof_reach;
+static volatile unsigned mprof_builds, mprof_sends, mprof_quads;
+#define MPROF_START() u64 _mprof_t0 = tickGetCount()
+#define MPROF_ADD(acc) ((acc) += tickGetCount() - _mprof_t0)
+#else
+#define MPROF_START() ((void)0)
+#define MPROF_ADD(acc) ((void)0)
+#endif
 
 static int chunk_test_side(enum side* on_sides, c_coord_t x, c_coord_t y,
 						   c_coord_t z) {
@@ -209,11 +227,50 @@ static void chunk_test_init(struct block_data* bd, uint8_t* reachable,
 	/* queue.data zeigt auf queue_buf (statisch) — kein free nötig */
 }
 
+/* 1 where a block lets light through for the vertex light average: no
+ * block, or a see-through one that does not ignore lighting. Filled at the
+ * start of every vertex light pass; avoids following blocks[] for each of
+ * the ~70000 samples of a chunk. Only the mesher thread uses it. */
+static uint8_t chunk_mesher_light_pass[256];
+
+static void chunk_mesher_light_pass_init(void) {
+	for(int k = 0; k < 256; k++)
+		chunk_mesher_light_pass[k] = !blocks[k]
+			|| (blocks[k]->can_see_through && !blocks[k]->ignore_lighting);
+}
+
+/* Average light of the (up to) four blocks around a vertex, darkened by the
+ * number of blocks that let no light through (ambient occlusion). */
+static inline uint8_t chunk_mesher_vertex_avg(struct block_data a,
+											  struct block_data b,
+											  struct block_data c,
+											  struct block_data d) {
+	static const int shade_table[5] = {0, 5, 3, 1, 0};
+	int sum_sky = 0, sum_torch = 0, count = 0;
+#define VL_ADD(q)                                                              \
+	if(chunk_mesher_light_pass[(q).type]) {                                    \
+		sum_sky += (q).sky_light;                                              \
+		sum_torch += (q).torch_light;                                          \
+		count++;                                                               \
+	}
+	VL_ADD(a)
+	VL_ADD(b)
+	VL_ADD(c)
+	VL_ADD(d)
+#undef VL_ADD
+	sum_torch = count > 0 ? (sum_torch + count - 1) / count : 0;
+	sum_sky = count > 0 ? (sum_sky + count - 1) / count : 0;
+	sum_torch = MAX(sum_torch - shade_table[count], 0);
+	sum_sky = MAX(sum_sky - shade_table[count], 0);
+	return (uint8_t)((sum_torch << 4) | sum_sky);
+}
+
 static void chunk_mesher_vertex_light(struct block_data* bd,
 									  uint8_t* light_data) {
 	assert(bd && light_data);
 
-	const int shade_table[5] = {0, 5, 3, 1, 0};
+	/* refreshed per chunk (cheap): blocks can be registered at run time */
+	chunk_mesher_light_pass_init();
 
 	/* MUSS int sein, nicht c_coord_t (uint32_t): BLK_DATA(bd, x, y-1, z) bei
 	 * y=0 wuerde mit uint32_t zu y-1=0xFFFFFFFF und damit zu einem massiven
@@ -221,90 +278,28 @@ static void chunk_mesher_vertex_light(struct block_data* bd,
 	for(int y = 0; y < CHUNK_SIZE + 2; y++) {
 		for(int z = 0; z < CHUNK_SIZE + 2; z++) {
 			for(int x = 0; x < CHUNK_SIZE + 2; x++) {
+				uint8_t* out = light_data + BLK_INDEX(x, y, z) * 3;
 
-				if(x != CHUNK_SIZE + 1 && z != CHUNK_SIZE + 1) {
-					struct block_data b1[4] = {
+				if(x != CHUNK_SIZE + 1 && z != CHUNK_SIZE + 1)
+					out[0] = chunk_mesher_vertex_avg(
 						BLK_DATA(bd, x + 0, y - 1, z + 0),
 						BLK_DATA(bd, x - 1, y - 1, z + 0),
 						BLK_DATA(bd, x + 0, y - 1, z - 1),
-						BLK_DATA(bd, x - 1, y - 1, z - 1),
-					};
+						BLK_DATA(bd, x - 1, y - 1, z - 1));
 
-					int sum_sky = 0, sum_torch = 0, count = 0;
-					for(int k = 0; k < 4; k++) {
-						if(!blocks[b1[k].type]
-						   || (blocks[b1[k].type]->can_see_through
-							   && !blocks[b1[k].type]->ignore_lighting)) {
-							sum_sky += b1[k].sky_light;
-							sum_torch += b1[k].torch_light;
-							count++;
-						}
-					}
-
-					sum_torch = count > 0 ? (sum_torch + count - 1) / count : 0;
-					sum_sky = count > 0 ? (sum_sky + count - 1) / count : 0;
-					sum_torch = MAX(sum_torch - shade_table[count], 0);
-					sum_sky = MAX(sum_sky - shade_table[count], 0);
-
-					light_data[BLK_INDEX(x, y, z) * 3 + 0]
-						= (sum_torch << 4) | sum_sky;
-				}
-
-				if(y != CHUNK_SIZE + 1 && z != CHUNK_SIZE + 1) {
-					struct block_data b2[4] = {
+				if(y != CHUNK_SIZE + 1 && z != CHUNK_SIZE + 1)
+					out[1] = chunk_mesher_vertex_avg(
 						BLK_DATA(bd, x - 1, y + 0, z + 0),
 						BLK_DATA(bd, x - 1, y - 1, z + 0),
 						BLK_DATA(bd, x - 1, y + 0, z - 1),
-						BLK_DATA(bd, x - 1, y - 1, z - 1),
-					};
+						BLK_DATA(bd, x - 1, y - 1, z - 1));
 
-					int sum_sky = 0, sum_torch = 0, count = 0;
-					for(int k = 0; k < 4; k++) {
-						if(!blocks[b2[k].type]
-						   || (blocks[b2[k].type]->can_see_through
-							   && !blocks[b2[k].type]->ignore_lighting)) {
-							sum_sky += b2[k].sky_light;
-							sum_torch += b2[k].torch_light;
-							count++;
-						}
-					}
-
-					sum_torch = count > 0 ? (sum_torch + count - 1) / count : 0;
-					sum_sky = count > 0 ? (sum_sky + count - 1) / count : 0;
-					sum_torch = MAX(sum_torch - shade_table[count], 0);
-					sum_sky = MAX(sum_sky - shade_table[count], 0);
-
-					light_data[BLK_INDEX(x, y, z) * 3 + 1]
-						= (sum_torch << 4) | sum_sky;
-				}
-
-				if(x != CHUNK_SIZE + 1 && y != CHUNK_SIZE + 1) {
-					struct block_data b3[4] = {
+				if(x != CHUNK_SIZE + 1 && y != CHUNK_SIZE + 1)
+					out[2] = chunk_mesher_vertex_avg(
 						BLK_DATA(bd, x + 0, y + 0, z - 1),
 						BLK_DATA(bd, x - 1, y + 0, z - 1),
 						BLK_DATA(bd, x + 0, y - 1, z - 1),
-						BLK_DATA(bd, x - 1, y - 1, z - 1),
-					};
-
-					int sum_sky = 0, sum_torch = 0, count = 0;
-					for(int k = 0; k < 4; k++) {
-						if(!blocks[b3[k].type]
-						   || (blocks[b3[k].type]->can_see_through
-							   && !blocks[b3[k].type]->ignore_lighting)) {
-							sum_sky += b3[k].sky_light;
-							sum_torch += b3[k].torch_light;
-							count++;
-						}
-					}
-
-					sum_torch = count > 0 ? (sum_torch + count - 1) / count : 0;
-					sum_sky = count > 0 ? (sum_sky + count - 1) / count : 0;
-					sum_torch = MAX(sum_torch - shade_table[count], 0);
-					sum_sky = MAX(sum_sky - shade_table[count], 0);
-
-					light_data[BLK_INDEX(x, y, z) * 3 + 2]
-						= (sum_torch << 4) | sum_sky;
-				}
+						BLK_DATA(bd, x - 1, y - 1, z - 1));
 			}
 		}
 	}
@@ -409,7 +404,9 @@ static void chunk_mesher_rebuild(struct block_data* bd, w_coord_t cx,
 							if(!light_data) {
 								light_data = light_data_buf;
 								if(!light_data_initialized) {
+									MPROF_START();
 									chunk_mesher_vertex_light(bd, light_data);
+									MPROF_ADD(mprof_light);
 									light_data_initialized = true;
 								}
 							}
@@ -560,6 +557,7 @@ static void chunk_mesher_rebuild(struct block_data* bd, w_coord_t cx,
 }
 
 static void chunk_mesher_build(struct chunk_mesher_rpc* req) {
+	MPROF_START();
 	for(int k = 0; k < 13; k++) {
 		req->result.has_displist[k] = false;
 #ifdef PLATFORM_WII
@@ -585,13 +583,42 @@ static void chunk_mesher_build(struct chunk_mesher_rpc* req) {
 		}
 	}
 
+#ifdef PLATFORM_DS
+	u64 reach_t0 = tickGetCount();
+#endif
 	chunk_test_init(req->request.blocks, req->result.reachable,
 					req->request.visited_buf, req->request.queue_buf);
 	chunk_mesher_dbg_built++;
+#ifdef PLATFORM_DS
+	mprof_reach += tickGetCount() - reach_t0;
+	for(int k = 0; k < 13; k++)
+		mprof_quads += vertices[k];
+	MPROF_ADD(mprof_total);
+	mprof_builds++;
+	static ptime_t last;
+	if(time_diff_ms(last, time_get()) >= 3000 && mprof_builds > 0) {
+		last = time_get();
+#define MPROF_MS(t, n) ((unsigned)((t) * 1000 / TICK_FREQ / ((n) ? (n) : 1)))
+		DLOG("msh n%u s%u l%u t%u r%u q%u", mprof_builds,
+			 MPROF_MS(mprof_send, mprof_sends), MPROF_MS(mprof_light, mprof_builds),
+			 MPROF_MS(mprof_total, mprof_builds), MPROF_MS(mprof_reach, mprof_builds),
+			 mprof_quads / 4 / mprof_builds); /* 4 vertices per quad */
+#undef MPROF_MS
+		mprof_send = mprof_light = mprof_total = mprof_reach = 0;
+		mprof_builds = mprof_sends = mprof_quads = 0;
+	}
+#endif
 }
+
+#ifdef PLATFORM_DS
+static u8 mesher_thread_prio;
+#endif
 
 static void* chunk_mesher_local_thread(void* user) {
 	ptime_t last_build_time = time_get();
+#ifdef PLATFORM_DS
+	mesher_thread_prio = threadGetSelf()->baseprio;
+#endif
 
 	while(1) {
 		struct chunk_mesher_rpc* request;
@@ -606,7 +633,18 @@ static void* chunk_mesher_local_thread(void* user) {
 #endif
 
 		ptime_t t0 = time_get();
+#ifdef PLATFORM_DS
+		/* The mesher runs below the server thread (see thread.c). A chunk
+		 * with a dug or placed block is built above it, so the change shows
+		 * after one build instead of waiting for the server's spare time. */
+		if(request->priority)
+			threadSetPrio(threadGetSelf(), MAIN_THREAD_PRIO + 1);
+#endif
 		chunk_mesher_build(request);
+#ifdef PLATFORM_DS
+		if(request->priority)
+			threadSetPrio(threadGetSelf(), mesher_thread_prio);
+#endif
 		ptime_t t1 = time_get();
 
 		float ms = (float)time_diff_ms(t0, t1);
@@ -657,6 +695,17 @@ void chunk_mesher_receive() {
 	struct chunk_mesher_rpc* result;
 
 	while(tchannel_receive(&mesher_results, (void**)&result, false)) {
+		if(result->chunk->blocks_shared) {
+			/* became an all-air chunk while it was meshed: keep it empty */
+			for(int k = 0; k < 13; k++)
+				if(result->result.has_displist[k])
+					displaylist_destroy(result->result.mesh + k);
+			chunk_unref(result->chunk);
+			tchannel_send(&mesher_empty_msg, result, true);
+			chunk_mesher_dbg_recv++;
+			continue;
+		}
+
 		for(int k = 0; k < 13; k++) {
 			if(result->chunk->has_displist[k])
 				displaylist_destroy(result->chunk->mesh + k);
@@ -739,7 +788,9 @@ bool chunk_mesher_send(struct chunk* c) {
 	}
 
 	request->chunk = c;
+	request->priority = c->rebuild_priority;
 	request->request.blocks = bd;
+	MPROF_START();
 
 	for(w_coord_t y = -1; y < CHUNK_SIZE + 1; y++) {
 		for(w_coord_t z = -1; z < CHUNK_SIZE + 1; z++) {
@@ -751,6 +802,10 @@ bool chunk_mesher_send(struct chunk* c) {
 
 	for(int i = 0; i < nb_count; i++)
 		chunk_unref(neighbours[i]);
+	MPROF_ADD(mprof_send);
+#ifdef PLATFORM_DS
+	mprof_sends++;
+#endif
 
 	tchannel_send(&mesher_requests, request, true);
 	chunk_mesher_dbg_sent++;

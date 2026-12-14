@@ -24,8 +24,9 @@
 
 #ifdef PLATFORM_DS
 /* A queued build takes about 0.2-0.3 s on the DSi: a short queue keeps the
- * delay before a changed chunk is meshed low (and saves the RPC slots). */
-#define CHUNK_MESHER_QLENGTH 3
+ * delay before a changed chunk is meshed low (and saves the RPC slots). With
+ * two, a chunk with a dug or placed block waits for one build at most. */
+#define CHUNK_MESHER_QLENGTH 2
 #else
 #define CHUNK_MESHER_QLENGTH 8
 #endif

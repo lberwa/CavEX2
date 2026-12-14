@@ -5,6 +5,9 @@
 #include <math.h>
 #include <stdint.h>
 #include <assert.h>
+#include <stdbool.h>
+
+#include "../platform/big_bss.h"
 
 /* ── schneller 128-Bit-PRNG ── */
 typedef struct { int64_t lo; int64_t hi; } prng128_t;
@@ -283,9 +286,10 @@ static prng128_t wgen_pos_factory_from_hash(const wgen_pos_factory_t* f,
  * Als drei getrennte Arrays statt als 16x3-Matrix abgelegt — erleichtert
  * vektorisierten Zugriff.
  */
-static const int8_t GRAD_X[16] = { 1,-1, 1,-1, 1,-1, 1,-1, 0, 0, 0, 0, 1, 0,-1, 0};
-static const int8_t GRAD_Y[16] = { 1, 1,-1,-1, 0, 0, 0, 0, 1,-1, 1,-1, 1,-1, 1,-1};
-static const int8_t GRAD_Z[16] = { 0, 0, 0, 0, 1, 1,-1,-1, 1, 1,-1,-1, 0, 1, 0,-1};
+/* Reference only: wgen_grad_dot() spells these out as additions. */
+static const int8_t GRAD_X[16] __attribute__((unused)) = { 1,-1, 1,-1, 1,-1, 1,-1, 0, 0, 0, 0, 1, 0,-1, 0};
+static const int8_t GRAD_Y[16] __attribute__((unused)) = { 1, 1,-1,-1, 0, 0, 0, 0, 1,-1, 1,-1, 1,-1, 1,-1};
+static const int8_t GRAD_Z[16] __attribute__((unused)) = { 0, 0, 0, 0, 1, 1,-1,-1, 1, 1,-1,-1, 0, 1, 0,-1};
 
 typedef struct {
     uint8_t perm[256];   /* Fisher-Yates-Permutation */
@@ -318,10 +322,28 @@ static int wgen_permute(const wgen_perlin_t* p, int x) {
  * SoA-Zugriff: GRAD_X[h], GRAD_Y[h], GRAD_Z[h] direkt kombiniert.
  */
 static double wgen_grad_dot(int h, double x, double y, double z) {
-    int idx = h & 0xF;
-    return (double)GRAD_X[idx] * x
-         + (double)GRAD_Y[idx] * y
-         + (double)GRAD_Z[idx] * z;
+    /* Same as GRAD_X[h] * x + GRAD_Y[h] * y + GRAD_Z[h] * z: the gradient
+     * components are -1, 0 or 1, so the products are exact and the sum is a
+     * single addition. Saves the double multiplications, which are done in
+     * software on the DS and the Wii's integer paths. */
+    switch(h & 0xF) {
+        case 0:  return x + y;
+        case 1:  return -x + y;
+        case 2:  return x - y;
+        case 3:  return -x - y;
+        case 4:  return x + z;
+        case 5:  return -x + z;
+        case 6:  return x - z;
+        case 7:  return -x - z;
+        case 8:  return y + z;
+        case 9:  return -y + z;
+        case 10: return y - z;
+        case 11: return -y - z;
+        case 12: return x + y;
+        case 13: return -y + z;
+        case 14: return -x + y;
+        default: return -y - z;
+    }
 }
 
 /*
@@ -1236,8 +1258,51 @@ static int wgen_gen_world_height_raw(wgen_gen_t* g, double wx, double wz) {
     return base_height;
 }
 
+/* Caches of finished column heights. One height costs five layered noises
+ * (~44 Perlin samples in double precision, ~5 ms on the DSi), and the
+ * neighbouring chunks ask for the same columns again: a node of the coarse
+ * grid of the wgen height cache (every 4th block over 68x68 blocks) is used
+ * by up to ~18 chunks, a cell of the exact 2 block border by two. The grid
+ * nodes get a table of their own so the many exact cells of a chunk do not
+ * push them out. Direct mapped, a collision simply computes the height
+ * again. Only used by the server thread. */
+#define WGEN_HEIGHT_CACHE_SIZE 1024 /* per table, power of two, 12 bytes each */
+struct wgen_height_cache_entry {
+    int32_t x, z;
+    uint8_t height;
+    bool used;
+};
+static struct wgen_height_cache_entry
+    wgen_height_cache_nodes[WGEN_HEIGHT_CACHE_SIZE] BIG_BSS;
+static struct wgen_height_cache_entry
+    wgen_height_cache_cells[WGEN_HEIGHT_CACHE_SIZE] BIG_BSS;
+static const wgen_gen_t* wgen_height_cache_owner;
+static int64_t wgen_height_cache_seed;
+
 int wgen_gen_world_height(wgen_gen_t* g, int wx, int wz) {
-    return wgen_gen_world_height_raw(g, (double)wx, (double)wz);
+    if(wgen_height_cache_owner != g || wgen_height_cache_seed != g->seed) {
+        memset(wgen_height_cache_nodes, 0, sizeof(wgen_height_cache_nodes));
+        memset(wgen_height_cache_cells, 0, sizeof(wgen_height_cache_cells));
+        wgen_height_cache_owner = g;
+        wgen_height_cache_seed = g->seed;
+    }
+
+    bool node = ((wx | wz) & 3) == 0;
+    /* nodes: hash the grid index, so all slots are used */
+    uint32_t hx = node ? (uint32_t)(wx >> 2) : (uint32_t)wx;
+    uint32_t hz = node ? (uint32_t)(wz >> 2) : (uint32_t)wz;
+    uint32_t h = hx * 0x9E3779B1u + hz * 0x85EBCA77u;
+    h ^= h >> 15;
+    struct wgen_height_cache_entry* e
+        = (node ? wgen_height_cache_nodes : wgen_height_cache_cells)
+        + (h & (WGEN_HEIGHT_CACHE_SIZE - 1));
+    if(e->used && e->x == wx && e->z == wz)
+        return e->height;
+
+    int height = wgen_gen_world_height_raw(g, (double)wx, (double)wz);
+    *e = (struct wgen_height_cache_entry) {
+        .x = wx, .z = wz, .height = (uint8_t)height, .used = true};
+    return height;
 }
 
 void wgen_gen_surface_heights_from_raw(const uint8_t* raw, int raw_stride,
