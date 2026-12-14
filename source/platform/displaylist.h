@@ -61,4 +61,9 @@ void displaylist_pos(struct displaylist* l, int16_t x, int16_t y, int16_t z);
 void displaylist_color(struct displaylist* l, uint8_t index);
 void displaylist_texcoord(struct displaylist* l, uint16_t s, uint16_t t);
 
+#ifdef PLATFORM_DS
+/* vertices drawn by a finished list (DS geometry budget) */
+size_t displaylist_ds_vertex_count(struct displaylist* l);
+#endif
+
 #endif

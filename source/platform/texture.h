@@ -55,6 +55,9 @@ struct tex_gfx {
 	uint32_t ds_last_used; /* frame stamp of the last bind (LRU eviction) */
 	bool ds_repeat;        /* wrap mode, applied on every upload */
 	bool ds_registered;    /* listed in the DS texture cache */
+	char* ds_stream_file;  /* cache file holding the texels while they are
+							  not kept in RAM (see tex_ds_stream_all) */
+	uint32_t ds_retry_frame; /* no new upload attempt before this frame */
 #endif
 	size_t width, height;
 	enum tex_format fmt;
@@ -66,6 +69,11 @@ struct tex_gfx {
  * uploading it from its RAM copy first if needed (0 if it does not fit). */
 int tex_ds_vram_name(struct tex_gfx* tex);
 void tex_ds_next_frame(void);
+/* Drops the RAM copies of all loaded textures; the texels are written to
+ * cache files on the SD card and read back whenever a texture has to be
+ * uploaded to VRAM again (after an eviction). Textures whose file cannot be
+ * written keep their RAM copy. */
+void tex_ds_stream_all(void);
 #endif
 
 extern struct tex_gfx texture_fog;

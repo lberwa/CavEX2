@@ -29,11 +29,75 @@
 
 #include "time.h"
 
-static Mutex debug_log_mutex;
-static bool debug_log_time_init = false;
-static ptime_t debug_log_start;
 /* set after a failed assert: other threads must not scroll the message away */
 static volatile bool debug_log_frozen = false;
+static Mutex debug_log_mutex;
+static PrintConsole* debug_log_console = NULL; /* scrolling log */
+static PrintConsole debug_log_status;          /* fixed status rows */
+static bool debug_log_split = false;
+
+#define DEBUG_LOG_COLUMNS 32
+#define DEBUG_LOG_ROWS 24
+
+void debug_log_console_init(struct PrintConsole* log_console) {
+	mutexLock(&debug_log_mutex);
+	debug_log_console = log_console;
+	debug_log_status = *log_console;
+	consoleSetWindow(&debug_log_status, 0, 0, DEBUG_LOG_COLUMNS,
+					 DEBUG_LOG_STATUS_ROWS + 1);
+	consoleSetWindow(log_console, 0, DEBUG_LOG_STATUS_ROWS + 1,
+					 DEBUG_LOG_COLUMNS,
+					 DEBUG_LOG_ROWS - DEBUG_LOG_STATUS_ROWS - 1);
+	debug_log_split = true;
+
+	/* separator below the status area */
+	consoleSelect(&debug_log_status);
+	iprintf("\x1b[%d;0H", DEBUG_LOG_STATUS_ROWS);
+	for(int k = 0; k < DEBUG_LOG_COLUMNS; k++)
+		iprintf("-");
+	consoleSelect(log_console);
+	mutexUnlock(&debug_log_mutex);
+}
+
+static void debug_log_status_write(int row, const char* text) {
+	char line[DEBUG_LOG_COLUMNS + 1];
+	int n = 0;
+	for(; text && text[n] && n < DEBUG_LOG_COLUMNS; n++)
+		line[n] = (text[n] >= 32 && text[n] < 127) ? text[n] : ' ';
+	for(; n < DEBUG_LOG_COLUMNS; n++)
+		line[n] = ' ';
+	line[DEBUG_LOG_COLUMNS] = 0;
+
+	/* the last column would wrap the cursor into the next row */
+	line[DEBUG_LOG_COLUMNS - 1] = 0;
+	iprintf("\x1b[%d;0H%s", row, line);
+}
+
+void debug_log_status_line(int row, const char* text) {
+	if(!debug_log_split || row < 0 || row >= DEBUG_LOG_STATUS_ROWS
+	   || debug_log_frozen)
+		return;
+
+	mutexLock(&debug_log_mutex);
+	consoleSelect(&debug_log_status);
+	debug_log_status_write(row, text);
+	consoleSelect(debug_log_console);
+	mutexUnlock(&debug_log_mutex);
+}
+
+void debug_log_status_clear_from(int row) {
+	if(!debug_log_split || debug_log_frozen)
+		return;
+
+	mutexLock(&debug_log_mutex);
+	consoleSelect(&debug_log_status);
+	for(int r = row < 0 ? 0 : row; r < DEBUG_LOG_STATUS_ROWS; r++)
+		debug_log_status_write(r, "");
+	consoleSelect(debug_log_console);
+	mutexUnlock(&debug_log_mutex);
+}
+static bool debug_log_time_init = false;
+static ptime_t debug_log_start;
 
 void debug_log(const char* fmt, ...) {
 	if(debug_log_frozen)
@@ -63,6 +127,22 @@ void debug_log(const char* fmt, ...) {
 unsigned debug_log_heap_kib(void) {
 	struct mallinfo mi = mallinfo();
 	return (unsigned)(mi.uordblks / 1024);
+}
+
+/* heap bounds set up by calico (newlib's sbrk works between these) */
+extern char* fake_heap_start;
+extern char* fake_heap_end;
+void* sbrk(ptrdiff_t increment);
+
+void debug_log_heap_free(unsigned* free_kib, unsigned* total_kib) {
+	struct mallinfo mi = mallinfo();
+	char* brk = sbrk(0);
+	size_t untouched = (brk != (char*)-1 && fake_heap_end > brk) ?
+		(size_t)(fake_heap_end - brk) :
+		0;
+
+	*free_kib = (unsigned)((mi.fordblks + untouched) / 1024);
+	*total_kib = (unsigned)((size_t)(fake_heap_end - fake_heap_start) / 1024);
 }
 
 /* Replaces newlib's handler: a failed assert() would call abort() and return
@@ -114,9 +194,28 @@ void abort(void) {
 	debug_log_halt("abort", 1, __builtin_return_address(0));
 }
 
-/* exit() replacement: also shows normal quits, START continues to quit. */
+void debug_log_fatal(const char* what, int value, void* caller) {
+	debug_log_halt(what, value, caller);
+}
+
+static bool debug_log_exit_allowed = false;
+
+void debug_log_allow_exit(void) {
+	debug_log_exit_allowed = true;
+}
+
+void __call_exitprocs(int code, void* d);
+
+/* exit() replacement: unexpected calls show a message and wait for START.
+ * After debug_log_allow_exit() (the normal return from main) it ends like
+ * newlib's exit: atexit handlers, flushing stdio, then _exit. */
 void exit(int status) {
-	debug_log_halt("exit", status, __builtin_return_address(0));
+	if(!debug_log_exit_allowed)
+		debug_log_halt("exit", status, __builtin_return_address(0));
+
+	__call_exitprocs(status, NULL);
+	fflush(NULL);
+	_exit(status);
 }
 
 #else

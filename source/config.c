@@ -172,6 +172,11 @@ void settings_init() {
 #ifdef PLATFORM_WII
 	gstate.settings.chunk_build_per_tick = 1000;
 	gstate.settings.chunk_build_budget_ms = 60;
+#elif defined(PLATFORM_DS)
+	/* the DSi CPU is shared with rendering and meshing: keep most of the
+	 * tick for the game logic */
+	gstate.settings.chunk_build_per_tick = 1000;
+	gstate.settings.chunk_build_budget_ms = 15;
 #else
 	gstate.settings.chunk_build_per_tick = 1000;
 	gstate.settings.chunk_build_budget_ms = 40;
@@ -182,7 +187,12 @@ void settings_init() {
 	/* Standard: maximale (hardware-sichere) Sichtweite. Der Spieler kann sie im
 	 * Spielmenue kleiner stellen -> weniger RAM-Druck, beide Splitscreen-Spieler
 	 * passen zuverlaessig in die Chunk-Grenze. */
+#ifdef PLATFORM_DS
+	/* DSi: 5x5 columns fit the memory, see MAX_VIEW_DISTANCE */
+	gstate.settings.view_distance = 2;
+#else
 	gstate.settings.view_distance = 3;
+#endif
 	gstate.settings.render_scale_pct = 100; /* Standard: Minimum-Auflösung (802×480) */
 	gstate.settings.view_bob = true;
 	gstate.settings.max_volume  = 2.0f;

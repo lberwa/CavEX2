@@ -103,6 +103,16 @@ else
 $(OUTPUT).nds	:	$(OUTPUT).elf
 $(OUTPUT).elf	:	$(OFILES)
 
+# Hot paths are compiled as ARM code instead of Thumb: on the ARM9 the
+# 32 bit instructions run noticeably faster in tight loops (more registers,
+# conditional execution, fewer instructions). Everything else stays Thumb to
+# keep the binary small. The objects depend on this makefile so a change of
+# the list rebuilds them.
+ARM_OBJECTS	:=	chunk_mesher.o render_block.o face_occlusion.o lighting.o \
+				aabb.o entity.o world.o displaylist.o gfx.o
+$(ARM_OBJECTS)	:	CFLAGS += -marm
+$(ARM_OBJECTS)	:	$(firstword $(MAKEFILE_LIST))
+
 %.bin.o	:	%.bin
 	@echo $(notdir $<)
 	$(bin2o)

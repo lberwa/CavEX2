@@ -96,4 +96,17 @@ float gutil_fit_begin(int width, int height, int design_w, int design_h,
 void gutil_fit_pointer(float* x, float* y);
 void gutil_fit_end(int width, int height);
 
+/* DS: route gutil_text() between begin and end to the status rows of the
+ * bottom screen console (debug overlay); first starts at row 0, last blanks
+ * the unused rows. No-ops elsewhere. */
+#ifdef PLATFORM_DS
+void gutil_text_redirect_begin(bool first);
+void gutil_text_redirect_end(bool last);
+#define GUTIL_TEXT_REDIRECT_BEGIN(first) gutil_text_redirect_begin(first)
+#define GUTIL_TEXT_REDIRECT_END(last) gutil_text_redirect_end(last)
+#else
+#define GUTIL_TEXT_REDIRECT_BEGIN(first) ((void)0)
+#define GUTIL_TEXT_REDIRECT_END(last) ((void)0)
+#endif
+
 #endif

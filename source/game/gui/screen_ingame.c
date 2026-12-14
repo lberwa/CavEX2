@@ -33,6 +33,7 @@
 #endif
 
 #include "../../block/blocks.h"
+#include "../../platform/debug_log.h"
 #include "../../graphics/gfx_util.h"
 #include "../../graphics/gfx_settings.h"
 #include "../../graphics/gui_util.h"
@@ -728,6 +729,8 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	
    if (gstate.settings.debug) 
    {
+	/* DS: the overlay text goes to the bottom screen console */
+	GUTIL_TEXT_REDIRECT_BEGIN(true);
 	snprintf(str, sizeof(str),
 	         GAME_NAME " Alpha %i.%i.%i_f%i (impl. B1.7.3)",
 	         VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, VERSION_FORK);
@@ -825,6 +828,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 11, "CREATIVE", GFX_GUI_SCALE * 8, true);
 	if(gstate.local_player && gstate.local_player->data.local_player.flying)
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 12, "FLYING (Sneak=down, double Jump=off)", GFX_GUI_SCALE * 8, true);
+	GUTIL_TEXT_REDIRECT_END(false);
    }
 
 	int icon_offset = GFX_GUI_SCALE * 16;
@@ -911,15 +915,42 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		deferred = !splitscreen_enabled();
 #endif
 #endif
+#ifdef PLATFORM_DS
+		/* The 1 texel wide lines of the crosshair texture get lost when
+		 * gui_2.png is scaled down, and the DS cannot invert the colours
+		 * behind it: draw a translucent white plus from two bars, one screen
+		 * pixel (two GUI units) thick. */
+		{
+			int len = 10 * GFX_GUI_SCALE;
+			int thick = 2;
+			int mx = width / 2;
+			int my = height / 2;
+			gfx_texture(false);
+			gutil_texquad_col(mx - len / 2, my - thick / 2, 0, 0, 0, 0, len,
+							  thick, 255, 255, 255, 200);
+			gutil_texquad_col(mx - thick / 2, my - len / 2, 0, 0, 0, 0, thick,
+							  len, 255, 255, 255, 200);
+			gfx_texture(true);
+		}
+		(void)deferred;
+		if(false) {
+#else
 		if(deferred) {
+#endif
 			/* drawn on top of the composited image so the colour inversion
 			 * sees the 3D scene behind it (separate GUI FBO otherwise) */
 			gfx_crosshair(&texture_gui2, cx, cy, 0, 229, 16, 16, cs, cs);
 		} else {
+#ifndef PLATFORM_DS
 			gfx_blending(MODE_INVERT);
 			gfx_bind_texture(&texture_gui2);
 			gutil_texquad(cx, cy, 0, 229, 16, 16, cs, cs);
 			gfx_blending(MODE_OFF);
+#else
+			(void)cx;
+			(void)cy;
+			(void)cs;
+#endif
 		}
 	}
 
@@ -1076,6 +1107,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	if(gstate.settings.debug) {
 		int sc = GFX_GUI_SCALE;
 		char gstr[96];
+		GUTIL_TEXT_REDIRECT_BEGIN(false);
 		if(gstate.gen_debug.active) {
 			snprintf(gstr, sizeof(gstr), "gen %d%% (%d, %d) %.1f c/s built %lu",
 					 gstate.gen_debug.percent, gstate.gen_debug.chunk_x,
@@ -1103,6 +1135,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		int mtw = gutil_font_width(mstr, 8 * sc);
 		gutil_text(width - mtw - 4 * sc, gy + (8 * sc + 1) * 2, mstr, 8 * sc,
 				   true);
+		GUTIL_TEXT_REDIRECT_END(true);
 
 		/* progress bar under the text */
 		int bw = tw;
@@ -1174,6 +1207,42 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		gutil_texquad_col(bar_x-1, by2-1, 0,0,0,0, bar_w+2, bar_h+2, 0,0,0,180);
 		if(fill2 > 0)
 			gutil_texquad_col(bar_x, by2, 0,0,0,0, fill2, bar_h, 0,0xCC,0,220);
+		gfx_texture(true);
+	}
+#endif
+#ifdef PLATFORM_DS
+	{
+		/* free heap memory: free list plus the part of the heap that was never
+		 * handed out (the DSi has 16 MiB main RAM, about 12 MiB of it heap) */
+		unsigned free_kib, total_kib;
+		debug_log_heap_free(&free_kib, &total_kib);
+		int pct = total_kib ? (int)((unsigned long long)free_kib * 100 / total_kib) : 0;
+		if(pct > 100)
+			pct = 100;
+
+		int sc = GFX_GUI_SCALE;
+		int bar_w = 80 * sc;
+		int bar_h = 4 * sc;
+		int bar_x = width - bar_w - 4 * sc;
+		int bar_y = gstate.settings.debug
+			? 4 * sc + (8 * sc + 1) * 2 + 8 * sc + 6 * sc
+			: 4 * sc;
+
+		int fill = bar_w * pct / 100;
+		/* little free = red, a lot free = green */
+		uint8_t r = pct < 50 ? 0xFF : 0x00;
+		uint8_t g = pct < 25 ? 0x30 : (pct < 50 ? 0xAA : 0xCC);
+		char s[24];
+		snprintf(s, sizeof(s), "FREI %u.%uMB", free_kib / 1024,
+				 (free_kib % 1024) * 10 / 1024);
+		int tw = gutil_font_width(s, 8 * sc);
+		gutil_text(width - tw - 4 * sc, bar_y + bar_h + sc, s, 8 * sc, true);
+		gfx_texture(false);
+		gutil_texquad_col(bar_x - 1, bar_y - 1, 0, 0, 0, 0, bar_w + 2,
+						  bar_h + 2, 0, 0, 0, 180);
+		if(fill > 0)
+			gutil_texquad_col(bar_x, bar_y, 0, 0, 0, 0, fill, bar_h, r, g, 0,
+							  220);
 		gfx_texture(true);
 	}
 #endif

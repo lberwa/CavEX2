@@ -22,7 +22,13 @@
 
 #include <stdbool.h>
 
+#ifdef PLATFORM_DS
+/* A queued build takes about 0.2-0.3 s on the DSi: a short queue keeps the
+ * delay before a changed chunk is meshed low (and saves the RPC slots). */
+#define CHUNK_MESHER_QLENGTH 3
+#else
 #define CHUNK_MESHER_QLENGTH 8
+#endif
 
 struct chunk;
 

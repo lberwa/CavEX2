@@ -108,6 +108,7 @@ void chunk_init(struct chunk* c, struct world* world, w_coord_t x, w_coord_t y,
 	for(int k = 0; k < 13; k++)
 		c->has_displist[k] = false;
 	c->rebuild_displist = false;
+	c->rebuild_priority = false;
 	c->rebuild_displist_deferred = false;
 	c->has_spawner = false;
 	c->has_enchanting_table = false;
@@ -319,6 +320,7 @@ bool chunk_check_built(struct chunk* c) {
 	if(c->rebuild_displist) {
 		if(chunk_mesher_send(c)) {
 			c->rebuild_displist = false;
+			c->rebuild_priority = false;
 		} else {
 			static unsigned long mesh_queue_failures;
 			mesh_queue_failures++;
@@ -356,6 +358,32 @@ void chunk_render(struct chunk* c, bool pass, float x, float y, float z) {
 
 	bool needs_matrix = true;
 	int offset = pass ? 6 : 0;
+
+#ifdef PLATFORM_DS
+	/* DS geometry budget: draw the chunk completely or not at all. Only the
+	 * sides drawn below count (the same camera tests); summing all six
+	 * overestimated chunks next to the camera about twice and dropped them
+	 * although they fit. */
+	{
+		const bool side_drawn[6] = {
+			[SIDE_TOP] = y > c->y,
+			[SIDE_BOTTOM] = y < c->y + CHUNK_SIZE,
+			[SIDE_LEFT] = x < c->x + CHUNK_SIZE,
+			[SIDE_RIGHT] = x > c->x,
+			[SIDE_FRONT] = z < c->z + CHUNK_SIZE,
+			[SIDE_BACK] = z > c->z,
+		};
+		size_t vertices = 0;
+		for(int k = 0; k < 6; k++) {
+			if(side_drawn[k] && c->has_displist[k + offset])
+				vertices += displaylist_ds_vertex_count(c->mesh + k + offset);
+		}
+		if(!pass && c->has_displist[12])
+			vertices += displaylist_ds_vertex_count(c->mesh + 12);
+		if(vertices > 0 && !gfx_ds_world_fits(vertices))
+			return;
+	}
+#endif
 
 	if(y < c->y + CHUNK_SIZE && c->has_displist[SIDE_BOTTOM + offset]) {
 		check_matrix_set(c, &needs_matrix);

@@ -399,6 +399,21 @@ void world_set_block_immediate(struct world* w, w_coord_t x, w_coord_t y,
 				   });
 
 	world_set_block(w, x, y, z, blk, false);
+
+	/* A single block changed by the server (dig, place, ...): its chunk and
+	 * the chunks sharing the block's faces are meshed before everything
+	 * else. Otherwise the change waits behind the chunks kept busy by light
+	 * updates, which took up to half a minute on the DSi. */
+	static const int8_t around[7][3] = {
+		{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0},
+		{0, -1, 0}, {0, 0, 1}, {0, 0, -1},
+	};
+	for(int k = 0; k < 7; k++) {
+		struct chunk* c = world_find_chunk(w, x + around[k][0],
+										   y + around[k][1], z + around[k][2]);
+		if(c && c->rebuild_displist)
+			c->rebuild_priority = true;
+	}
 }
 
 bool world_import_chunk_column(struct world* w, w_coord_t x, w_coord_t y,
@@ -722,6 +737,16 @@ void world_pre_render_clear(struct world* w) {
 
 size_t world_build_chunks(struct world* w, size_t tokens) {
 	ilist_chunks_it_t it;
+
+	/* chunks with a changed block first (see world_set_block_immediate) */
+	ilist_chunks_it(it, w->render);
+	while(tokens > 0 && !ilist_chunks_end_p(it)) {
+		struct chunk* c = ilist_chunks_ref(it);
+		if(c->rebuild_priority && chunk_check_built(c))
+			tokens--;
+		ilist_chunks_next(it);
+	}
+
 	ilist_chunks_it(it, w->render);
 
 	while(tokens > 0 && !ilist_chunks_end_p(it)) {

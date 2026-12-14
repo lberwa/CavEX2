@@ -43,6 +43,9 @@
 #include "../displaylist.h"
 
 #define DISPLAYLIST_VERTEX_SIZE 11
+/* texture coordinate inset at quad edges, 1/16 texel units (8 = half a
+ * texel), see ds_build_commands */
+#define DS_TEXCOORD_INSET 8
 
 void gfx_ds_draw_vertices(const uint8_t* data, size_t vertex_count);
 uint32_t gfx_ds_light_stamp(void);
@@ -54,6 +57,10 @@ static void ds_free_commands(struct displaylist* l);
 
 /* statistics for the gfx log line (ds/gfx.c) */
 unsigned gfx_ds_lists_built;
+/* heap bytes held by all display lists: command lists (incl. color patch
+ * tables) and recorded raw vertices (memory statistics) */
+size_t gfx_ds_cmd_bytes;
+size_t gfx_ds_raw_bytes;
 unsigned gfx_ds_lists_no_mem;
 extern u64 gfx_ds_prof_build;
 
@@ -82,6 +89,7 @@ static bool ds_packer_reserve(struct ds_packer* p, size_t extra) {
 		return false;
 	}
 
+	gfx_ds_cmd_bytes += (capacity - l->ds_capacity) * sizeof(uint32_t);
 	l->ds_cmds = tmp;
 	l->ds_capacity = capacity;
 	return true;
@@ -98,6 +106,8 @@ static void ds_packer_patch(struct ds_packer* p, size_t offset, int light) {
 			p->failed = true;
 			return;
 		}
+		gfx_ds_cmd_bytes
+			+= (capacity - l->ds_patch_capacity) * sizeof(uint32_t);
 		l->ds_patch = tmp;
 		l->ds_patch_capacity = capacity;
 	}
@@ -157,6 +167,8 @@ static inline uint32_t ds_texcoord_fixed(uint16_t raw, int32_t factor) {
 }
 
 static void ds_free_commands(struct displaylist* l) {
+	gfx_ds_cmd_bytes -= (l->ds_capacity + l->ds_patch_capacity)
+		* sizeof(uint32_t);
 	if(l->ds_cmds)
 		free(l->ds_cmds);
 	if(l->ds_patch)
@@ -184,27 +196,66 @@ static void ds_build_commands(struct displaylist* l, int32_t fs, int32_t ft,
 
 	ds_packer_cmd(&p, FIFO_BEGIN, GL_QUADS, 0, 1, -1);
 
-	for(size_t k = 0; k < vertex_count; k++, data += DISPLAYLIST_VERTEX_SIZE) {
-		uint16_t x, y, z, s, t;
-		memcpy(&x, data + 0, 2);
-		memcpy(&y, data + 2, 2);
-		memcpy(&z, data + 4, 2);
-		memcpy(&s, data + 7, 2);
-		memcpy(&t, data + 9, 2);
+	for(size_t q = 0; q + 3 < vertex_count; q += 4) {
+		const uint8_t* v = data + q * DISPLAYLIST_VERTEX_SIZE;
+		int16_t ts[4], tt[4];
 
-		/* faces mostly share one light value, send it only on change */
-		int light_index = data[6];
-		if(light_index != last_light) {
-			ds_packer_cmd(&p, FIFO_COLOR, light[light_index], 0, 1,
-						  light_index);
-			last_light = light_index;
+		for(int k = 0; k < 4; k++) {
+			uint16_t s, t;
+			memcpy(&s, v + k * DISPLAYLIST_VERTEX_SIZE + 7, 2);
+			memcpy(&t, v + k * DISPLAYLIST_VERTEX_SIZE + 9, 2);
+			ts[k] = (int16_t)ds_texcoord_fixed(s, fs);
+			tt[k] = (int16_t)ds_texcoord_fixed(t, ft);
 		}
 
-		ds_packer_cmd(&p, FIFO_TEX_COORD,
-					  ds_texcoord_fixed(s, fs)
-						  | (ds_texcoord_fixed(t, ft) << 16),
-					  0, 1, -1);
-		ds_packer_cmd(&p, FIFO_VERTEX16, ((uint32_t)y << 16) | x, z, 2, -1);
+		/* The block atlas has no borders between its tiles on the DS. At a
+		 * face edge the per pixel texture coordinate (perspective corrected,
+		 * limited precision) can overshoot into the neighbour tile: thin
+		 * lines of a foreign color along the block edges, or of the sky where
+		 * the neighbour texel is transparent and the alpha test drops the
+		 * pixel. Pull the quad's coordinates inwards by half a texel so the
+		 * edge samples the middle of the edge texel. Coordinates are 12.4
+		 * fixed point, DS_TEXCOORD_INSET is in 1/16 texel. */
+		int16_t s_min = ts[0], s_max = ts[0], t_min = tt[0], t_max = tt[0];
+		for(int k = 1; k < 4; k++) {
+			if(ts[k] < s_min) s_min = ts[k];
+			if(ts[k] > s_max) s_max = ts[k];
+			if(tt[k] < t_min) t_min = tt[k];
+			if(tt[k] > t_max) t_max = tt[k];
+		}
+		for(int k = 0; k < 4; k++) {
+			if(s_max - s_min > 2 * DS_TEXCOORD_INSET) {
+				if(ts[k] == s_min) ts[k] += DS_TEXCOORD_INSET;
+				else if(ts[k] == s_max) ts[k] -= DS_TEXCOORD_INSET;
+			}
+			if(t_max - t_min > 2 * DS_TEXCOORD_INSET) {
+				if(tt[k] == t_min) tt[k] += DS_TEXCOORD_INSET;
+				else if(tt[k] == t_max) tt[k] -= DS_TEXCOORD_INSET;
+			}
+		}
+
+		for(int k = 0; k < 4; k++) {
+			const uint8_t* d = v + k * DISPLAYLIST_VERTEX_SIZE;
+			uint16_t x, y, z;
+			memcpy(&x, d + 0, 2);
+			memcpy(&y, d + 2, 2);
+			memcpy(&z, d + 4, 2);
+
+			/* faces mostly share one light value, send it only on change */
+			int light_index = d[6];
+			if(light_index != last_light) {
+				ds_packer_cmd(&p, FIFO_COLOR, light[light_index], 0, 1,
+							  light_index);
+				last_light = light_index;
+			}
+
+			ds_packer_cmd(&p, FIFO_TEX_COORD,
+						  (uint32_t)(uint16_t)ts[k]
+							  | ((uint32_t)(uint16_t)tt[k] << 16),
+						  0, 1, -1);
+			ds_packer_cmd(&p, FIFO_VERTEX16, ((uint32_t)y << 16) | x, z, 2,
+						  -1);
+		}
 	}
 
 	ds_packer_flush(&p);
@@ -234,6 +285,7 @@ static void ds_build_commands(struct displaylist* l, int32_t fs, int32_t ft,
 	l->ds_vertices = vertex_count;
 
 	/* the command list replaces the recorded vertices */
+	gfx_ds_raw_bytes -= l->length;
 	free(l->data);
 	l->data = NULL;
 }
@@ -274,8 +326,10 @@ void displaylist_init(struct displaylist* l, size_t vertices,
 void displaylist_destroy(struct displaylist* l) {
 	assert(l);
 
-	if(l->data)
+	if(l->data) {
+		gfx_ds_raw_bytes -= l->length;
 		free(l->data);
+	}
 
 	l->data = NULL;
 	l->failed = false;
@@ -309,17 +363,20 @@ void displaylist_pos(struct displaylist* l, int16_t x, int16_t y, int16_t z) {
 			l->failed = true;
 			return;
 		}
+		gfx_ds_raw_bytes += l->length;
 	}
 
 	if(l->index + DISPLAYLIST_VERTEX_SIZE > l->length) {
 		size_t length = l->length * 5 / 4 + DISPLAYLIST_VERTEX_SIZE;
 		void* tmp = realloc(l->data, length);
 		if(!tmp) {
+			gfx_ds_raw_bytes -= l->length;
 			free(l->data);
 			l->data = NULL;
 			l->failed = true;
 			return;
 		}
+		gfx_ds_raw_bytes += length - l->length;
 		l->data = tmp;
 		l->length = length;
 	}
@@ -387,6 +444,15 @@ void displaylist_render(struct displaylist* l) {
 
 	/* texture matrix active or out of memory: CPU submission */
 	gfx_ds_draw_vertices(l->data, vertex_count);
+}
+
+/* Number of vertices the list draws (for the per chunk geometry budget). */
+size_t displaylist_ds_vertex_count(struct displaylist* l) {
+	if(!l->finished || l->failed)
+		return 0;
+	if(l->ds_valid)
+		return l->ds_vertices;
+	return l->data ? l->index / DISPLAYLIST_VERTEX_SIZE : 0;
 }
 
 void displaylist_render_immediate(struct displaylist* l, uint16_t vtxcnt) {

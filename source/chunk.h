@@ -52,6 +52,8 @@ struct chunk {
 	struct displaylist mesh[13];
 	bool has_displist[13];
 	bool rebuild_displist;
+	/* a block was changed here (dig/place): mesh before other chunks */
+	bool rebuild_priority;
 	bool rebuild_displist_deferred;
 	ptime_t rebuild_displist_deferred_at;
 	bool has_spawner;

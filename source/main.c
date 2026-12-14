@@ -19,6 +19,7 @@
 
 #include <assert.h>
 #include "platform/big_bss.h"
+#include "platform/debug_log.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -465,10 +466,17 @@ int main(int argc, char **argv)
 	 * VRAM bank H so banks A-D stay free for 3D textures. */
 	videoSetModeSub(MODE_0_2D);
 	vramSetBankH(VRAM_H_SUB_BG);
-	consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false, true);
+	debug_log_console_init(
+		consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false,
+					true));
 	iprintf("CavEX2 (DSi)\n");
 	/* show a crash screen with registers instead of freezing silently */
 	defaultExceptionHandler();
+
+	/* The DSi ARM9 can run at 134 MHz instead of the 67 MHz of the original
+	 * DS, but only when requested. */
+	bool fast_cpu = setCpuClock(true);
+	iprintf("CPU: %s\n", fast_cpu ? "134 MHz" : "67 MHz (switch failed)");
 #endif
 #ifdef PLATFORM_PC
  #ifndef _WIN32
@@ -604,6 +612,12 @@ int main(int argc, char **argv)
 		}
 		iprintf("cwd: %s\n", getcwd(cwd, sizeof(cwd)) ? cwd : "(unknown)");
 		iprintf("assets/terrain.png: %s\n", found ? "found" : "MISSING");
+	}
+
+	{
+		unsigned free_kib, total_kib;
+		debug_log_heap_free(&free_kib, &total_kib);
+		DLOG("heap: %u of %u KiB free", free_kib, total_kib);
 	}
 
 	/* created from FROZEN_CONFIG_DS in the game directory if missing */
@@ -1125,9 +1139,18 @@ int main(int argc, char **argv)
 		hitch_flip_ms = time_diff_s(_prof_flip0, time_get()) * 1000.0f;
 	#endif
 
+		/* camera movement since the last rendered frame decides whether the
+		 * render pass may be skipped (DS only, see GFX_SKIP_FRAME) */
+		static float last_cam[5];
+		float cam[5] = {gstate.camera.x, gstate.camera.y, gstate.camera.z,
+						gstate.camera.rx, gstate.camera.ry};
+		bool cam_changed = memcmp(cam, last_cam, sizeof(cam)) != 0;
+		memcpy(last_cam, cam, sizeof(cam));
+		bool skip_render = GFX_SKIP_FRAME(cam_changed);
+
 		ptime_t _prof_render0 = time_get();
 		bool rendered_2d = false;
-		if(!gstate.paused) {
+		if(!gstate.paused && !skip_render) {
 			// must not modify displaylists while still rendering!
 			chunk_mesher_receive();
 			/* Retire the previous frame's rendered chunks (GPU is done with
@@ -1515,7 +1538,7 @@ int main(int argc, char **argv)
 			+ hitch_render_ms * 0.1f;
 
 		ptime_t _prof_gui0 = time_get();
-		if(!rendered_2d) {
+		if(!rendered_2d && !skip_render) {
 			#ifdef PLATFORM_PC
 			ptime_t _prof_gui_screen0 = time_get();
 			#endif
@@ -1657,5 +1680,9 @@ int main(int argc, char **argv)
 #endif
 	}
 
+#ifdef PLATFORM_DS
+	/* regular quit: do not report the exit() that follows the return */
+	debug_log_allow_exit();
+#endif
 	return 0;
 }

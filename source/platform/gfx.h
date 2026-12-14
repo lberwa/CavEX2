@@ -53,6 +53,19 @@ int gfx_window_height(void);
 void gfx_update_light(float daytime, const float* light_lookup);
 float gfx_lookup_light(uint8_t light);
 void gfx_finish(bool vsync);
+
+/* Whether this frame's render pass can be skipped. On the DS(i) the 3D
+ * hardware keeps showing the last submitted frame, so while nothing changes
+ * only every few frames are rendered and the CPU time goes to the game
+ * simulation instead. scene_changed: the camera moved this frame. Always
+ * false on other platforms. */
+#ifdef PLATFORM_DS
+bool gfx_ds_world_fits(size_t vertex_count);
+bool gfx_ds_skip_frame(bool scene_changed);
+#define GFX_SKIP_FRAME(scene_changed) gfx_ds_skip_frame(scene_changed)
+#else
+#define GFX_SKIP_FRAME(scene_changed) ((void)(scene_changed), false)
+#endif
 void gfx_flip_buffers(float* gpu_wait, float* vsync_wait);
 void gfx_bind_texture(struct tex_gfx* tex);
 void gfx_bind_texture_virtual(struct tex_gfx* tex);

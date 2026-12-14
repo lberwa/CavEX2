@@ -31,6 +31,28 @@ void debug_log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 #define DLOG(...) debug_log(__VA_ARGS__)
 /* used heap memory in KiB */
 unsigned debug_log_heap_kib(void);
+/* Heap memory still available for malloc in KiB (free list plus the part
+ * of the heap never handed out) and the total heap size in KiB. */
+void debug_log_heap_free(unsigned* free_kib, unsigned* total_kib);
+/* Marks the following exit() as the normal end of the program (return from
+ * main); any other exit() call is reported on the bottom screen. */
+void debug_log_allow_exit(void);
+/* Shows "*** what(value) ***" with the caller address on the bottom screen
+ * and waits for START, then ends the program. */
+void debug_log_fatal(const char* what, int value, void* caller)
+	__attribute__((noreturn));
+
+/* Splits the bottom screen console: the top DEBUG_LOG_STATUS_ROWS rows are
+ * a fixed status area (overwritten every frame, e.g. the debug overlay),
+ * below a separator the log scrolls. log_console is the console returned by
+ * consoleInit. */
+#define DEBUG_LOG_STATUS_ROWS 12
+struct PrintConsole;
+void debug_log_console_init(struct PrintConsole* log_console);
+/* writes text into a status row (cut to the console width) */
+void debug_log_status_line(int row, const char* text);
+/* blanks the status rows from row to the end of the status area */
+void debug_log_status_clear_from(int row);
 #else
 #define DLOG(...) ((void)0)
 #endif

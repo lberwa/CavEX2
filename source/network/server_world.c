@@ -7425,7 +7425,11 @@ static void gen_apply_surface_column(struct server_chunk* sc, int lx, int lz,
 #define SC_SET_BYTES  (SC_IDS_BYTES + 3 * SC_HALF_BYTES + SC_HMAP_BYTES)
 
 #ifndef SERVER_CHUNK_POOL_MAX
+#ifdef PLATFORM_DS
+#define SERVER_CHUNK_POOL_MAX 40 /* DSi: matches SERVER_CHUNK_HARD_CAP */
+#else
 #define SERVER_CHUNK_POOL_MAX 96 /* Obergrenze; wächst nur so weit wie MEM1 reicht */
+#endif
 #endif
 
 /* Slots werden EINZELN und LAZY alloziert (je ~80KB — viel leichter im
@@ -7441,6 +7445,7 @@ static int16_t g_sc_freelist[SERVER_CHUNK_POOL_MAX];
 static int g_sc_freelist_n = 0;                  /* freie, wiederverwendbare Slots */
 
 int server_world_chunk_pool_total(void) { return g_sc_cap; }
+int server_world_chunk_pool_allocated(void) { return g_sc_count; }
 int server_world_chunk_pool_free(void) {
 	/* wiederverwendbare + noch nicht angelegte (aber innerhalb cap) Slots */
 	return g_sc_freelist_n + (g_sc_cap - g_sc_count);

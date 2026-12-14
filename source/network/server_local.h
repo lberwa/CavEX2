@@ -39,6 +39,10 @@
  * bringt getrennt nichts. Der PC hat kein solches Limit -> dort der urspr. Wert. */
 #ifdef PLATFORM_WII
 #define MAX_VIEW_DISTANCE 7 // in chunks, obere Grenze (Wii-RAM)
+#elif defined(PLATFORM_DS)
+/* DSi: about 12 MiB heap for everything; each column costs ~80 KiB on the
+ * server plus ~10 KiB per 16^3 section on the client and the meshes */
+#define MAX_VIEW_DISTANCE 3
 #else
 #define MAX_VIEW_DISTANCE 15 // in chunks, obere Grenze (PC)
 #endif
@@ -54,7 +58,11 @@
  * der MEM2-Speicher aus. 96 lässt komfortablen Puffer und ist die einzige
  * ZUVERLÄSSIGE Grenze (Speicher-Messungen lügen bei Fragmentierung). */
 #ifndef SERVER_CHUNK_HARD_CAP
+#ifdef PLATFORM_DS
+#define SERVER_CHUNK_HARD_CAP 40 /* DSi: ~3.2 MiB of server columns */
+#else
 #define SERVER_CHUNK_HARD_CAP 96
+#endif
 #endif
 
 /* Dynamisch reduzierte Sichtweite (Wii-RAM-Schutz). Startet bei

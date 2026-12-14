@@ -43,8 +43,10 @@
  * (font width measurement, cloud generation). */
 
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <nds.h>
 
@@ -55,7 +57,10 @@
  * font (legibility) keep the full size. */
 #define DS_TEX_MAX 256
 #define DS_TEX_MAX_DEFAULT 128
-#define DS_TEX_MAX_BG 64
+/* Backgrounds (TEX_FMT_RGB16: menu panorama, sun, moon). The six panorama
+ * faces take 6 * 32 KiB of VRAM at 128x128 and are only used in the menus;
+ * 256x256 (768 KiB) would not fit the 512 KiB of texture VRAM. */
+#define DS_TEX_MAX_BG 128
 #define DS_TEX_CACHE_MAX 256
 
 /* all textures that own a RAM copy, candidates for upload/eviction */
@@ -164,14 +169,14 @@ static uint8_t* ds_tex_lookup_copy(const uint8_t* img, size_t width,
 	return out;
 }
 
-static int ds_tex_upload(struct tex_gfx* tex) {
+static int ds_tex_upload(struct tex_gfx* tex, const uint16_t* texels) {
 	for(;;) {
 		int name = 0;
 		if(glGenTextures(1, &name)) {
 			glBindTexture(0, name);
 			if(glTexImage2D(0, 0, GL_RGBA, ds_tex_size_enum(tex->ds_width),
 							ds_tex_size_enum(tex->ds_height), 0, TEXGEN_OFF,
-							tex->ds_texels)) {
+							texels)) {
 				glTexParameter(0, tex->ds_repeat ?
 								   (GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T) :
 								   0);
@@ -185,16 +190,84 @@ static int ds_tex_upload(struct tex_gfx* tex) {
 	}
 }
 
+/* Texture cache files, relative to the game directory. */
+#define DS_TEX_STREAM_DIR "dscache"
+
+/* Reads the texels of a streamed texture back from its cache file and
+ * uploads them. The buffer only lives during the upload (glTexImage2D
+ * copies synchronously). */
+static int ds_tex_upload_streamed(struct tex_gfx* tex) {
+	size_t size = (size_t)tex->ds_width * tex->ds_height * sizeof(uint16_t);
+	uint16_t* texels = malloc(size);
+	if(!texels)
+		return 0;
+
+	int name = 0;
+	FILE* f = fopen(tex->ds_stream_file, "rb");
+	if(f) {
+		if(fread(texels, 1, size, f) == size) {
+			DC_FlushRange(texels, size);
+			name = ds_tex_upload(tex, texels);
+		}
+		fclose(f);
+	}
+
+	free(texels);
+	return name;
+}
+
 int tex_ds_vram_name(struct tex_gfx* tex) {
 	if(!tex)
 		return 0;
 
 	tex->ds_last_used = ds_tex_frame;
 
-	if(!tex->name && tex->ds_texels)
-		tex->name = ds_tex_upload(tex);
+	if(!tex->name) {
+		if(tex->ds_texels)
+			tex->name = ds_tex_upload(tex, tex->ds_texels);
+		else if(tex->ds_stream_file && ds_tex_frame >= tex->ds_retry_frame) {
+			tex->name = ds_tex_upload_streamed(tex);
+			/* no SD card read every frame while VRAM stays full */
+			if(!tex->name)
+				tex->ds_retry_frame = ds_tex_frame + 30;
+		}
+	}
 
 	return tex->name;
+}
+
+static void ds_tex_stream(struct tex_gfx* tex, size_t index) {
+	if(!tex->ds_texels)
+		return;
+
+	char path[32];
+	snprintf(path, sizeof(path), DS_TEX_STREAM_DIR "/tex%03u.bin",
+			 (unsigned)index);
+
+	size_t size = (size_t)tex->ds_width * tex->ds_height * sizeof(uint16_t);
+	FILE* f = fopen(path, "wb");
+	if(!f)
+		return;
+	bool ok = fwrite(tex->ds_texels, 1, size, f) == size;
+	ok = (fclose(f) == 0) && ok;
+
+	char* file = ok ? strdup(path) : NULL;
+	if(!file) {
+		remove(path);
+		return;
+	}
+
+	free(tex->ds_stream_file);
+	tex->ds_stream_file = file;
+	free(tex->ds_texels);
+	tex->ds_texels = NULL;
+}
+
+void tex_ds_stream_all(void) {
+	/* rewritten on every start, the texture pack may have changed */
+	mkdir(DS_TEX_STREAM_DIR, 0777);
+	for(size_t k = 0; k < ds_tex_cache_count; k++)
+		ds_tex_stream(ds_tex_cache[k], k);
 }
 
 void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
@@ -231,6 +304,9 @@ void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 	ds_tex_vram_free(tex);
 	if(tex->ds_texels)
 		free(tex->ds_texels);
+	free(tex->ds_stream_file); /* new texels replace the cached ones */
+	tex->ds_stream_file = NULL;
+	tex->ds_retry_frame = 0;
 
 	tex->ds_texels = texels;
 	tex->ds_width = pw;

@@ -18,6 +18,35 @@ static long g_bc = 0;
 #define BC(...) do { } while(0)
 #endif
 
+#ifdef PLATFORM_DS
+extern "C" {
+#include "../platform/debug_log.h"
+}
+/* A tile build allocates several std::vector buffers and Recast data; without
+ * exceptions a failed allocation ends the program (std::terminate). Tiles are
+ * only built while at least this much heap is free. */
+#define MOB_NAV_MIN_FREE_KIB 768
+/* kept free for the other threads and the Recast buffers when a vector of a
+ * tile build is checked */
+#define MOB_NAV_ALLOC_RESERVE (128 * 1024)
+#endif
+
+/* Checks that a contiguous block of bytes (plus a reserve) can be allocated
+ * right now. The free heap total is not enough: it may be fragmented into
+ * pieces too small for a vector, and a failed std::vector allocation cannot be
+ * caught here. Always true outside the DS. */
+static bool nav_can_alloc(size_t bytes) {
+#ifdef PLATFORM_DS
+    void* p = std::malloc(bytes + MOB_NAV_ALLOC_RESERVE);
+    if(!p)
+        return false;
+    std::free(p);
+#else
+    (void)bytes;
+#endif
+    return true;
+}
+
 #include "../recastnavigation/Recast/Include/Recast.h"
 #include "../recastnavigation/Detour/Include/DetourNavMesh.h"
 #include "../recastnavigation/Detour/Include/DetourNavMeshBuilder.h"
@@ -153,6 +182,14 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
     const int ey = ymax - ymin;
     if(ey < 3)
         return false;
+#ifdef PLATFORM_DS
+    {
+        unsigned free_kib, total_kib;
+        debug_log_heap_free(&free_kib, &total_kib);
+        if(free_kib < MOB_NAV_MIN_FREE_KIB)
+            return false;
+    }
+#endif
 
     g_tile_build_attempts++;
     BC("[BC] build_tile enter tx=%d tz=%d ymin=%d ymax=%d ey=%d\n", tx, tz,
@@ -160,6 +197,8 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
 
     /* Snapshot the solid volume once; the triangle soup and the drop detection
      * both read from it, so the world is queried a single time. */
+    if(!nav_can_alloc((size_t)ex * ez * ey))
+        return false;
     std::vector<unsigned char> solid((size_t)ex * ez * ey, 0);
     for(int y = 0; y < ey; y++)
         for(int z = 0; z < ez; z++)
@@ -169,8 +208,36 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
                                           origin_z + z)
                     ? 1 : 0;
 
+    /* Count the faces first: the vectors are then allocated once with their
+     * final size (checked beforehand) instead of growing step by step, which
+     * needs up to twice the memory and fragments the heap. */
+    size_t face_count = 0;
+    for(int y = 0; y < ey; y++)
+        for(int z = 0; z < ez; z++)
+            for(int x = 0; x < ex; x++) {
+                if(!arr_solid(solid, ex, ez, ey, x, y, z))
+                    continue;
+                for(int f = 0; f < 6; f++)
+                    if(!arr_solid(solid, ex, ez, ey, x + FACE_DX[f],
+                                  y + FACE_DY[f], z + FACE_DZ[f]))
+                        face_count++;
+            }
+    if(face_count == 0)
+        return false; /* nothing solid here: leave the tile empty */
+
+    /* per face: 4 vertices (12 floats), 2 triangles (6 ints), 2 area bytes;
+     * plus the off-mesh link arrays */
+    const size_t offmesh_bytes = (size_t)MAX_OFFMESH_PER_TILE
+        * (6 * sizeof(float) + sizeof(float) + 3 + sizeof(unsigned short)
+           + sizeof(unsigned int));
+    if(!nav_can_alloc(face_count * (12 * sizeof(float) + 6 * sizeof(int) + 2)
+                      + offmesh_bytes))
+        return false;
+
     std::vector<float> verts;
     std::vector<int> tris;
+    verts.reserve(face_count * 12);
+    tris.reserve(face_count * 6);
     for(int y = 0; y < ey; y++) {
         for(int z = 0; z < ez; z++) {
             for(int x = 0; x < ex; x++) {
@@ -210,6 +277,12 @@ static bool mob_nav_build_tile(mob_nav* nav, void* ctx, int tx, int tz) {
     std::vector<unsigned char> oc_areas;
     std::vector<unsigned short> oc_flags;
     std::vector<unsigned int> oc_ids;
+    oc_verts.reserve(MAX_OFFMESH_PER_TILE * 6);
+    oc_rad.reserve(MAX_OFFMESH_PER_TILE);
+    oc_dir.reserve(MAX_OFFMESH_PER_TILE);
+    oc_areas.reserve(MAX_OFFMESH_PER_TILE);
+    oc_flags.reserve(MAX_OFFMESH_PER_TILE);
+    oc_ids.reserve(MAX_OFFMESH_PER_TILE);
     int oc_count = 0;
     const int nb_dx[4] = {1, -1, 0, 0};
     const int nb_dz[4] = {0, 0, 1, -1};

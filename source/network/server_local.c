@@ -101,6 +101,7 @@ static int g_chunk_cap = SERVER_CHUNK_HARD_CAP;
 #include <stdio.h>
 #include <stdarg.h>
 #include "../network/server_comunication.h"
+
 /* Ring-Buffer: Server-Thread schreibt, Main-Thread liest+sendet.
  * Auf Single-Core PPC reichen volatile Indices ohne Mutex. */
 #define _DBG_N   32
@@ -128,6 +129,37 @@ void cdbg_flush(void) {
 #else
 #define CDBG(...) ((void)0)
 void cdbg_flush(void) {}
+#endif
+
+#ifdef PLATFORM_DS
+#include <nds.h>
+/* Server tick profile (DS): wall time per section of server_local_update,
+ * summed up and logged every 3 s as averages per tick in ms. Wall time
+ * includes the time the server thread was preempted by the higher priority
+ * threads (main, mesher). */
+enum {
+	SRV_PROF_MSG,
+	SRV_PROF_ENTITY,
+	SRV_PROF_WORLD,
+	SRV_PROF_FLUID,
+	SRV_PROF_SPAWN,
+	SRV_PROF_MISC,
+	SRV_PROF_CHUNK,
+	SRV_PROF_SLEEP,
+	SRV_PROF_COUNT,
+};
+static u64 srv_prof[SRV_PROF_COUNT];
+static u64 srv_prof_mark;
+static unsigned srv_prof_ticks;
+static unsigned srv_prof_entities;
+#define SRV_PROF(section)                                                      \
+	do {                                                                       \
+		u64 _now = tickGetCount();                                             \
+		srv_prof[section] += _now - srv_prof_mark;                             \
+		srv_prof_mark = _now;                                                  \
+	} while(0)
+#else
+#define SRV_PROF(section) ((void)0)
 #endif
 
 #define CHUNK_DIST2(x1, x2, z1, z2)                                            \
@@ -1764,6 +1796,20 @@ void server_local_tick_fluids(struct server_local* s) {
 	// woken in between are carried over to the next round untouched.
 	bool lava_round = (s->world_time % (5 * LAVA_FLOW_SLOWDOWN)) == 0;
 
+	/* Every processed cell may change blocks (lighting, client updates). On
+	 * the DS a big flood (up to MAX_FLUID_UPDATES cells) took seconds and
+	 * stalled the whole server: process a limited number per round and keep
+	 * the rest scheduled. */
+#ifdef PLATFORM_DS
+	const int fluid_round_max = 384;
+#else
+	const int fluid_round_max = MAX_FLUID_UPDATES;
+#endif
+	int processed = n < fluid_round_max ? n : fluid_round_max;
+	for(int i = processed; i < n; i++)
+		server_local_schedule_fluid(s, work[i].x, work[i].y, work[i].z);
+	n = processed;
+
 	for(int i = 0; i < n; i++) {
 		struct block_data bd;
 		if(!server_world_get_block(AWORLD(s), work[i].x, work[i].y, work[i].z,
@@ -1919,6 +1965,9 @@ static void server_local_process(struct server_rpc* call, void* user) {
 			 * die server-seitige Ziel-Position überschreiben → Teleport
 			 * scheitert. Daher ignorieren bis der Teleport abgeschlossen ist. */
 			if(player->portal_pending_active)
+				break;
+			/* late update from before a save/unload: no world to move in */
+			if(!s->world_initialized)
 				break;
 			player->sprinting = !player->creative
 				&& call->payload.player_pos.sprinting
@@ -2759,7 +2808,11 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				}
 			}
 			#else
-			assert(!player->has_pos);
+			/* Normally cleared by SRPC_UNLOAD_WORLD, but a position update the
+			 * client sent just before saving can still be queued behind the
+			 * unload and set it again (save + immediate reload). The world is
+			 * loaded from scratch here, so simply start over. */
+			player->has_pos = false;
 			player->finished_loading = false;
 			#endif
 
@@ -3014,6 +3067,7 @@ static void server_local_update(struct server_local* s) {
 	#endif
 
 	svin_process_messages(server_local_process, s, false);
+	SRV_PROF(SRV_PROF_MSG);
 
 	#ifdef SPLITSCREEN
 		int max_players = 4;
@@ -3036,6 +3090,7 @@ static void server_local_update(struct server_local* s) {
 		return;
 
 	s->world_time++;
+	SRV_PROF(SRV_PROF_MISC);
 
 	/* Entity-Keys vor dem Tick in ein Array snapshotten. tick_server() kann
 	 * dict_entity_safe_get() aufrufen (z.B. via server_local_spawn_item),
@@ -3114,6 +3169,10 @@ static void server_local_update(struct server_local* s) {
 #endif
 
 	int vd = g_effective_view_distance;
+#ifdef PLATFORM_DS
+	srv_prof_entities += tick_count;
+#endif
+	SRV_PROF(SRV_PROF_ENTITY);
 
 	/* Beide Welten ticken.
 	 * WICHTIG: server_world_set_block() in Block-Callbacks nutzt AWORLD(s),
@@ -3191,11 +3250,14 @@ static void server_local_update(struct server_local* s) {
 	/* Water/lava flow: every 5th tick, process the cells woken by recent block
 	 * changes (Minecraft's fluid tick rate). Static/generated water that nobody
 	 * disturbed is never scheduled, so it stays put and doesn't churn. */
+	SRV_PROF(SRV_PROF_WORLD);
 	if(s->world_time % 5 == 0)
 		server_local_tick_fluids(s);
+	SRV_PROF(SRV_PROF_FLUID);
 	server_local_try_spawn_nearby_animal(s, player_x, player_y, player_z);
 	server_local_try_spawn_nearby_dark_monster(s, player_x, player_y,
 												player_z);
+	SRV_PROF(SRV_PROF_SPAWN);
 
 #ifndef SPLITSCREEN
 	w_coord_t cx, cz;
@@ -3495,6 +3557,8 @@ unload_done: ;
 #else
 	bool finished_loading = s->player.finished_loading;
 #endif
+
+	SRV_PROF(SRV_PROF_MISC);
 
 	/* Chunk build speed is configurable via gstate.settings (applies both while
 	 * loading AND while streaming in game):
@@ -4512,23 +4576,54 @@ static void* server_local_thread(void* user) {
 				= gstate.stats.server_tps * 0.9f + inst_tps * 0.1f;
 		}
 
+#ifdef PLATFORM_DS
+		srv_prof_mark = tickGetCount();
+#endif
 		server_local_update(s);
+		SRV_PROF(SRV_PROF_CHUNK); /* rest of the tick: chunk loading */
 
 		/* pure work time of one tick (world tick + fluids + chunk gen). If this
 		 * exceeds 50ms the 20 TPS target can't be met -> water/mobs slow down. */
 		gstate.stats.server_tick_ms
 			= (float)time_diff_ms(tick_start, time_get());
 
+#ifdef PLATFORM_DS
+		/* The server runs above the mesher (see server_local_init); without
+		 * a minimum sleep an overloaded server would never let it run. */
+#define SERVER_MIN_SLEEP_MS(loading) ((loading) ? 5 : 15)
+#else
+#define SERVER_MIN_SLEEP_MS(loading) 1
+#endif
 		if(s->loading) {
 			/* loading screen: no game logic to pace, tick back-to-back */
-			thread_msleep(1);
+			thread_msleep(SERVER_MIN_SLEEP_MS(true));
 		} else {
 			/* keep a steady ~50ms game tick, but only sleep the part of it that
 			 * was NOT already spent generating chunks -> the formerly idle time
 			 * is used for generation without slowing the game tick. */
 			int sleep_ms = 50 - (int)time_diff_ms(tick_start, time_get());
-			thread_msleep(sleep_ms < 1 ? 1 : sleep_ms);
+			if(sleep_ms < SERVER_MIN_SLEEP_MS(false))
+				sleep_ms = SERVER_MIN_SLEEP_MS(false);
+			thread_msleep(sleep_ms);
 		}
+#ifdef PLATFORM_DS
+		SRV_PROF(SRV_PROF_SLEEP);
+		srv_prof_ticks++;
+		static ptime_t srv_prof_last;
+		if(time_diff_ms(srv_prof_last, time_get()) >= 3000) {
+			srv_prof_last = time_get();
+#define SRV_MS(k) ((unsigned)(srv_prof[k] * 1000 / TICK_FREQ / srv_prof_ticks))
+			DLOG("srv m%u e%u w%u f%u s%u x%u c%u z%u n%u", SRV_MS(SRV_PROF_MSG),
+				 SRV_MS(SRV_PROF_ENTITY), SRV_MS(SRV_PROF_WORLD),
+				 SRV_MS(SRV_PROF_FLUID), SRV_MS(SRV_PROF_SPAWN),
+				 SRV_MS(SRV_PROF_MISC), SRV_MS(SRV_PROF_CHUNK),
+				 SRV_MS(SRV_PROF_SLEEP), srv_prof_entities / srv_prof_ticks);
+#undef SRV_MS
+			memset(srv_prof, 0, sizeof(srv_prof));
+			srv_prof_ticks = 0;
+			srv_prof_entities = 0;
+		}
+#endif
 	}
 	return NULL;
 }
@@ -4631,11 +4726,17 @@ void server_local_create(struct server_local* s) {
 #ifdef PLATFORM_DS
 	iprintf(" server: thread_create\n");
 #endif
+#ifdef PLATFORM_DS
+	/* Above the chunk mesher: below it the server starved whenever the mesher
+	 * had work (1 TPS while walking). There is no time slicing on the DS, so
+	 * the server thread always sleeps at least DS_SERVER_MIN_SLEEP_MS per tick
+	 * (see server_local_thread), which leaves the mesher its share. */
+	thread_create_stack(&t, server_local_thread, s, 96, 128 * 1024);
+#else
 	/* Lowest worker priority on purpose: the chunk mesher blocks as soon as
-	 * its queue is empty, the server does not when it is behind. With the
-	 * server above the mesher (no time slicing on the DS) nothing got meshed
-	 * any more. */
+	 * its queue is empty, the server does not when it is behind. */
 	thread_create_stack(&t, server_local_thread, s, 8, 128 * 1024);
+#endif
 #ifdef PLATFORM_DS
 	iprintf(" server: thread %s\n", t.stack ? "ok" : "NO MEM");
 #endif

@@ -32,6 +32,13 @@
 #define PARTICLES_AREA 8
 #define PARTICLES_VOLUME 64
 
+/* DS(i): the particle array gets its memory once at start and never grows.
+ * Growing it with the heap full made M*LIB abort() (it treats a failed
+ * realloc as fatal). */
+#ifdef PLATFORM_DS
+#define PARTICLES_MAX 256
+#endif
+
 #if defined(PLATFORM_WII) || defined(PLATFORM_DS)
 ARRAY_DEF(array_particle, struct particle, M_POD_OPLIST)
 #endif
@@ -66,6 +73,9 @@ static const uint8_t redstone_colors[16][3] = {
 
 void particle_init() {
 	array_particle_init(particles);
+#ifdef PARTICLES_MAX
+	array_particle_reserve(particles, PARTICLES_MAX);
+#endif
 }
 
 void particle_set_camera(vec3 p) {
@@ -92,6 +102,11 @@ void particle_add(vec3 pos,
     if (glm_vec3_distance2(pos, s_cameraPos) > SPAWN_CULL_RADIUS2) {
         return;
     }
+
+#ifdef PARTICLES_MAX
+    if (array_particle_size(particles) >= PARTICLES_MAX)
+        return;
+#endif
 
     struct particle *p = array_particle_push_new(particles);
     if (!p) return;

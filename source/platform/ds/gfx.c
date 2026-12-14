@@ -89,6 +89,16 @@
  * long every frame to guarantee the workers a share of the CPU. */
 #define DS_WORKER_SLICE_MS 10
 
+/* While the camera stands still and no button is held, only every n-th frame
+ * is rendered (water, mobs and the sky keep moving at a lower rate). */
+#define DS_IDLE_RENDER_INTERVAL 4
+/* While idle the main loop itself slows down as well: instead of the short
+ * worker slice it sleeps this long after the VBlank, so the whole loop
+ * (input, client update, chunk management) runs at about 20 Hz and the CPU
+ * time goes to the server and the chunk mesher. Input still answers within
+ * one loop iteration. */
+#define DS_IDLE_SLEEP_MS 33
+
 /* The geometry engine stores at most 2048 polygons and 6144 vertices per
  * frame and silently drops everything after that. The world is drawn before
  * the GUI, so without a limit a full view leaves no room for the HUD. 3D
@@ -96,15 +106,24 @@
  * is reserved for the GUI. */
 #define DS_MAX_VERTICES 6144
 #define DS_MAX_POLYGONS 2048
-#define DS_GUI_RESERVE_VERTICES 1280
-#define DS_GUI_RESERVE_POLYGONS 320
+/* Room kept for the GUI: what the GUI used in the previous frame plus a
+ * margin (the debug overlay alone takes several hundred quads, one per
+ * glyph), at least the minimum. */
+#define DS_GUI_RESERVE_MIN_VERTICES 512
+#define DS_GUI_RESERVE_MIN_POLYGONS 128
+#define DS_GUI_RESERVE_MARGIN_POLYGONS 32
+static unsigned ds_gui_reserve_vertices = 1280;
+static unsigned ds_gui_reserve_polygons = 320;
+/* geometry counters when the GUI started in this frame, -1 = not yet */
+static int ds_gui_start_vertices = -1;
+static int ds_gui_start_polygons = -1;
 
-/* Geometry RAM usage of the frame being built. Measured on a DSi the
- * register libnds names GFX_POLYGON_RAM_USAGE (0x04000604) holds the larger
- * value (about 4x the other one with quads, above 2048 polygons), so it is
- * the vertex count and the names are swapped. */
-#define DS_VERTEX_COUNT ((unsigned)GFX_POLYGON_RAM_USAGE)
-#define DS_POLYGON_COUNT ((unsigned)GFX_VERTEX_RAM_USAGE)
+/* Geometry RAM usage of the frame being built (0x04000604 polygons,
+ * 0x04000606 vertices). Once the RAM has overflowed the counters no longer
+ * make sense (more polygons than vertices), which is why the budget below
+ * must keep the frame from overflowing in the first place. */
+#define DS_VERTEX_COUNT ((unsigned)GFX_VERTEX_RAM_USAGE)
+#define DS_POLYGON_COUNT ((unsigned)GFX_POLYGON_RAM_USAGE)
 
 static uint8_t colors[256 * 3];
 static rgb colors15[256];
@@ -134,6 +153,11 @@ static bool ds_depth_test = true;
 
 static bool ds_gui_mode = false;
 static int ds_gui_layer = 0;
+/* GUI layer shared by a run of depth tested GUI draws (item icons, the
+ * player model in the inventory), -1 outside such a run */
+static int ds_gui_depth_layer = -1;
+/* rotating polygon ID of translucent sky draws, see ds_apply_polyfmt */
+static int ds_sky_poly_id = 1;
 
 /* depth mapping of the last perspective projection, used for the fog table */
 static float ds_proj_m22 = -1.0F;
@@ -206,7 +230,6 @@ static struct {
 	uint32_t version;
 	float scale;
 	m4x4 base;
-	int32_t col2[3]; /* third column of ds_modelview, unscaled */
 } ds_mv_cache;
 
 /* Loads modelview * translate(offset) * scale(scale). In GUI mode with the
@@ -218,6 +241,16 @@ static void ds_load_modelview(float scale, const float* offset) {
 		layer = ds_gui_layer;
 		if(ds_gui_layer < DS_GUI_LAYER_MAX)
 			ds_gui_layer++;
+	} else if(ds_gui_mode) {
+		/* Depth tested GUI draws (gutil_draw_item) must still cover the GUI
+		 * drawn before them, but keep their depth relative to each other:
+		 * the whole run shares one layer. */
+		if(ds_gui_depth_layer < 0) {
+			ds_gui_depth_layer = ds_gui_layer;
+			if(ds_gui_layer < DS_GUI_LAYER_MAX)
+				ds_gui_layer++;
+		}
+		layer = ds_gui_depth_layer;
 	} else if(!ds_gui_mode && !ds_depth_test && ds_gui_layer > 0) {
 		/* 3D drawn without depth test after GUI elements (the menu panorama
 		 * after gutil_bg): GX/GL just paint over, here the whole draw is
@@ -245,8 +278,9 @@ static void ds_load_modelview(float scale, const float* offset) {
 		/* per call offset (gfx_draw_quads_flt): compute in float */
 		mat4 m;
 		glm_mat4_copy(ds_modelview, m);
-		if(layer)
-			glm_translate(m, (vec3) {0.0F, 0.0F, (float)layer});
+		/* the layer moves along the view axis (eye space), not along the
+		 * model's own z axis */
+		m[3][2] += (float)layer;
 		glm_translate(m, (float*)offset);
 		glm_scale_uni(m, scale);
 		glMatrixMode(GL_MODELVIEW);
@@ -262,26 +296,47 @@ static void ds_load_modelview(float scale, const float* offset) {
 		const float* f = (const float*)m;
 		for(int k = 0; k < 16; k++)
 			ds_mv_cache.base.m[k] = floattof32(f[k]);
-		for(int r = 0; r < 3; r++)
-			ds_mv_cache.col2[r] = floattof32(ds_modelview[2][r]);
 		ds_mv_cache.version = ds_modelview_version;
 		ds_mv_cache.scale = scale;
 	}
 
 	m4x4 out = ds_mv_cache.base;
-	/* M * T(0, 0, layer) * S: only the translation column changes, by
-	 * layer times the unscaled third column of M */
-	if(layer) {
-		for(int r = 0; r < 3; r++)
-			out.m[12 + r] += ds_mv_cache.col2[r] * layer;
-	}
+	/* T(0, 0, layer) * M * S: the layer moves along the view axis. Along
+	 * the model's z axis (M * T) it would be rotated and scaled with the
+	 * model: the rotated, z-mirrored block icons in the inventory (scale
+	 * -20) were pushed far off screen. */
+	out.m[14] += inttof32(layer);
 
 	glMatrixMode(GL_MODELVIEW);
 	glLoadMatrix4x4(&out);
 }
 
 static void ds_apply_polyfmt(int alpha5) {
-	u32 fmt = POLY_ALPHA(alpha5) | POLY_ID(0) | ds_cull | POLY_MODULATION;
+	/* 3D drawn without depth test outside the GUI (sky plane, sun, moon,
+	 * clouds, stars): GX/GL paint it in submission order. On the DS the depth
+	 * test cannot be disabled, so the sun lost against the nearer sky plane.
+	 * Translucent polygons do not write depth and are rendered after all
+	 * opaque ones in submission order (manual sort): with alpha 30 these
+	 * draws overlap each other like on the Wii and are still hidden behind
+	 * the terrain. */
+	if(!ds_gui_mode && !ds_depth_test && alpha5 == 31)
+		alpha5 = 30;
+
+	/* A translucent pixel is not drawn over a translucent pixel with the
+	 * same polygon ID. With one ID for everything, the sun vanished on the
+	 * translucent sky plane and the clouds cut holes into the translucent
+	 * GUI (RAM bar). Sky draws rotate through IDs 1..62, the GUI uses 63,
+	 * the world 0. */
+	int poly_id = 0;
+	if(ds_gui_mode) {
+		poly_id = 63;
+	} else if(!ds_depth_test) {
+		poly_id = ds_sky_poly_id;
+		ds_sky_poly_id = ds_sky_poly_id >= 62 ? 1 : ds_sky_poly_id + 1;
+	}
+
+	u32 fmt = POLY_ALPHA(alpha5) | POLY_ID(poly_id) | ds_cull
+		| POLY_MODULATION;
 	if(ds_fog_enabled)
 		fmt |= POLY_FOG;
 	if(ds_depth_equal)
@@ -325,6 +380,8 @@ static void ds_emit_texcoord(uint16_t s, uint16_t t, int32_t fs, int32_t ft) {
 	glTexCoord2t16(floattot16(ms * w), floattot16(mt * h));
 }
 
+static void ds_fog_apply(void);
+
 static int ds_skipped_draws;
 
 /* Frame profile in ticks (TICK_FREQ), summed up between two log lines. */
@@ -342,13 +399,21 @@ static bool ds_world_budget_ok(size_t vertex_count) {
 	if(ds_gui_mode)
 		return true;
 	if(DS_VERTEX_COUNT + vertex_count
-		   > DS_MAX_VERTICES - DS_GUI_RESERVE_VERTICES
+		   > DS_MAX_VERTICES - ds_gui_reserve_vertices
 	   || DS_POLYGON_COUNT + vertex_count / 4
-		   > DS_MAX_POLYGONS - DS_GUI_RESERVE_POLYGONS) {
+		   > DS_MAX_POLYGONS - ds_gui_reserve_polygons) {
 		ds_skipped_draws++;
 		return false;
 	}
 	return true;
+}
+
+/* Whether a whole chunk with vertex_count vertices still fits into this
+ * frame's geometry budget (chunk.c). A chunk that does not fit is skipped
+ * as a whole: checked list by list, a chunk could end up half drawn (its
+ * dark bottom faces without the top faces). */
+bool gfx_ds_world_fits(size_t vertex_count) {
+	return ds_world_budget_ok(vertex_count);
 }
 
 /* --- packed command lists (ds/displaylist.c) ----------------------------- */
@@ -453,6 +518,10 @@ void gfx_setup(void) {
 
 	gfx_viewport_reset();
 	gfx_fog_color(255, 255, 255);
+	/* linear fog ramp, constant: written once */
+	for(int k = 0; k < 32; k++)
+		glFogDensity(k, k * 127 / 31);
+	ds_fog_apply();
 
 	glMatrixMode(GL_TEXTURE);
 	glLoadIdentity();
@@ -502,6 +571,25 @@ void gfx_clear_buffers(uint8_t r, uint8_t g, uint8_t b) {
 	glClearColor(r >> 3, g >> 3, b >> 3, 31);
 }
 
+static bool ds_frame_skipped = false;
+
+bool gfx_ds_skip_frame(bool scene_changed) {
+	static unsigned idle_frames = 0;
+
+	/* any held button or a touch counts as activity (menus, digging) */
+	bool active = scene_changed || (keysHeld() & (KEY_MASK | KEY_MASK_EXT | KEY_TOUCH));
+
+	if(active) {
+		idle_frames = 0;
+		ds_frame_skipped = false;
+	} else {
+		idle_frames++;
+		ds_frame_skipped = (idle_frames % DS_IDLE_RENDER_INTERVAL) != 0;
+	}
+
+	return ds_frame_skipped;
+}
+
 void gfx_finish(bool vsync) {
 	(void)vsync;
 
@@ -519,6 +607,23 @@ void gfx_finish(bool vsync) {
 			 DS_POLYGON_COUNT, ds_skipped_draws,
 			 chunk_mesher_dbg_recv - last_meshed, gfx_ds_lists_built,
 			 gfx_ds_lists_no_mem);
+		{
+			/* where the heap goes, in KiB: server chunk columns (pool
+			 * slots, never freed), client chunk block buffers (pool slots,
+			 * never freed), command lists, raw vertices, free heap */
+			extern size_t gfx_ds_cmd_bytes, gfx_ds_raw_bytes;
+			int server_world_chunk_pool_allocated(void);
+			int client_chunk_pool_slots(void);
+			unsigned free_kib, total_kib;
+			debug_log_heap_free(&free_kib, &total_kib);
+			DLOG("mem sv%u cl%u dl%u rw%u fr%u/%u",
+				 (unsigned)server_world_chunk_pool_allocated()
+					 * (16 * 16 * 128 * 5 / 2 + 256) / 1024,
+				 (unsigned)client_chunk_pool_slots() * (16 * 16 * 16 * 5 / 2)
+					 / 1024,
+				 (unsigned)(gfx_ds_cmd_bytes / 1024),
+				 (unsigned)(gfx_ds_raw_bytes / 1024), free_kib, total_kib);
+		}
 		if(ds_prof_frames > 0) {
 			/* average milliseconds per frame: f frame, w vblank wait,
 			 * c CPU drawing, d list DMA, b list build; fv float vertices
@@ -541,6 +646,37 @@ void gfx_finish(bool vsync) {
 		last_stats = now;
 	}
 
+	/* skipped frame: no geometry was sent, without a flush the hardware
+	 * keeps showing the previous frame */
+	if(ds_frame_skipped)
+		return;
+
+	/* adapt the GUI reserve to what the GUI used in this frame; counters
+	 * of an overflowed frame are meaningless, keep the reserve then */
+	if(ds_gui_start_polygons >= 0) {
+		int polys = (int)DS_POLYGON_COUNT - ds_gui_start_polygons;
+		int verts = (int)DS_VERTEX_COUNT - ds_gui_start_vertices;
+		bool overflow = DS_POLYGON_COUNT >= DS_MAX_POLYGONS
+			|| DS_VERTEX_COUNT >= DS_MAX_VERTICES
+			|| DS_VERTEX_COUNT < DS_POLYGON_COUNT * 3;
+		if(overflow) {
+			/* the GUI did not fit: grow the reserve */
+			if(ds_gui_reserve_polygons < DS_MAX_POLYGONS / 2) {
+				ds_gui_reserve_polygons += 64;
+				ds_gui_reserve_vertices += 256;
+			}
+		} else if(polys >= 0 && verts >= 0) {
+			unsigned rp = (unsigned)polys + DS_GUI_RESERVE_MARGIN_POLYGONS;
+			unsigned rv = (unsigned)verts + DS_GUI_RESERVE_MARGIN_POLYGONS * 4;
+			ds_gui_reserve_polygons = rp > DS_GUI_RESERVE_MIN_POLYGONS ?
+				rp : DS_GUI_RESERVE_MIN_POLYGONS;
+			ds_gui_reserve_vertices = rv > DS_GUI_RESERVE_MIN_VERTICES ?
+				rv : DS_GUI_RESERVE_MIN_VERTICES;
+		}
+	}
+	ds_gui_start_vertices = -1;
+	ds_gui_start_polygons = -1;
+
 	/* manual sort: translucent polygons keep submission order (GUI) */
 	glFlush(GL_TRANS_MANUALSORT);
 }
@@ -549,7 +685,10 @@ void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
 	ptime_t start = time_get();
 	u64 wait_start = tickGetCount();
 	swiWaitForVBlank();
-	threadSleep(DS_WORKER_SLICE_MS * 1000);
+	/* VBlank just started: the next frame is not being rendered yet */
+	ds_fog_apply();
+	threadSleep((ds_frame_skipped ? DS_IDLE_SLEEP_MS : DS_WORKER_SLICE_MS)
+				* 1000);
 	u64 now_ticks = tickGetCount();
 	ds_prof_wait += now_ticks - wait_start;
 
@@ -561,6 +700,7 @@ void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
 	last_flip = now_ticks;
 
 	ds_gui_layer = 0;
+	ds_gui_depth_layer = -1;
 	tex_ds_next_frame();
 
 	if(vsync_wait)
@@ -634,6 +774,12 @@ static void ds_load_gui_projection(mat4 ortho) {
 	ds_load_matrix(proj);
 	ds_projection_flat = false;
 	ds_gui_mode = true;
+	ds_gui_depth_layer = -1;
+
+	if(ds_gui_start_polygons < 0) {
+		ds_gui_start_vertices = DS_VERTEX_COUNT;
+		ds_gui_start_polygons = DS_POLYGON_COUNT;
+	}
 }
 
 static void ds_gui_projection(float width, float height) {
@@ -726,8 +872,33 @@ void gfx_matrix_texture(bool enable, mat4 tex) {
 	}
 }
 
+/* Fog registers (shift, offset, color) take effect immediately, while the
+ * rendering engine is drawing the previous frame line by line; changing them
+ * mid-frame (the game sets the fog for every chunk) made the fog flicker.
+ * The values are collected here and written once per frame at the start of
+ * the VBlank, before the next frame is rendered (ds_fog_apply). */
+static struct {
+	int shift, offset;
+	uint8_t r, g, b;
+} ds_fog_pending = {10, 0, 31, 31, 31}, ds_fog_applied = {-1, -1, 0, 0, 0};
+
+static void ds_fog_apply(void) {
+	if(ds_fog_pending.shift != ds_fog_applied.shift
+	   || ds_fog_pending.offset != ds_fog_applied.offset) {
+		glFogShift(ds_fog_pending.shift);
+		glFogOffset(ds_fog_pending.offset);
+	}
+	if(ds_fog_pending.r != ds_fog_applied.r
+	   || ds_fog_pending.g != ds_fog_applied.g
+	   || ds_fog_pending.b != ds_fog_applied.b)
+		glFogColor(ds_fog_pending.r, ds_fog_pending.g, ds_fog_pending.b, 31);
+	ds_fog_applied = ds_fog_pending;
+}
+
 void gfx_fog_color(uint8_t r, uint8_t g, uint8_t b) {
-	glFogColor(r >> 3, g >> 3, b >> 3, 31);
+	ds_fog_pending.r = r >> 3;
+	ds_fog_pending.g = g >> 3;
+	ds_fog_pending.b = b >> 3;
 }
 
 /* Depth buffer value (0..0x7FFF) of a point at eye distance d. */
@@ -756,10 +927,8 @@ void gfx_fog_pos(float dx, float dz, float distance) {
 	while(shift > 0 && (0x400 >> shift) * 32 < range)
 		shift--;
 
-	glFogShift(shift);
-	glFogOffset(start);
-	for(int k = 0; k < 32; k++)
-		glFogDensity(k, k * 127 / 31);
+	ds_fog_pending.shift = shift;
+	ds_fog_pending.offset = start;
 }
 
 void gfx_fog(bool enable) {
@@ -779,6 +948,8 @@ void gfx_alpha_test(bool enable) {
 void gfx_write_buffers(bool color, bool depth, bool depth_test) {
 	(void)color;
 	(void)depth;
+	if(!depth_test)
+		ds_gui_depth_layer = -1; /* ends a run of depth tested GUI draws */
 	ds_depth_test = depth_test;
 }
 
