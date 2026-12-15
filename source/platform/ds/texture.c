@@ -264,15 +264,16 @@ static void ds_tex_stream(struct tex_gfx* tex, size_t index) {
 	tex->ds_texels = NULL;
 }
 
-/* Textures needed nearly all the time keep their RAM copy: re-reading one
- * from the SD card after a VRAM eviction needs a temporary buffer of up to
- * 128 KiB and the card. When that failed (low or fragmented heap, card busy
- * with the world) the texture stayed missing and was only retried 30 frames
- * later: the inventory turned white, the loading screen lost its font and
- * background. Re-uploading from RAM cannot fail. ~0.5 MiB. */
+/* Textures that are not drawn every frame but are needed at once when they
+ * are (the inventory screens, the hotbar) keep their RAM copy: re-reading
+ * one from the SD card after a VRAM eviction needs a temporary buffer and
+ * the card. When that failed (low or fragmented heap, card busy with the
+ * world) the texture stayed missing and was only retried 30 frames later:
+ * the inventory turned white. Re-uploading from RAM cannot fail. The block
+ * atlas and the font are drawn every frame in game and therefore never
+ * evicted there; keeping them as well cost 160 KiB of the scarce heap. */
 static bool ds_tex_keep_in_ram(const struct tex_gfx* tex) {
-	return tex == &texture_terrain || tex == &texture_items
-		|| tex == &texture_font || tex == &texture_gui2
+	return tex == &texture_items || tex == &texture_gui2
 		|| tex == &texture_gui_inventory
 		|| tex == &texture_gui_creative_inventory
 		|| tex == &texture_gui_crafting || tex == &texture_gui_chest

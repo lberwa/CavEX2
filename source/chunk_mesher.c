@@ -56,6 +56,8 @@ static void _mdbg(const char* fmt, ...) {
 #include "platform/thread.h"
 #include "stack.h"
 #include "world.h"
+#include "block/face_occlusion.h"
+#include "graphics/render_block.h"
 
 #define BLK_INDEX(x, y, z)                                                     \
 	((x) + ((z) + (y) * (CHUNK_SIZE + 2)) * (CHUNK_SIZE + 2))
@@ -239,6 +241,50 @@ static void chunk_mesher_light_pass_init(void) {
 			|| (blocks[k]->can_see_through && !blocks[k]->ignore_lighting);
 }
 
+/* 1 for a plain full cube: opaque, drawn by render_block_full only, and its
+ * side mask is full on every side for every metadata value (glass and ice
+ * are full only against their own kind, liquids depend on the metadata, a
+ * spawner is empty: all excluded). Such a block between six such blocks
+ * has no visible face; chunk_mesher_rebuild skips it without building the
+ * neighbour infos and the twelve side mask calls. Filled by the mesher
+ * thread; a type is probed again when its registry entry changes. */
+static uint8_t chunk_mesher_full_cube[256];
+static const struct block* chunk_mesher_full_cube_src[256];
+
+static bool chunk_mesher_probe_full_cube(int type) {
+	const struct block* b = blocks[type];
+	if(!b || b->transparent || b->renderBlock != render_block_full
+	   || b->renderBlockAlways || b->renderBlockAlwaysTransparent
+	   || b->double_sided || !b->getSideMask)
+		return false;
+
+	/* a different full cube as neighbour: catches "full only against my
+	 * own kind" */
+	struct block_data other
+		= {.type = (type == BLOCK_STONE) ? BLOCK_DIRT : BLOCK_STONE};
+	struct block_info other_info = {.block = &other};
+	for(int meta = 0; meta < 16; meta++) {
+		struct block_data self = {.type = (uint8_t)type, .metadata = meta,
+								  .sky_light = 15};
+		struct block_info self_info = {.block = &self};
+		for(int k = 0; k < SIDE_MAX; k++) {
+			if(b->getSideMask(&self_info, (enum side)k, &other_info)
+			   != face_occlusion_full())
+				return false;
+		}
+	}
+	return true;
+}
+
+static void chunk_mesher_full_cube_refresh(void) {
+	for(int k = 0; k < 256; k++) {
+		if(chunk_mesher_full_cube_src[k] != blocks[k]) {
+			chunk_mesher_full_cube_src[k] = blocks[k];
+			chunk_mesher_full_cube[k] = chunk_mesher_probe_full_cube(k);
+		}
+	}
+}
+
 /* Average light of the (up to) four blocks around a vertex, darkened by the
  * number of blocks that let no light through (ambient occlusion). */
 static inline uint8_t chunk_mesher_vertex_avg(struct block_data a,
@@ -318,10 +364,27 @@ static void chunk_mesher_rebuild(struct block_data* bd, w_coord_t cx,
 	for(int k = 0; k < 13; k++)
 		vertices[k] = 0;
 
+	chunk_mesher_full_cube_refresh();
+	const uint8_t* full = chunk_mesher_full_cube;
+
 	for(c_coord_t y = 0; y < CHUNK_SIZE; y++) {
 		for(c_coord_t z = 0; z < CHUNK_SIZE; z++) {
 			for(c_coord_t x = 0; x < CHUNK_SIZE; x++) {
 				struct block_data local = BLK_DATA(bd, x, y, z);
+
+				/* Full cube enclosed by full cubes: every face is hidden and
+				 * nothing else is drawn for it (the slow path below would
+				 * find exactly that). Most blocks below the surface. */
+				if(full[local.type]) {
+					int ix = (int)x, iy = (int)y, iz = (int)z;
+					if(full[BLK_DATA(bd, ix - 1, iy, iz).type]
+					   && full[BLK_DATA(bd, ix + 1, iy, iz).type]
+					   && full[BLK_DATA(bd, ix, iy - 1, iz).type]
+					   && full[BLK_DATA(bd, ix, iy + 1, iz).type]
+					   && full[BLK_DATA(bd, ix, iy, iz - 1).type]
+					   && full[BLK_DATA(bd, ix, iy, iz + 1).type])
+						continue;
+				}
 
 					if(blocks[local.type]) {
 						struct block_data neighbours[6];
