@@ -32,6 +32,7 @@
 #include "../game/game_state.h"
 #include "../graphics/gui_util.h"
 #include "../graphics/font_fallback.h"
+#include "../graphics/texture_atlas.h"
 #include "../lodepng/lodepng.h"
 #include "texture.h"
 #include "gfx.h"

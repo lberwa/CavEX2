@@ -349,6 +349,12 @@ static void ds_apply_texture(void) {
 	tex_ds_bind((ds_texture_enabled && ds_bound_tex) ? ds_bound_tex : NULL);
 }
 
+/* A display list with block tiles left the last tile's texture and the tile
+ * palette set; restore the bound texture for what comes next. */
+void gfx_ds_rebind_texture(void) {
+	ds_apply_texture();
+}
+
 /* 16.16 factor converting a caller texcoord into t16 (texels * 16). */
 static int32_t ds_texcoord_factor(bool horizontal) {
 	int size = 0;

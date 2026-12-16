@@ -50,6 +50,15 @@ CFLAGS		:=	-g -Wall -Wextra -Wno-unused-parameter -Ofast -fno-finite-math-only \
 ifneq ($(AUTOTEST),)
 CFLAGS		+=	-DCAVEX_DS_AUTOTEST=$(AUTOTEST)
 endif
+# Test builds: NO_TILES=1 draws chunks from the block atlas (no tiles, no
+# face merging), NO_MERGE=1 keeps the tiles but does not merge faces
+ifeq ($(NO_TILES),1)
+CFLAGS		+=	-DCAVEX_DS_NO_TILES
+endif
+ifeq ($(NO_MERGE),1)
+CFLAGS		+=	-DCAVEX_DS_NO_MERGE
+endif
+
 CFLAGS		+=	$(INCLUDE)
 CXXFLAGS	:=	$(filter-out -std=gnu99,$(CFLAGS)) -fno-rtti -fno-exceptions
 ASFLAGS		:=	-g $(ARCH)

@@ -74,6 +74,16 @@ struct tex_gfx {
  * uploading it from its RAM copy first if needed (platform/ds/texture.c). */
 void tex_ds_bind(struct tex_gfx* tex);
 void tex_ds_next_frame(void);
+/* Block tiles (platform/ds/texture.c): every tile of the block atlas is also
+ * a texture of its own that repeats, so a quad can span several blocks.
+ * tex_ds_block_tile: texture parameter (TEXIMAGE_PARAM) of the tile at an
+ * atlas pixel position and the atlas position of its top left texel; false
+ * if there are no tiles or the position is outside of them.
+ * tex_ds_tiles_palette: the palette base (PLTT_BASE) all tiles share. */
+bool tex_ds_tiles_ready(void);
+bool tex_ds_block_tile(uint16_t atlas_x, uint16_t atlas_y, uint32_t* param,
+					   uint16_t* origin_x, uint16_t* origin_y);
+uint32_t tex_ds_tiles_palette(void);
 #endif
 
 extern struct tex_gfx texture_fog;

@@ -46,6 +46,10 @@ struct displaylist {
 	uint32_t* ds_patch;
 	size_t ds_patch_count, ds_patch_capacity;
 	size_t ds_vertices;    /* vertices in ds_cmds */
+	/* set by the chunk mesher: block atlas quads that use the block tiles
+	 * (repeating textures, see ds/displaylist.c) */
+	bool ds_tiled;
+	bool ds_tiles_used;    /* ds_cmds switch the texture (tile params) */
 #endif
 };
 

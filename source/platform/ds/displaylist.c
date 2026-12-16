@@ -52,6 +52,10 @@ uint32_t gfx_ds_light_stamp(void);
 const uint16_t* gfx_ds_light_table(void);
 bool gfx_ds_list_texcoord_factors(int32_t* fs, int32_t* ft);
 void gfx_ds_call_list(const uint32_t* list, size_t vertex_count);
+void gfx_ds_rebind_texture(void);
+bool tex_ds_block_tile(uint16_t atlas_x, uint16_t atlas_y, uint32_t* param,
+					   uint16_t* origin_x, uint16_t* origin_y);
+uint32_t tex_ds_tiles_palette(void);
 
 static void ds_free_commands(struct displaylist* l);
 
@@ -181,6 +185,22 @@ static void ds_free_commands(struct displaylist* l) {
 	l->ds_valid = false;
 }
 
+/* Tile of a quad from its smallest atlas coordinates (see tex_ds_block_tile). */
+static bool ds_quad_tile(const uint8_t* v, uint32_t* param, uint16_t* ox,
+						 uint16_t* oy) {
+	uint16_t s_min = 0xFFFF, t_min = 0xFFFF;
+	for(int k = 0; k < 4; k++) {
+		uint16_t s, t;
+		memcpy(&s, v + k * DISPLAYLIST_VERTEX_SIZE + 7, 2);
+		memcpy(&t, v + k * DISPLAYLIST_VERTEX_SIZE + 9, 2);
+		if(s < s_min)
+			s_min = s;
+		if(t < t_min)
+			t_min = t;
+	}
+	return tex_ds_block_tile(s_min, t_min, param, ox, oy);
+}
+
 /* Converts the recorded vertices into a command list. On success the
  * recorded vertices are freed. */
 static void ds_build_commands(struct displaylist* l, int32_t fs, int32_t ft,
@@ -194,11 +214,50 @@ static void ds_build_commands(struct displaylist* l, int32_t fs, int32_t ft,
 	l->ds_valid = false;
 	l->ds_patch_count = 0;
 
+	/* Block tiles: each quad samples its own repeating 16x16 tile, texture
+	 * coordinates relative to the tile. Only if every quad of the list has
+	 * a tile; a list is never mixed with the atlas. */
+	bool tiled = l->ds_tiled;
+	for(size_t q = 0; tiled && q + 3 < vertex_count; q += 4) {
+		uint32_t param;
+		uint16_t ox, oy;
+		tiled = ds_quad_tile(data + q * DISPLAYLIST_VERTEX_SIZE, &param, &ox,
+							 &oy);
+	}
+	uint32_t last_param = 0;
+	if(tiled)
+		ds_packer_cmd(&p, FIFO_PAL_FORMAT, tex_ds_tiles_palette(), 0, 1, -1);
+
 	ds_packer_cmd(&p, FIFO_BEGIN, GL_QUADS, 0, 1, -1);
 
 	for(size_t q = 0; q + 3 < vertex_count; q += 4) {
 		const uint8_t* v = data + q * DISPLAYLIST_VERTEX_SIZE;
 		int16_t ts[4], tt[4];
+
+		if(tiled) {
+			uint32_t param;
+			uint16_t ox, oy;
+			ds_quad_tile(v, &param, &ox, &oy);
+			if(param != last_param) {
+				/* the DSi applies a new texture parameter only to polygons
+				 * started by a following BEGIN_VTXS (melonDS applies it at
+				 * once): without it every quad of the list used the first
+				 * quad's tile */
+				ds_packer_cmd(&p, FIFO_TEX_FORMAT, param, 0, 1, -1);
+				ds_packer_cmd(&p, FIFO_BEGIN, GL_QUADS, 0, 1, -1);
+				last_param = param;
+			}
+			/* tile texels, 12.4 fixed point; no inset needed, a coordinate
+			 * past the edge repeats into the same tile */
+			for(int k = 0; k < 4; k++) {
+				uint16_t s, t;
+				memcpy(&s, v + k * DISPLAYLIST_VERTEX_SIZE + 7, 2);
+				memcpy(&t, v + k * DISPLAYLIST_VERTEX_SIZE + 9, 2);
+				ts[k] = (int16_t)((s - ox) * 16);
+				tt[k] = (int16_t)((t - oy) * 16);
+			}
+			goto emit;
+		}
 
 		for(int k = 0; k < 4; k++) {
 			uint16_t s, t;
@@ -234,6 +293,7 @@ static void ds_build_commands(struct displaylist* l, int32_t fs, int32_t ft,
 			}
 		}
 
+	emit:
 		for(int k = 0; k < 4; k++) {
 			const uint8_t* d = v + k * DISPLAYLIST_VERTEX_SIZE;
 			uint16_t x, y, z;
@@ -279,6 +339,7 @@ static void ds_build_commands(struct displaylist* l, int32_t fs, int32_t ft,
 	DC_FlushRange(l->ds_cmds, p.words * sizeof(uint32_t));
 
 	l->ds_valid = true;
+	l->ds_tiles_used = tiled;
 	l->ds_light = light_stamp;
 	l->ds_fs = fs;
 	l->ds_ft = ft;
@@ -321,6 +382,8 @@ void displaylist_init(struct displaylist* l, size_t vertices,
 	l->ds_vertices = 0;
 	l->ds_valid = false;
 	l->ds_no_mem = false;
+	l->ds_tiled = false;
+	l->ds_tiles_used = false;
 }
 
 void displaylist_destroy(struct displaylist* l) {
@@ -424,6 +487,8 @@ void displaylist_render(struct displaylist* l) {
 			gfx_ds_prof_build += tickGetCount() - t0;
 		}
 		gfx_ds_call_list(l->ds_cmds, l->ds_vertices);
+		if(l->ds_tiles_used)
+			gfx_ds_rebind_texture();
 		return;
 	}
 
@@ -438,6 +503,8 @@ void displaylist_render(struct displaylist* l) {
 		gfx_ds_prof_build += tickGetCount() - t0;
 		if(l->ds_valid) {
 			gfx_ds_call_list(l->ds_cmds, l->ds_vertices);
+			if(l->ds_tiles_used)
+				gfx_ds_rebind_texture();
 			return;
 		}
 	}

@@ -48,6 +48,7 @@ static void _mdbg(const char* fmt, ...) {
 #include <malloc.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdint.h>
 
 #include "chunk_mesher.h"
@@ -58,6 +59,7 @@ static void _mdbg(const char* fmt, ...) {
 #include "world.h"
 #include "block/face_occlusion.h"
 #include "graphics/render_block.h"
+#include "platform/texture.h"
 
 #define BLK_INDEX(x, y, z)                                                     \
 	((x) + ((z) + (y) * (CHUNK_SIZE + 2)) * (CHUNK_SIZE + 2))
@@ -351,6 +353,242 @@ static void chunk_mesher_vertex_light(struct block_data* bd,
 	}
 }
 
+#ifdef PLATFORM_DS
+/* Face merging (greedy meshing) for the DS, see chunk_mesher_rebuild. Faces
+ * are addressed in their plane: p = the coordinate across the face, u = the
+ * direction the inner loops visit first, v = the rows. Top/bottom: p = y,
+ * u = x, v = z. Front/back: p = z, u = x, v = y. Left/right: p = x, u = z,
+ * v = y. */
+/* Face merging on the DS, T-junction free. The DS snaps every vertex to
+ * whole pixels: a corner of one quad lying on the edge of a larger quad
+ * (T-junction) opens cracks of up to a pixel that the sky shows through.
+ * Free greedy rectangles did that all over the place.
+ *
+ * Each plane of faces is cut into a fixed grid of 4x4 cells. A cell whose
+ * 16 faces all look the same becomes one quad; all other faces stay single
+ * quads. An edge of a merged cell is kept whole only where nothing else can
+ * have a corner on it: the cell on the other side is merged as well (it
+ * then shares exactly this edge) and only air lies in front of the faces
+ * along it. Otherwise the edge gets a corner at every block, matching the
+ * single faces or walls next to it, and the cell is drawn as a fan around
+ * its middle. Edges on the chunk border are always split. */
+#define CM_CELL 4
+#define CM_CELLS (CHUNK_SIZE / CM_CELL)
+#define CM_LOOKS 255
+
+struct cm_look {
+	uint16_t tex;
+	uint8_t luminance, light;
+};
+
+/* only the mesher thread meshes; look of each mergeable face, 0: none */
+static uint8_t cm_face_look[SIDE_MAX][CHUNK_SIZE][CHUNK_SIZE][CHUNK_SIZE];
+static struct cm_look cm_looks[CM_LOOKS + 1];
+static int cm_look_count, cm_look_last;
+static bool cm_any[SIDE_MAX][CHUNK_SIZE];
+
+/* First of the four vertex light entries of a side (render_block_side_adv). */
+static const uint8_t cm_light_index[SIDE_MAX] = {
+	[SIDE_BOTTOM] = 0, [SIDE_TOP] = 4,  [SIDE_LEFT] = 8,
+	[SIDE_RIGHT] = 12, [SIDE_FRONT] = 16, [SIDE_BACK] = 20,
+};
+
+/* chunk position of the face at (p, u, v) of side s */
+static void cm_block(enum side s, int p, int u, int v, int* x, int* y,
+					 int* z) {
+	switch(s) {
+		case SIDE_TOP:
+		case SIDE_BOTTOM: *x = u; *y = p; *z = v; break;
+		case SIDE_FRONT:
+		case SIDE_BACK: *x = u; *y = v; *z = p; break;
+		default: *x = p; *y = v; *z = u; break;
+	}
+}
+
+static void cm_single(struct displaylist* d, enum side s, int p, int u, int v,
+					  const struct cm_look* look) {
+	uint8_t light[24];
+	memset(light, look->light, sizeof(light));
+	int x, y, z;
+	cm_block(s, p, u, v, &x, &y, &z);
+	render_block_full_rect(d + s, x, y, z, s, 1, 1, look->tex, look->luminance,
+						   light);
+}
+
+/* Records one mergeable face; returns the vertices written right away. */
+static size_t cm_face(struct displaylist* d, enum side s, int p, int u, int v,
+					  uint16_t tex, uint8_t luminance, uint8_t light) {
+	struct cm_look look = {.tex = tex, .luminance = luminance, .light = light};
+	int id = 0;
+	if(cm_look_last && cm_looks[cm_look_last].tex == tex
+	   && cm_looks[cm_look_last].luminance == luminance
+	   && cm_looks[cm_look_last].light == light) {
+		id = cm_look_last;
+	} else {
+		for(int k = 1; k <= cm_look_count; k++) {
+			if(cm_looks[k].tex == tex && cm_looks[k].luminance == luminance
+			   && cm_looks[k].light == light) {
+				id = k;
+				break;
+			}
+		}
+		if(!id) {
+			if(cm_look_count >= CM_LOOKS) {
+				cm_single(d, s, p, u, v, &look);
+				return 4;
+			}
+			id = ++cm_look_count;
+			cm_looks[id] = look;
+		}
+		cm_look_last = id;
+	}
+	cm_face_look[s][p][v][u] = (uint8_t)id;
+	cm_any[s][p] = true;
+	return 0;
+}
+
+static void cm_reset(void) {
+	memset(cm_face_look, 0, sizeof(cm_face_look));
+	memset(cm_any, 0, sizeof(cm_any));
+	cm_look_count = 0;
+	cm_look_last = 0;
+}
+
+/* look of a cell if all its faces share it, else 0 */
+static int cm_cell_look(enum side s, int p, int cu, int cv) {
+	int id = cm_face_look[s][p][cv * CM_CELL][cu * CM_CELL];
+	if(!id)
+		return 0;
+	for(int v = 0; v < CM_CELL; v++) {
+		for(int u = 0; u < CM_CELL; u++) {
+			if(cm_face_look[s][p][cv * CM_CELL + v][cu * CM_CELL + u] != id)
+				return 0;
+		}
+	}
+	return id;
+}
+
+static bool cm_air_in_front(struct block_data* bd, enum side s, int p, int u,
+							int v) {
+	int x, y, z, ox, oy, oz;
+	cm_block(s, p, u, v, &x, &y, &z);
+	blocks_side_offset(s, &ox, &oy, &oz);
+	return !blocks[BLK_DATA(bd, x + ox, y + oy, z + oz).type];
+}
+
+/* Whether edge e (0: u-, 1: u+, 2: v-, 3: v+) of a merged cell can stay
+ * whole; symmetric, the merged cell behind it decides the same. */
+static bool cm_edge_whole(struct block_data* bd, enum side s, int p,
+						  const uint8_t cells[CM_CELLS][CM_CELLS], int cu,
+						  int cv, int e) {
+	static const int du[4] = {-1, 1, 0, 0}, dv[4] = {0, 0, -1, 1};
+	int nu = cu + du[e], nv = cv + dv[e];
+	if(nu < 0 || nu >= CM_CELLS || nv < 0 || nv >= CM_CELLS || !cells[nv][nu])
+		return false;
+	for(int k = 0; k < CM_CELL; k++) {
+		int u, v; /* our face along the edge */
+		switch(e) {
+			case 0: u = cu * CM_CELL; v = cv * CM_CELL + k; break;
+			case 1: u = cu * CM_CELL + CM_CELL - 1; v = cv * CM_CELL + k; break;
+			case 2: u = cu * CM_CELL + k; v = cv * CM_CELL; break;
+			default: u = cu * CM_CELL + k; v = cv * CM_CELL + CM_CELL - 1; break;
+		}
+		if(!cm_air_in_front(bd, s, p, u, v)
+		   || !cm_air_in_front(bd, s, p, u + du[e], v + dv[e]))
+			return false;
+	}
+	return true;
+}
+
+/* Emits a merged cell; returns the vertices written. */
+static size_t cm_cell(struct displaylist* d, enum side s, int p, int cu,
+					  int cv, const bool whole[4], const struct cm_look* look) {
+	/* corners counterclockwise in (u, v), 1/16 blocks */
+	int16_t ring[4 * CM_CELL][2];
+	int n = 0;
+	const int16_t u0 = cu * CM_CELL * 16, v0 = cv * CM_CELL * 16;
+	const int16_t len = CM_CELL * 16;
+	/* along v- (u rising), u+ (v rising), v+ (u falling), u- (v falling) */
+	static const int order[4] = {2, 1, 3, 0};
+	for(int side_k = 0; side_k < 4; side_k++) {
+		int e = order[side_k];
+		int steps = whole[e] ? 1 : CM_CELL;
+		for(int k = 0; k < steps; k++) {
+			int16_t a = (int16_t)(k * len / steps);
+			int16_t* q = ring[n++];
+			switch(e) {
+				case 2: q[0] = u0 + a; q[1] = v0; break;
+				case 1: q[0] = u0 + len; q[1] = v0 + a; break;
+				case 3: q[0] = u0 + len - a; q[1] = v0 + len; break;
+				default: q[0] = u0; q[1] = v0 + len - a; break;
+			}
+		}
+	}
+
+	if(n == 4) {
+		render_block_full_poly(d + s, s, p, (const int16_t(*)[2])ring,
+							   look->tex, look->luminance, look->light);
+		return 4;
+	}
+
+	/* fan of quads around the middle, each taking two boundary steps */
+	size_t vertices = 0;
+	for(int k = 0; k < n; k += 2) {
+		int16_t quad[4][2] = {
+			{u0 + len / 2, v0 + len / 2},
+			{ring[k][0], ring[k][1]},
+			{ring[(k + 1) % n][0], ring[(k + 1) % n][1]},
+			{ring[(k + 2) % n][0], ring[(k + 2) % n][1]},
+		};
+		if(k + 1 == n) { /* odd count: a triangle, last corner repeated */
+			quad[2][0] = quad[3][0] = ring[0][0];
+			quad[2][1] = quad[3][1] = ring[0][1];
+		}
+		render_block_full_poly(d + s, s, p, (const int16_t(*)[2])quad,
+							   look->tex, look->luminance, look->light);
+		vertices += 4;
+	}
+	return vertices;
+}
+
+/* Emits all recorded faces; adds the vertices per side. */
+static void cm_finish(struct displaylist* d, struct block_data* bd,
+					  size_t* vertices) {
+	for(int s = 0; s < SIDE_MAX; s++) {
+		for(int p = 0; p < CHUNK_SIZE; p++) {
+			if(!cm_any[s][p])
+				continue;
+			uint8_t cells[CM_CELLS][CM_CELLS];
+			for(int cv = 0; cv < CM_CELLS; cv++)
+				for(int cu = 0; cu < CM_CELLS; cu++)
+					cells[cv][cu] = (uint8_t)cm_cell_look(s, p, cu, cv);
+
+			for(int cv = 0; cv < CM_CELLS; cv++) {
+				for(int cu = 0; cu < CM_CELLS; cu++) {
+					if(cells[cv][cu]) {
+						bool whole[4];
+						for(int e = 0; e < 4; e++)
+							whole[e] = cm_edge_whole(bd, s, p, cells, cu, cv, e);
+						vertices[s] += cm_cell(d, s, p, cu, cv, whole,
+											   cm_looks + cells[cv][cu]);
+						continue;
+					}
+					for(int v = cv * CM_CELL; v < (cv + 1) * CM_CELL; v++) {
+						for(int u = cu * CM_CELL; u < (cu + 1) * CM_CELL; u++) {
+							int id = cm_face_look[s][p][v][u];
+							if(id) {
+								cm_single(d, s, p, u, v, cm_looks + id);
+								vertices[s] += 4;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+#endif
+
 static void chunk_mesher_rebuild(struct block_data* bd, w_coord_t cx,
 								 w_coord_t cy, w_coord_t cz,
 								 struct displaylist* d, bool count_only,
@@ -366,6 +604,21 @@ static void chunk_mesher_rebuild(struct block_data* bd, w_coord_t cx,
 
 	chunk_mesher_full_cube_refresh();
 	const uint8_t* full = chunk_mesher_full_cube;
+
+#ifdef PLATFORM_DS
+	/* Face merging: equal visible faces of full cubes become one quad per
+	 * rectangle (see cm_face). Needs the repeating block tiles of the DS,
+	 * with the atlas a larger quad would run into the neighbour textures.
+	 * Only faces with the same light at all four corners merge, the vertex
+	 * light would otherwise be interpolated over the whole rectangle. */
+#ifdef CAVEX_DS_NO_MERGE
+	const bool merge = false;
+#else
+	const bool merge = !count_only && tex_ds_tiles_ready();
+#endif
+	if(merge)
+		cm_reset();
+#endif
 
 	for(c_coord_t y = 0; y < CHUNK_SIZE; y++) {
 		for(c_coord_t z = 0; z < CHUNK_SIZE; z++) {
@@ -577,6 +830,28 @@ static void chunk_mesher_rebuild(struct block_data* bd, w_coord_t cx,
 							}
 						}
 
+#ifdef PLATFORM_DS
+						int light_at = cm_light_index[k];
+						if(merge && face_visible && full[local.type]
+						   && vertex_light[light_at] == vertex_light[light_at + 1]
+						   && vertex_light[light_at] == vertex_light[light_at + 2]
+						   && vertex_light[light_at] == vertex_light[light_at + 3]) {
+							int p, u, v;
+							switch(s) {
+								case SIDE_TOP:
+								case SIDE_BOTTOM: p = y; u = x; v = z; break;
+								case SIDE_FRONT:
+								case SIDE_BACK: p = z; u = x; v = y; break;
+								default: p = x; u = z; v = y; break;
+							}
+							vertices[k] += cm_face(
+								d, s, p, u, v,
+								blocks[local.type]->getTextureIndex(&local_info,
+																	s),
+								blocks[local.type]->luminance,
+								vertex_light[light_at]);
+						} else
+#endif
 						if(face_visible)
 							vertices[dp_index]
 								+= blocks[local.type]->renderBlock(
@@ -616,6 +891,11 @@ static void chunk_mesher_rebuild(struct block_data* bd, w_coord_t cx,
 			}
 		}
 
+#ifdef PLATFORM_DS
+	if(merge)
+		cm_finish(d, bd, vertices);
+#endif
+
 	/* light_data zeigt auf light_data_buf (statisch) — kein free nötig. */
 }
 
@@ -628,6 +908,10 @@ static void chunk_mesher_build(struct chunk_mesher_rpc* req) {
 		displaylist_init(req->result.mesh + k, 64, 3 * 2 + 2 * 2 + 1);
 #else
 		displaylist_init(req->result.mesh + k, 64, 3 * 2 + 2 * 2 + 1);
+#endif
+#ifdef PLATFORM_DS
+		/* opaque sides: block atlas only, drawn with the repeating tiles */
+		req->result.mesh[k].ds_tiled = k < 6;
 #endif
 	}
 

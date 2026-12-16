@@ -552,12 +552,124 @@ static uint8_t* ds_tex_lookup_copy(const uint8_t* img, size_t width,
 	return out;
 }
 
+/* --- block tiles ----------------------------------------------------------
+ * The block atlas packs its 16x16 tiles side by side; a quad longer than one
+ * block would run into the neighbour tiles. All tiles are therefore also
+ * stored as direct 16 bit textures, one after the other (512 bytes each).
+ * TEXIMAGE_PARAM may point anywhere into texture VRAM: with the address of
+ * one tile, size 16x16 and repeat on, every tile is a repeating texture of
+ * its own. Chunk display lists switch between them per quad (see
+ * ds/displaylist.c), and the chunk mesher merges faces into rectangles.
+ * Direct, not 4x4 compressed: compressed tiles 64 bytes apart inside one
+ * texture rendered with wrong colors on the DSi (melonDS showed them
+ * right). Built from the full size atlas, never evicted (the parameters
+ * are baked into the display lists); they take 128 KiB of the otherwise
+ * unused slot 2. */
+#define DS_TILE_SIZE 16
+#define DS_TILE_MAX 256
+#define DS_TILE_BYTES (DS_TILE_SIZE * DS_TILE_SIZE * 2)
+static uint32_t ds_tiles_vram;
+static struct ds_arena* ds_tiles_arena;
+static int ds_tile_count; /* 0: no tiles */
+static uint16_t ds_tile_columns, ds_tile_stride, ds_tile_padding;
+
+static void ds_tiles_free(void) {
+	if(!ds_tile_count)
+		return;
+	ds_arena_free(ds_tiles_arena, ds_tiles_vram);
+	ds_tile_count = 0;
+}
+
+static void ds_tiles_build(const uint8_t* rgba, size_t width, size_t height,
+						   enum tex_format type) {
+	ds_tiles_free();
+#ifdef CAVEX_DS_NO_TILES
+	return;
+#endif
+
+	uint16_t stride = tex_atlas_stride();
+	uint16_t padding = tex_atlas_padding();
+	uint16_t columns = tex_atlas_columns();
+	if(stride < DS_TILE_SIZE || columns == 0 || height <= padding)
+		return;
+	int count = columns * (int)((height - padding) / stride);
+	if(count <= 0 || count > DS_TILE_MAX)
+		return; /* all or none: a list with a missing tile falls back */
+
+	size_t bytes = (size_t)DS_TILE_BYTES * count;
+	uint32_t off;
+	struct ds_arena* arena = &ds_arena_comp[1];
+	if(!ds_arena_alloc(arena, bytes, &off)) {
+		arena = &ds_arena_direct;
+		if(!ds_arena_alloc(arena, bytes, &off))
+			return;
+	}
+
+	uint16_t* texels = malloc(DS_TILE_BYTES);
+	if(!texels) {
+		ds_arena_free(arena, off);
+		return;
+	}
+	for(int tile = 0; tile < count; tile++) {
+		size_t ox = (size_t)(tile % columns) * stride + padding;
+		size_t oy = (size_t)(tile / columns) * stride + padding;
+		for(int y = 0; y < DS_TILE_SIZE; y++) {
+			for(int x = 0; x < DS_TILE_SIZE; x++) {
+				size_t sx = ox + x, sy = oy + y;
+				texels[y * DS_TILE_SIZE + x]
+					= (sx < width && sy < height) ?
+					ds_tex_texel(rgba + (sx + sy * width) * 4, type) :
+					0;
+			}
+		}
+		ds_vram_write(off + (uint32_t)tile * DS_TILE_BYTES, texels,
+					  DS_TILE_BYTES);
+	}
+	free(texels);
+
+	ds_tiles_vram = off;
+	ds_tiles_arena = arena;
+	ds_tile_columns = columns;
+	ds_tile_stride = stride;
+	ds_tile_padding = padding;
+	ds_tile_count = count;
+}
+
+bool tex_ds_tiles_ready(void) {
+	return ds_tile_count > 0;
+}
+
+uint32_t tex_ds_tiles_palette(void) {
+	return 0; /* direct textures, no palette */
+}
+
+bool tex_ds_block_tile(uint16_t atlas_x, uint16_t atlas_y, uint32_t* param,
+					   uint16_t* origin_x, uint16_t* origin_y) {
+	if(!ds_tile_count || atlas_x < ds_tile_padding
+	   || atlas_y < ds_tile_padding)
+		return false;
+	int col = (atlas_x - ds_tile_padding) / ds_tile_stride;
+	int row = (atlas_y - ds_tile_padding) / ds_tile_stride;
+	int tile = row * ds_tile_columns + col;
+	if(col >= ds_tile_columns || tile >= ds_tile_count)
+		return false;
+	uint32_t addr = ds_tiles_vram + (uint32_t)tile * DS_TILE_BYTES;
+	*param = ((addr >> 3) & 0xFFFF) | BIT(16) | BIT(17)
+		| ((uint32_t)TEXTURE_SIZE_16 << 20) | ((uint32_t)TEXTURE_SIZE_16 << 23)
+		| ((uint32_t)GL_RGBA << 26);
+	*origin_x = (uint16_t)(col * ds_tile_stride + ds_tile_padding);
+	*origin_y = (uint16_t)(row * ds_tile_stride + ds_tile_padding);
+	return true;
+}
+
 void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 				  enum tex_format type, bool linear) {
 	assert(tex && img && width > 0 && height > 0);
 	(void)linear;
 
 	const uint8_t* rgba = img;
+	if(tex == &texture_terrain)
+		ds_tiles_build(rgba, width, height, type);
 	int max = DS_TEX_MAX_DEFAULT;
 	if(type == TEX_FMT_RGB16)
 		max = DS_TEX_MAX_BG;
