@@ -59,6 +59,32 @@ static bool quick_preset_active[4];
 static bool quick_preset_save[4];
 static unsigned quick_preset_row[4];
 
+/* Switches the hotbar from slot to next_slot (held item animation, digging
+ * restart, server notification). */
+static void ingame_select_hotbar(size_t slot, size_t next_slot,
+								 bool old_item_exists) {
+	inventory_set_hotbar(
+		windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
+	bool new_item_exists = inventory_get_hotbar_item(
+		windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
+
+	if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
+		   >= 0.15F
+	   && (old_item_exists || new_item_exists)) {
+		gstate.held_item_animation.switch_item.start = time_get();
+		gstate.held_item_animation.switch_item.old_slot = slot;
+	}
+
+	if(gstate.digging.active)
+		gstate.digging.start = time_get();
+
+	svin_rpc_try_send(&(struct server_rpc) {
+		RPC_PLAYER_ID(gstate_active_player())
+		.type = SRPC_HOTBAR_SLOT,
+		.payload.hotbar_slot.slot = next_slot,
+	});
+}
+
 static void quick_preset_begin(int player, bool save) {
 	if(player < 0 || player >= 4)
 		return;
@@ -125,7 +151,36 @@ static bool digging_partner(struct block_data block, w_coord_t x, w_coord_t y,
 	return false;
 }
 
+static void screen_ingame_render3D_scene(struct screen* s, mat4 view);
+
 void screen_ingame_render3D(struct screen* s, mat4 view) {
+	screen_ingame_render3D_scene(s, view);
+#ifdef PLATFORM_DS
+	/* The crosshair belongs to the top screen with the world (render2D goes
+	 * to the bottom one), not to the inventories reusing this function. The
+	 * 1 texel wide lines of the crosshair texture get lost when gui_2.png is
+	 * scaled down, and the DS cannot invert the colours behind it: a
+	 * translucent white plus from two bars, one screen pixel (two GUI units)
+	 * thick. */
+	if(gstate.current_screen == &screen_ingame) {
+		int len = 10 * GFX_GUI_SCALE;
+		int thick = 2;
+		int mx = gfx_width() / 2;
+		int my = gfx_height() / 2;
+		gfx_mode_gui();
+		gfx_blending(MODE_BLEND);
+		gfx_texture(false);
+		gutil_texquad_col(mx - len / 2, my - thick / 2, 0, 0, 0, 0, len, thick,
+						  255, 255, 255, 200);
+		gutil_texquad_col(mx - thick / 2, my - len / 2, 0, 0, 0, 0, thick, len,
+						  255, 255, 255, 200);
+		gfx_texture(true);
+		gfx_blending(MODE_OFF);
+	}
+#endif
+}
+
+static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 	if(!active_inventory_window())
 		return;
 	
@@ -595,56 +650,42 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 #ifdef PLATFORM_PC
 	mouse_wheel = input_mouse_wheel_delta();
 #endif
-	if(input_pressed(IB_SCROLL_LEFT, gstate_active_player()) || mouse_wheel < 0) {
-		size_t next_slot = (slot == 0) ? INVENTORY_SIZE_HOTBAR - 1 : slot - 1;
-		inventory_set_hotbar(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
-		bool new_item_exists = inventory_get_hotbar_item(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
-
-		if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
-			   >= 0.15F
-		   && (old_item_exists || new_item_exists)) {
-			gstate.held_item_animation.switch_item.start = time_get();
-			gstate.held_item_animation.switch_item.old_slot = slot;
-		}
-
-		if(gstate.digging.active)
-			gstate.digging.start = time_get();
-
-		svin_rpc_try_send(&(struct server_rpc) {
-			RPC_PLAYER_ID(gstate_active_player())
-			.type = SRPC_HOTBAR_SLOT,
-			.payload.hotbar_slot.slot = next_slot,
-		});
-	}
+	if(input_pressed(IB_SCROLL_LEFT, gstate_active_player()) || mouse_wheel < 0)
+		ingame_select_hotbar(slot,
+							 (slot == 0) ? INVENTORY_SIZE_HOTBAR - 1 : slot - 1,
+							 old_item_exists);
 
 	if(input_pressed(IB_SCROLL_RIGHT, gstate_active_player()) || mouse_wheel > 0) {
 #ifdef FAST_MOVING
 		gstate.fast_moving = gstate.fast_moving ? false : true;
 #endif
-		size_t next_slot = (slot == INVENTORY_SIZE_HOTBAR - 1) ? 0 : slot + 1;
-		inventory_set_hotbar(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
-		bool new_item_exists = inventory_get_hotbar_item(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
-
-		if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
-			   >= 0.15F
-		   && (old_item_exists || new_item_exists)) {
-			gstate.held_item_animation.switch_item.start = time_get();
-			gstate.held_item_animation.switch_item.old_slot = slot;
-		}
-
-		if(gstate.digging.active)
-			gstate.digging.start = time_get();
-
-		svin_rpc_try_send(&(struct server_rpc) {
-			RPC_PLAYER_ID(gstate_active_player())
-			.type = SRPC_HOTBAR_SLOT,
-			.payload.hotbar_slot.slot = next_slot,
-		});
+		ingame_select_hotbar(slot,
+							 (slot == INVENTORY_SIZE_HOTBAR - 1) ? 0 : slot + 1,
+							 old_item_exists);
 	}
+
+#ifdef PLATFORM_DS
+	/* touch screen: the GUI is on the bottom screen. A drag that starts
+	 * above the hotbar turns the camera, a tap on a hotbar slot selects it
+	 * (same layout as the hotbar in screen_ingame_render2D) */
+	{
+		int hud_gap = (GFX_GUI_SCALE * 16) * 8 / 5;
+		int hx = (gfx_width() - 182 * GFX_GUI_SCALE) / 2;
+		int hy = gfx_height() - hud_gap - 22 * GFX_GUI_SCALE;
+		input_ds_set_camera_area(hy);
+		int tx, ty;
+		if(input_ds_tap(&tx, &ty) && tx >= hx && tx < hx + 182 * GFX_GUI_SCALE
+		   && ty >= hy && ty < hy + 22 * GFX_GUI_SCALE) {
+			int k = (tx - hx - GFX_GUI_SCALE) / (20 * GFX_GUI_SCALE);
+			if(k < 0)
+				k = 0;
+			if(k > INVENTORY_SIZE_HOTBAR - 1)
+				k = INVENTORY_SIZE_HOTBAR - 1;
+			if((size_t)k != slot)
+				ingame_select_hotbar(slot, (size_t)k, old_item_exists);
+		}
+	}
+#endif
 
 	if(input_pressed(IB_INVENTORY, gstate_active_player()))
 		screen_set_player(gstate_active_player(),
@@ -741,7 +782,14 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         gstate.stats.fps, gstate.stats.dt * 1000.0F);
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 1, str, GFX_GUI_SCALE * 8, true);
 
+#ifdef PLATFORM_DS
+	/* gui: frames drawn for the bottom screen per second (main.c) */
+	extern unsigned ds_gui_frames_per_s;
+	snprintf(str, sizeof(str), "%zu chunks, gui %u/s",
+			 gstate.stats.chunks_rendered, ds_gui_frames_per_s);
+#else
 	snprintf(str, sizeof(str), "%zu chunks", gstate.stats.chunks_rendered);
+#endif
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 2, str, GFX_GUI_SCALE * 8, true);
 
 	snprintf(str, sizeof(str), "(%0.1f, %0.1f, %0.1f) (%0.1f, %0.1f)",
@@ -916,22 +964,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 #endif
 #endif
 #ifdef PLATFORM_DS
-		/* The 1 texel wide lines of the crosshair texture get lost when
-		 * gui_2.png is scaled down, and the DS cannot invert the colours
-		 * behind it: draw a translucent white plus from two bars, one screen
-		 * pixel (two GUI units) thick. */
-		{
-			int len = 10 * GFX_GUI_SCALE;
-			int thick = 2;
-			int mx = width / 2;
-			int my = height / 2;
-			gfx_texture(false);
-			gutil_texquad_col(mx - len / 2, my - thick / 2, 0, 0, 0, 0, len,
-							  thick, 255, 255, 255, 200);
-			gutil_texquad_col(mx - thick / 2, my - len / 2, 0, 0, 0, 0, thick,
-							  len, 255, 255, 255, 200);
-			gfx_texture(true);
-		}
+		/* on the top screen: drawn by screen_ingame_render3D */
 		(void)deferred;
 		if(false) {
 #else
@@ -1135,7 +1168,6 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		int mtw = gutil_font_width(mstr, 8 * sc);
 		gutil_text(width - mtw - 4 * sc, gy + (8 * sc + 1) * 2, mstr, 8 * sc,
 				   true);
-		GUTIL_TEXT_REDIRECT_END(true);
 
 		/* progress bar under the text */
 		int bw = tw;
@@ -1151,6 +1183,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 			gutil_texquad_col(bx, by, 0, 0, 0, 0, fill, bh, 128, 255, 128,
 							  255);
 		gfx_texture(true);
+		GUTIL_TEXT_REDIRECT_END(true);
 	}
 
 #ifdef PLATFORM_WII
@@ -1212,6 +1245,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 #endif
 #ifdef PLATFORM_DS
 	{
+		GUTIL_TEXT_REDIRECT_BEGIN(false);
 		/* free heap memory: free list plus the part of the heap that was never
 		 * handed out (the DSi has 16 MiB main RAM, about 12 MiB of it heap) */
 		unsigned free_kib, total_kib;
@@ -1244,6 +1278,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 			gutil_texquad_col(bar_x, bar_y, 0, 0, 0, 0, fill, bar_h, r, g, 0,
 							  220);
 		gfx_texture(true);
+		GUTIL_TEXT_REDIRECT_END(true);
 	}
 #endif
 }

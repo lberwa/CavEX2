@@ -448,7 +448,66 @@ bool gfx_ds_list_texcoord_factors(int32_t* fs, int32_t* ft) {
 /* Sends a command list (word 0 = length) with vertex_count vertices to the
  * geometry FIFO via DMA. The list must already be flushed from the data
  * cache. */
+/* GUI hash pass (see gfx_ds_gui_hash_begin): while active, every draw call
+ * feeds its data and the state it is drawn with into a hash; without
+ * drawing, the call then returns before touching the GPU. */
+static bool ds_hash_active, ds_hash_draw, ds_hash_paused;
+static uint32_t ds_hash;
+
+static void ds_hash_bytes(const void* data, size_t len) {
+	const uint8_t* p = data;
+	uint32_t h = ds_hash;
+	for(size_t k = 0; k < len; k++)
+		h = (h ^ p[k]) * 16777619u;
+	ds_hash = h;
+}
+
+static void ds_hash_call(int kind, const void* data, size_t len) {
+	ds_hash_bytes(&kind, sizeof(kind));
+	ds_hash_bytes(&ds_bound_tex, sizeof(ds_bound_tex));
+	/* where the texture is in VRAM: a texture that was not there yet (still
+	 * loading) draws differently with the same calls */
+	if(ds_bound_tex) {
+		ds_hash_bytes(&ds_bound_tex->name, sizeof(ds_bound_tex->name));
+		ds_hash_bytes(&ds_bound_tex->ds_param, sizeof(ds_bound_tex->ds_param));
+	}
+	ds_hash_bytes(ds_modelview, sizeof(mat4));
+	ds_hash_bytes(&ds_depth_test, sizeof(ds_depth_test));
+	if(data)
+		ds_hash_bytes(data, len);
+}
+
+/* true: the caller returns without drawing */
+#define DS_HASH_SKIP(kind, data, len)                                          \
+	(ds_hash_active ?                                                          \
+		 ((ds_hash_paused ? (void)0 : ds_hash_call(kind, data, len)),         \
+		  !ds_hash_draw) :                                                     \
+		 false)
+
+void gfx_ds_gui_hash_pause(bool pause) {
+	ds_hash_paused = pause;
+}
+
+void gfx_ds_gui_hash_begin(bool draw) {
+	ds_hash_active = true;
+	ds_hash_paused = false;
+	ds_hash_draw = draw;
+	ds_hash = 2166136261u;
+}
+
+uint32_t gfx_ds_gui_hash_end(void) {
+	ds_hash_active = false;
+	return ds_hash;
+}
+
 void gfx_ds_call_list(const uint32_t* list, size_t vertex_count) {
+	if(ds_hash_active) {
+		/* the list content stays with its buffer; pointer and size say
+		 * which item model is drawn */
+		size_t key[2] = {(size_t)list, vertex_count};
+		if(DS_HASH_SKIP(1, key, sizeof(key)))
+			return;
+	}
 	if(!list || !list[0] || !ds_world_budget_ok(vertex_count))
 		return;
 
@@ -474,6 +533,8 @@ void gfx_ds_call_list(const uint32_t* list, size_t vertex_count) {
 /* Called by ds/displaylist.c: 11 byte vertices (pos 3x int16 with 8
  * fractional bits, light index, texcoord 2x uint16). */
 void gfx_ds_draw_vertices(const uint8_t* data, size_t vertex_count) {
+	if(DS_HASH_SKIP(2, data, data ? vertex_count * 11 : 0))
+		return;
 	if(!data || vertex_count < 4 || !ds_world_budget_ok(vertex_count))
 		return;
 
@@ -502,12 +563,13 @@ void gfx_ds_draw_vertices(const uint8_t* data, size_t vertex_count) {
 	ds_prof_cpu += tickGetCount() - t0;
 }
 
+#include "screens.c"
+
 void gfx_setup(void) {
 	videoSetMode(MODE_0_3D);
-	vramSetBankA(VRAM_A_TEXTURE);
-	vramSetBankB(VRAM_B_TEXTURE);
-	vramSetBankC(VRAM_C_TEXTURE);
-	vramSetBankD(VRAM_D_TEXTURE);
+	/* textures in A and B only, C and D show the screens (ds/screens.c) */
+	vramSetBankA(VRAM_A_TEXTURE_SLOT0);
+	vramSetBankB(VRAM_B_TEXTURE_SLOT1);
 	/* palettes of the 4x4 compressed textures (platform/ds/texture.c) */
 	vramSetBankE(VRAM_E_TEX_PALETTE);
 	vramSetBankF(VRAM_F_TEX_PALETTE_SLOT4);
@@ -541,6 +603,7 @@ void gfx_setup(void) {
 	iprintf(" tex_init\n");
 	tex_init();
 	gfx_bind_texture(&texture_terrain);
+	gfx_ds_screens_init();
 	iprintf(" gfx_setup done\n");
 }
 
@@ -689,6 +752,7 @@ void gfx_finish(bool vsync) {
 
 	/* manual sort: translucent polygons keep submission order (GUI) */
 	glFlush(GL_TRANS_MANUALSORT);
+	ds_screens_flushed();
 }
 
 void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
@@ -1043,6 +1107,12 @@ void gfx_scissor(bool enable, uint32_t x, uint32_t y, uint32_t width,
 void gfx_draw_lines(size_t vertex_count, const int16_t* vertices,
 					const uint8_t* colors) {
 	assert(vertices && colors);
+	if(ds_hash_active) {
+		if(!ds_hash_paused)
+			ds_hash_bytes(colors, vertex_count * 4);
+		if(DS_HASH_SKIP(3, vertices, vertex_count * 6))
+			return;
+	}
 
 	ds_load_modelview(DS_SCALE_FRAC8, NULL);
 	ds_apply_polyfmt(31);
@@ -1067,6 +1137,14 @@ void gfx_draw_lines(size_t vertex_count, const int16_t* vertices,
 void gfx_draw_quads(size_t vertex_count, const int16_t* vertices,
 					const uint8_t* colors, const uint16_t* texcoords) {
 	assert(vertices && colors && texcoords);
+	if(ds_hash_active) {
+		if(!ds_hash_paused) {
+			ds_hash_bytes(colors, vertex_count * 4);
+			ds_hash_bytes(texcoords, vertex_count * 4);
+		}
+		if(DS_HASH_SKIP(4, vertices, vertex_count * 6))
+			return;
+	}
 
 	if(!ds_world_budget_ok(vertex_count))
 		return;
@@ -1109,6 +1187,14 @@ void gfx_draw_quads(size_t vertex_count, const int16_t* vertices,
 void gfx_draw_quads_flt(size_t vertex_count, const float* vertices,
 						const uint8_t* colors, const float* texcoords) {
 	assert(vertices && colors && texcoords);
+	if(ds_hash_active) {
+		if(!ds_hash_paused) {
+			ds_hash_bytes(colors, vertex_count * 4);
+			ds_hash_bytes(texcoords, vertex_count * 8);
+		}
+		if(DS_HASH_SKIP(5, vertices, vertex_count * 12))
+			return;
+	}
 
 	if(vertex_count < 4)
 		return;

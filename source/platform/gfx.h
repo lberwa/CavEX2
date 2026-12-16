@@ -62,6 +62,18 @@ void gfx_finish(bool vsync);
 #ifdef PLATFORM_DS
 bool gfx_ds_world_fits(size_t vertex_count);
 bool gfx_ds_skip_frame(bool scene_changed);
+/* Both screens (ds/screens.c): the frame about to be built is a GUI frame
+ * (bottom screen) or a world frame (top screen). */
+void gfx_ds_screens_init(void);
+void gfx_ds_screens_frame(bool gui);
+bool gfx_ds_screens_gui_shown(void);
+/* GUI hash pass: draw calls between begin and end feed a hash of what they
+ * would draw; draw == false: nothing reaches the GPU. */
+void gfx_ds_gui_hash_begin(bool draw);
+uint32_t gfx_ds_gui_hash_end(void);
+/* Draw calls while paused are drawn but not hashed: parts that change all
+ * the time (the debug overlay) do not cause bottom screen frames. */
+void gfx_ds_gui_hash_pause(bool pause);
 #define GFX_SKIP_FRAME(scene_changed) gfx_ds_skip_frame(scene_changed)
 #else
 #define GFX_SKIP_FRAME(scene_changed) ((void)(scene_changed), false)

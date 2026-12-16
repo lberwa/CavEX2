@@ -96,11 +96,35 @@ void debug_log_status_clear_from(int row) {
 	consoleSelect(debug_log_console);
 	mutexUnlock(&debug_log_mutex);
 }
+/* No console in normal play: the bottom screen shows the GUI (ds/screens.c).
+ * A fatal error sets one up on the bottom screen so the message can be
+ * read. */
+void debug_log_console_show(void) {
+	if(debug_log_console)
+		return;
+	irqSet(IRQ_VBLANK, NULL); /* stop the screen switching */
+	lcdMainOnTop();
+	vramSetBankC(VRAM_C_LCD); /* would overlap bank H in the sub BG VRAM */
+	vramSetBankD(VRAM_D_LCD);
+	videoSetModeSub(MODE_0_2D);
+	vramSetBankH(VRAM_H_SUB_BG);
+	debug_log_console = consoleInit(NULL, 0, BgType_Text4bpp,
+									BgSize_T_256x256, 15, 0, false, true);
+}
+
+void debug_log_console_hide(void) {
+	mutexLock(&debug_log_mutex);
+	debug_log_console = NULL;
+	debug_log_split = false;
+	vramSetBankH(VRAM_H_LCD);
+	mutexUnlock(&debug_log_mutex);
+}
+
 static bool debug_log_time_init = false;
 static ptime_t debug_log_start;
 
 void debug_log(const char* fmt, ...) {
-	if(debug_log_frozen)
+	if(debug_log_frozen || !debug_log_console)
 		return;
 
 	char line[96];
@@ -159,6 +183,7 @@ void __assert_func(const char* file, int line, const char* func,
 
 	debug_log_frozen = true;
 	mutexLock(&debug_log_mutex); /* wait for a line being printed */
+	debug_log_console_show();
 	iprintf("\n*** ASSERTION FAILED ***\n%s:%d\n%s()\n%s\n", name ? name : "?",
 			line, func ? func : "?", expr ? expr : "?");
 	mutexUnlock(&debug_log_mutex);
@@ -176,6 +201,7 @@ static void __attribute__((noreturn))
 debug_log_halt(const char* what, int status, void* caller) {
 	debug_log_frozen = true;
 	mutexLock(&debug_log_mutex);
+	debug_log_console_show();
 	iprintf("\n*** %s(%d) ***\ncalled from %p\nSTART: quit\n", what, status,
 			caller);
 	mutexUnlock(&debug_log_mutex);

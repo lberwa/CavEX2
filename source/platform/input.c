@@ -610,9 +610,11 @@ static bool input_read_mapping(enum input_button b, int player, int* mapping,
  *   2 = D-pad left    6 = X     10 = START
  *   3 = D-pad right   7 = Y     11 = SELECT
  *
- * Camera look (input_joystick) is done by dragging on the touch screen. While
- * the screen is touched, input_pointer() reports the touch position mapped to
- * the GUI, so menus can be used with the stylus. Key 12 is reported as
+ * The GUI is on the bottom (touch) screen. Camera look (input_joystick) is
+ * done by dragging on it; ingame only drags starting above the hotbar count
+ * (input_ds_set_camera_area). While the screen is touched, input_pointer()
+ * reports the touch position in GUI coordinates, so menus can be used with
+ * the stylus. Key 12 is reported as
  * pressed on the second frame of a touch, after the pointer has moved to the
  * touch position, so a tap first selects and then clicks the GUI element. */
 
@@ -634,6 +636,27 @@ static bool ds_touching, ds_touching_prev;
 static int ds_touch_frames;
 static int ds_touch_x, ds_touch_y;
 static int ds_touch_dx, ds_touch_dy;
+/* camera: only touches starting above this GUI y (input_ds_set_camera_area) */
+static int ds_camera_max_y = 1 << 30;
+static bool ds_touch_camera;
+/* tap: a touch released without moving more than DS_TAP_MOVE pixels */
+#define DS_TAP_MOVE 4
+static int ds_touch_start_x, ds_touch_start_y, ds_touch_moved;
+static bool ds_tap;
+static int ds_tap_x, ds_tap_y;
+
+void input_ds_set_camera_area(int max_y) {
+	ds_camera_max_y = max_y;
+}
+
+bool input_ds_tap(int* x, int* y) {
+	if(!ds_tap)
+		return false;
+	ds_tap = false;
+	*x = ds_tap_x;
+	*y = ds_tap_y;
+	return true;
+}
 
 void input_init() {
 	ds_keys_down = ds_keys_up = ds_keys_held = 0;
@@ -651,6 +674,13 @@ void input_poll() {
 	ds_touching_prev = ds_touching;
 	ds_touching = (ds_keys_held & KEY_TOUCH) != 0;
 	ds_touch_dx = ds_touch_dy = 0;
+	ds_tap = false; /* valid for the frame of the release only */
+
+	if(!ds_touching && ds_touching_prev && ds_touch_moved <= DS_TAP_MOVE) {
+		ds_tap = true;
+		ds_tap_x = ds_touch_start_x * gfx_width() / SCREEN_WIDTH;
+		ds_tap_y = ds_touch_start_y * gfx_height() / SCREEN_HEIGHT;
+	}
 
 	if(ds_touching) {
 		touchPosition touch;
@@ -661,6 +691,19 @@ void input_poll() {
 		if(ds_touching_prev) {
 			ds_touch_dx = (int)touch.px - ds_touch_x;
 			ds_touch_dy = (int)touch.py - ds_touch_y;
+		}
+
+		if(!ds_touching_prev) {
+			ds_touch_start_x = touch.px;
+			ds_touch_start_y = touch.py;
+			ds_touch_moved = 0;
+			ds_touch_camera
+				= touch.py * gfx_height() / SCREEN_HEIGHT < ds_camera_max_y;
+		} else {
+			int moved = abs((int)touch.px - ds_touch_start_x)
+				+ abs((int)touch.py - ds_touch_start_y);
+			if(moved > ds_touch_moved)
+				ds_touch_moved = moved;
 		}
 
 		ds_touch_x = touch.px;
@@ -728,9 +771,11 @@ bool input_native_key_any(int* key) {
 void input_native_joystick(float dt, float* dx, float* dy, int player) {
 	(void)dt; /* drag distance is already per frame */
 	(void)player;
-	*dx = (float)ds_touch_dx * DS_TOUCH_LOOK;
+	/* a drag starting on the hotbar does not turn the camera */
+	float k = ds_touch_camera ? DS_TOUCH_LOOK : 0.0F;
+	*dx = (float)ds_touch_dx * k;
 	/* dragging up looks up (stick up is positive) */
-	*dy = -(float)ds_touch_dy * DS_TOUCH_LOOK;
+	*dy = -(float)ds_touch_dy * k;
 }
 
 void input_pointer_enable(bool enable) {

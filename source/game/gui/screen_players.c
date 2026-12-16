@@ -87,9 +87,18 @@ static void screen_splayeranzahl_update(struct screen* s, float dt) {
 }
 
 // Render-Funktion: Zeigt die Optionen an
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, the buttons on the bottom one */
+static void screen_spieleranzahl_auswählen_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
+
 static void screen_spieleranzahl_auswählen_render2D(struct screen* s, int width, int height) {
     gutil_bg();  // Hintergrund zeichnen
+	#ifndef PLATFORM_DS
 	gutil_bg_panorama();
+#endif
 
 	/* shrink the layout if the viewport is too small */
 	int vw, vh;
@@ -141,6 +150,10 @@ struct screen spieleranzahl_auswählen = {
     .reset = screen_splayeranzahl_reset,
     .update = screen_splayeranzahl_update,
     .render2D = screen_spieleranzahl_auswählen_render2D,
-    .render3D = NULL,
+    #ifdef PLATFORM_DS
+	.render3D = screen_spieleranzahl_auswählen_render3D,
+#else
+	.render3D = NULL,
+#endif
     .render_world = false,
 };

@@ -101,18 +101,19 @@ static int ds_tex_size_enum(int size) {
 }
 
 /* --- VRAM management ------------------------------------------------------
- * The texture VRAM (banks A-D, 4 slots of 128 KiB) and the palette VRAM
- * (bank E, 64 KiB) are managed here instead of by videoGL, which has no
- * support for the 4x4 compressed format:
- *  - slot 0 and slot 2 hold compressed texel data (2 bits per texel); the
- *    hardware reads the block index data from slot 1 at half the offset
- *    (slot 0 -> first half of slot 1, slot 2 -> second half),
- *  - slot 3 holds direct 16 bit textures (fallback when a texture could not
- *    be compressed),
+ * The texture VRAM and the palette VRAM are managed here instead of by
+ * videoGL, which has no support for the 4x4 compressed format. Only banks A
+ * and B hold textures; C and D show the two screens (ds/screens.c):
+ *  - slot 0 (bank A) holds compressed texel data (2 bits per texel); the
+ *    hardware reads the block index data from the first half of slot 1
+ *    (bank B) at half the offset. Direct textures may use slot 0 as well.
+ *  - the second half of slot 1 (the index area of slot 2, which has no
+ *    texture bank) holds direct 16 bit textures (textures that could not be
+ *    compressed, e.g. with soft alpha),
  *  - banks E, F and G (palette slots 0-5, 96 KiB) hold the palettes of the
  *    compressed textures.
- * Compressed, all textures of the game take about 260 KiB, so nothing has
- * to be evicted in normal play. */
+ * Textures not used by the current or the previous frame are evicted when
+ * space runs out. */
 #define DS_SLOT_SIZE 0x20000
 #define DS_ARENA_MAX_BLOCKS 256
 
@@ -125,12 +126,16 @@ struct ds_arena {
 	} used[DS_ARENA_MAX_BLOCKS]; /* sorted by start */
 };
 
-static struct ds_arena ds_arena_comp[2] = {
-	{.start = 0 * DS_SLOT_SIZE, .end = 1 * DS_SLOT_SIZE, .align = 8},
-	{.start = 2 * DS_SLOT_SIZE, .end = 3 * DS_SLOT_SIZE, .align = 8},
-};
+static struct ds_arena ds_arena_slot0
+	= {.start = 0, .end = DS_SLOT_SIZE, .align = 8};
 static struct ds_arena ds_arena_direct
-	= {.start = 3 * DS_SLOT_SIZE, .end = 4 * DS_SLOT_SIZE, .align = 8};
+	= {.start = DS_SLOT_SIZE + DS_SLOT_SIZE / 2, .end = 2 * DS_SLOT_SIZE,
+	   .align = 8};
+
+/* arena a block at offset belongs to */
+static struct ds_arena* ds_arena_of(uint32_t offset) {
+	return offset < DS_SLOT_SIZE ? &ds_arena_slot0 : &ds_arena_direct;
+}
 static struct ds_arena ds_arena_palette
 	= {.start = 0, .end = 0x18000, .align = 16};
 
@@ -174,13 +179,16 @@ static void ds_arena_free(struct ds_arena* a, uint32_t start) {
 /* Copies to texture VRAM (offset in the 512 KiB texture space). The banks
  * are switched to the CPU for the copy; VRAM takes no 8 bit writes. */
 static void ds_vram_write(uint32_t offset, const void* src, size_t bytes) {
-	u32 saved = vramSetPrimaryBanks(VRAM_A_LCD, VRAM_B_LCD, VRAM_C_LCD,
-									VRAM_D_LCD);
+	/* only A and B: C and D belong to the screens. In LCD mode B follows A
+	 * directly, like slot 1 follows slot 0. */
+	vramSetBankA(VRAM_A_LCD);
+	vramSetBankB(VRAM_B_LCD);
 	vu16* dst = (vu16*)((uint8_t*)VRAM_A + offset);
 	const uint16_t* s = src;
 	for(size_t k = 0; k < bytes / 2; k++)
 		dst[k] = s[k];
-	vramRestorePrimaryBanks(saved);
+	vramSetBankA(VRAM_A_TEXTURE_SLOT0);
+	vramSetBankB(VRAM_B_TEXTURE_SLOT1);
 }
 
 /* Copies to palette VRAM; mapped to the CPU, banks E, F and G follow each
@@ -202,12 +210,10 @@ static void ds_tex_vram_free(struct tex_gfx* tex) {
 	if(!tex->name)
 		return;
 	if(tex->ds_comp) {
-		ds_arena_free(tex->ds_vram < DS_SLOT_SIZE ? &ds_arena_comp[0] :
-													&ds_arena_comp[1],
-					  tex->ds_vram);
+		ds_arena_free(&ds_arena_slot0, tex->ds_vram);
 		ds_arena_free(&ds_arena_palette, tex->ds_vram_pal);
 	} else {
-		ds_arena_free(&ds_arena_direct, tex->ds_vram);
+		ds_arena_free(ds_arena_of(tex->ds_vram), tex->ds_vram);
 	}
 	tex->name = 0;
 }
@@ -254,20 +260,16 @@ static bool ds_tex_upload(struct tex_gfx* tex) {
 			pal_bytes = 16;
 		uint32_t off, pal = 0;
 		for(;;) {
-			bool ok = ds_arena_alloc(&ds_arena_comp[0], blocks * 4, &off)
-				|| ds_arena_alloc(&ds_arena_comp[1], blocks * 4, &off);
+			bool ok = ds_arena_alloc(&ds_arena_slot0, blocks * 4, &off);
 			if(ok && ds_arena_alloc(&ds_arena_palette, pal_bytes, &pal))
 				break;
 			if(ok)
-				ds_arena_free(off < DS_SLOT_SIZE ? &ds_arena_comp[0] :
-												   &ds_arena_comp[1],
-							  off);
+				ds_arena_free(&ds_arena_slot0, off);
 			if(!ds_tex_evict_one(tex))
 				return false;
 		}
-		/* block index data: slot 1, at half the offset in its slot */
-		uint32_t index_off = DS_SLOT_SIZE + (off % DS_SLOT_SIZE) / 2
-			+ (off >= 2 * DS_SLOT_SIZE ? DS_SLOT_SIZE / 2 : 0);
+		/* block index data: slot 1, at half the offset */
+		uint32_t index_off = DS_SLOT_SIZE + off / 2;
 		const uint8_t* c = tex->ds_comp;
 		ds_vram_write(off, c, blocks * 4);
 		ds_vram_write(index_off, c + blocks * 4, blocks * 2);
@@ -286,7 +288,8 @@ static bool ds_tex_upload(struct tex_gfx* tex) {
 		return false;
 
 	uint32_t off;
-	while(!ds_arena_alloc(&ds_arena_direct, texels * 2, &off)) {
+	while(!ds_arena_alloc(&ds_arena_direct, texels * 2, &off)
+		  && !ds_arena_alloc(&ds_arena_slot0, texels * 2, &off)) {
 		if(!ds_tex_evict_one(tex))
 			return false;
 	}
@@ -555,28 +558,26 @@ static uint8_t* ds_tex_lookup_copy(const uint8_t* img, size_t width,
 /* --- block tiles ----------------------------------------------------------
  * The block atlas packs its 16x16 tiles side by side; a quad longer than one
  * block would run into the neighbour tiles. All tiles are therefore also
- * stored as direct 16 bit textures, one after the other (512 bytes each).
- * TEXIMAGE_PARAM may point anywhere into texture VRAM: with the address of
- * one tile, size 16x16 and repeat on, every tile is a repeating texture of
- * its own. Chunk display lists switch between them per quad (see
- * ds/displaylist.c), and the chunk mesher merges faces into rectangles.
- * Direct, not 4x4 compressed: compressed tiles 64 bytes apart inside one
- * texture rendered with wrong colors on the DSi (melonDS showed them
- * right). Built from the full size atlas, never evicted (the parameters
- * are baked into the display lists); they take 128 KiB of the otherwise
- * unused slot 2. */
+ * stored as one 4x4 compressed texture of 16 x (16 * count) texels: tile k
+ * starts 64 bytes after tile k-1 (16 blocks of 4 bytes). TEXIMAGE_PARAM may
+ * point anywhere into texture VRAM: with the address of one tile, size
+ * 16x16 and repeat on, every tile is a repeating texture of its own, all
+ * sharing one palette. Chunk display lists switch between them per quad
+ * (see ds/displaylist.c), and the chunk mesher merges faces into larger
+ * quads. Built from the full size atlas, never evicted (the parameters are
+ * baked into the display lists). */
 #define DS_TILE_SIZE 16
 #define DS_TILE_MAX 256
-#define DS_TILE_BYTES (DS_TILE_SIZE * DS_TILE_SIZE * 2)
-static uint32_t ds_tiles_vram;
-static struct ds_arena* ds_tiles_arena;
+#define DS_TILE_BYTES (DS_TILE_SIZE * DS_TILE_SIZE / 4) /* texel words */
+static uint32_t ds_tiles_vram, ds_tiles_pal;
 static int ds_tile_count; /* 0: no tiles */
 static uint16_t ds_tile_columns, ds_tile_stride, ds_tile_padding;
 
 static void ds_tiles_free(void) {
 	if(!ds_tile_count)
 		return;
-	ds_arena_free(ds_tiles_arena, ds_tiles_vram);
+	ds_arena_free(&ds_arena_slot0, ds_tiles_vram);
+	ds_arena_free(&ds_arena_palette, ds_tiles_pal);
 	ds_tile_count = 0;
 }
 
@@ -596,39 +597,50 @@ static void ds_tiles_build(const uint8_t* rgba, size_t width, size_t height,
 	if(count <= 0 || count > DS_TILE_MAX)
 		return; /* all or none: a list with a missing tile falls back */
 
-	size_t bytes = (size_t)DS_TILE_BYTES * count;
-	uint32_t off;
-	struct ds_arena* arena = &ds_arena_comp[1];
-	if(!ds_arena_alloc(arena, bytes, &off)) {
-		arena = &ds_arena_direct;
-		if(!ds_arena_alloc(arena, bytes, &off))
-			return;
-	}
-
-	uint16_t* texels = malloc(DS_TILE_BYTES);
-	if(!texels) {
-		ds_arena_free(arena, off);
+	size_t texel_count = (size_t)DS_TILE_SIZE * DS_TILE_SIZE * count;
+	uint16_t* texels = malloc(texel_count * 2);
+	if(!texels)
 		return;
-	}
 	for(int tile = 0; tile < count; tile++) {
 		size_t ox = (size_t)(tile % columns) * stride + padding;
 		size_t oy = (size_t)(tile / columns) * stride + padding;
 		for(int y = 0; y < DS_TILE_SIZE; y++) {
 			for(int x = 0; x < DS_TILE_SIZE; x++) {
 				size_t sx = ox + x, sy = oy + y;
-				texels[y * DS_TILE_SIZE + x]
+				texels[(tile * DS_TILE_SIZE + y) * DS_TILE_SIZE + x]
 					= (sx < width && sy < height) ?
 					ds_tex_texel(rgba + (sx + sy * width) * 4, type) :
 					0;
 			}
 		}
-		ds_vram_write(off + (uint32_t)tile * DS_TILE_BYTES, texels,
-					  DS_TILE_BYTES);
 	}
+	uint32_t pal_count = 0;
+	uint8_t* blob = ds_tex_compress(texels, DS_TILE_SIZE,
+									DS_TILE_SIZE * count, &pal_count);
 	free(texels);
+	if(!blob)
+		return;
+
+	size_t blocks = texel_count / 16;
+	size_t pal_bytes = pal_count * 2 < 16 ? 16 : pal_count * 2;
+	uint32_t off, pal;
+	if(!ds_arena_alloc(&ds_arena_slot0, blocks * 4, &off)) {
+		free(blob);
+		return;
+	}
+	if(!ds_arena_alloc(&ds_arena_palette, pal_bytes, &pal)) {
+		ds_arena_free(&ds_arena_slot0, off);
+		free(blob);
+		return;
+	}
+	ds_vram_write(off, blob, blocks * 4);
+	ds_vram_write(DS_SLOT_SIZE + off / 2, blob + blocks * 4, blocks * 2);
+	if(pal_count)
+		ds_palette_write(pal, (const uint16_t*)(blob + blocks * 6), pal_count);
+	free(blob);
 
 	ds_tiles_vram = off;
-	ds_tiles_arena = arena;
+	ds_tiles_pal = pal;
 	ds_tile_columns = columns;
 	ds_tile_stride = stride;
 	ds_tile_padding = padding;
@@ -640,7 +652,7 @@ bool tex_ds_tiles_ready(void) {
 }
 
 uint32_t tex_ds_tiles_palette(void) {
-	return 0; /* direct textures, no palette */
+	return ds_tiles_pal >> 4;
 }
 
 bool tex_ds_block_tile(uint16_t atlas_x, uint16_t atlas_y, uint32_t* param,
@@ -656,7 +668,7 @@ bool tex_ds_block_tile(uint16_t atlas_x, uint16_t atlas_y, uint32_t* param,
 	uint32_t addr = ds_tiles_vram + (uint32_t)tile * DS_TILE_BYTES;
 	*param = ((addr >> 3) & 0xFFFF) | BIT(16) | BIT(17)
 		| ((uint32_t)TEXTURE_SIZE_16 << 20) | ((uint32_t)TEXTURE_SIZE_16 << 23)
-		| ((uint32_t)GL_RGBA << 26);
+		| ((uint32_t)GL_COMPRESSED << 26);
 	*origin_x = (uint16_t)(col * ds_tile_stride + ds_tile_padding);
 	*origin_y = (uint16_t)(row * ds_tile_stride + ds_tile_padding);
 	return true;

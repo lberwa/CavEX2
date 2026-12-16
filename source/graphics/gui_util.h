@@ -96,9 +96,10 @@ float gutil_fit_begin(int width, int height, int design_w, int design_h,
 void gutil_fit_pointer(float* x, float* y);
 void gutil_fit_end(int width, int height);
 
-/* DS: route gutil_text() between begin and end to the status rows of the
- * bottom screen console (debug overlay); first starts at row 0, last blanks
- * the unused rows. No-ops elsewhere. */
+/* DS: GUI drawn between begin and end (the debug overlay) changes all the
+ * time and does not count as a change of the bottom screen (see
+ * gfx_ds_gui_hash_pause); the bottom screen redraws it once per second.
+ * No-ops elsewhere. */
 #ifdef PLATFORM_DS
 void gutil_text_redirect_begin(bool first);
 void gutil_text_redirect_end(bool last);

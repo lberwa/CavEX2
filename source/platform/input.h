@@ -74,6 +74,14 @@ bool input_held(enum input_button b, int player);
 bool input_joystick(float dt, float* x, float* y, int player);
 void input_pointer_enable(bool enable);
 bool input_pointer(float* x, float* y, float* angle, int player);
+#ifdef PLATFORM_DS
+/* touch screen (the GUI's bottom screen): only touches starting above GUI
+ * y max_y turn the camera */
+void input_ds_set_camera_area(int max_y);
+/* true once, in the frame a touch ends that did not move (a tap); its
+ * position in GUI coordinates */
+bool input_ds_tap(int* x, int* y);
+#endif
 int which_controller(int chan);
 
 bool rinput_pressed(enum input_button b, int player);

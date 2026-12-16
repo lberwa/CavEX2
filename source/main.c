@@ -519,6 +519,45 @@ static bool ds_mount_sd_fallback(void) {
 /////////////////////////////////////////////////
 // MAIN()
 /////////////////////////////////////////////////
+#ifdef PLATFORM_DS
+/* bottom screen frames in the last second (debug overlay) */
+unsigned ds_gui_frames_per_s;
+#endif
+
+/* The 2D pass of the active screen (render2D, or the portal loading
+ * screen). On the DS it goes to the bottom screen (ds_render_frame). */
+static void render_2d_pass(void) {
+	struct screen* active_screen = gstate.current_screen == &screen_ingame ?
+		screen_get_player(0) :
+		gstate.current_screen;
+	if(gstate.portal_loading[0]) {
+		/* Single-Player Portal-Ladescreen */
+		int gw = gfx_width(), gh = gfx_height();
+		gfx_mode_gui();
+		gfx_blending(MODE_OFF);
+		gfx_texture(false);
+		gfx_alpha_test(false);
+		gfx_draw_quads(
+			4,
+			(int16_t[]){0, 0, 0, gw, 0, 0, gw, gh, 0, 0, gh, 0},
+			(uint8_t[]){0,0,0,255, 0,0,0,255, 0,0,0,255, 0,0,0,255},
+			(uint16_t[]){0,0, 0,0, 0,0, 0,0});
+		gfx_texture(true);
+#ifdef SPLITSCREEN
+		if(gstate.player_dims[0] == WORLD_DIM_OVERWORLD)
+#else
+		if(gstate.player_dims == WORLD_DIM_OVERWORLD)
+#endif
+			gutil_bg_block(TEXAT_NETHERRACK);
+		else
+			gutil_bg();
+		gutil_text(gw / 2 - 100, gh / 2 - 8, "Loading World ...",
+				   GFX_GUI_SCALE * 8, true);
+	} else if(active_screen->render2D) {
+		active_screen->render2D(active_screen, gfx_width(), gfx_height());
+	}
+}
+
 int main(int argc, char **argv) 
 {
 #ifdef PLATFORM_DS
@@ -532,14 +571,8 @@ int main(int argc, char **argv)
 			swiWaitForVBlank();
 	}
 
-	/* Text console on the bottom screen for status and error output. Uses
-	 * VRAM bank H so banks A-D stay free for 3D textures. */
-	videoSetModeSub(MODE_0_2D);
-	vramSetBankH(VRAM_H_SUB_BG);
-	debug_log_console_init(
-		consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false,
-					true));
-	iprintf("CavEX2 (DSi)\n");
+	/* No text console: the bottom screen shows the GUI (platform/ds/
+	 * screens.c); fatal errors set one up (platform/debug_log.c). */
 	/* show a crash screen with registers instead of freezing silently */
 	defaultExceptionHandler();
 
@@ -688,6 +721,7 @@ int main(int argc, char **argv)
 		if(!found) {
 			/* keep the boot messages readable instead of scrolling them away
 			 * and continuing with missing textures */
+			debug_log_console_show();
 			iprintf("Put the game in sd:/cavex/\n(with assets/). Press A.\n");
 			while(1) {
 				swiWaitForVBlank();
@@ -695,6 +729,7 @@ int main(int argc, char **argv)
 				if(keysDown() & KEY_A)
 					break;
 			}
+			debug_log_console_hide();
 		}
 	}
 
@@ -1260,10 +1295,54 @@ int main(int argc, char **argv)
 						gstate.camera.rx, gstate.camera.ry};
 		bool cam_changed = memcmp(cam, last_cam, sizeof(cam)) != 0;
 		memcpy(last_cam, cam, sizeof(cam));
+#ifdef PLATFORM_DS
+		/* Both screens (platform/ds/screens.c): a frame is drawn either for
+		 * the top screen (world, render3D) or, when the 2D pass changed, for
+		 * the bottom screen (render2D). With the world in view (ingame) two
+		 * bottom frames never follow each other. */
+		static bool ds_gui_dirty = true, ds_last_gui = false;
+		static uint32_t ds_gui_shown_hash;
+		/* the debug overlay and the free memory display are not part of the
+		 * change check (gfx_ds_gui_hash_pause), and a texture can change
+		 * without a change of the draw calls: refresh once a second */
+		static ptime_t ds_gui_time;
+		if(time_diff_ms(ds_gui_time, time_get()) >= 1000)
+			ds_gui_dirty = true;
+		bool ds_gui_frame = ds_gui_dirty
+			&& !(ds_last_gui && gstate.current_screen == &screen_ingame);
+		static ptime_t ds_gui_count_time;
+		static unsigned ds_gui_count;
+		if(ds_gui_frame) {
+			ds_gui_time = time_get();
+			ds_gui_count++;
+		}
+		if(time_diff_ms(ds_gui_count_time, time_get()) >= 1000) {
+			ds_gui_frames_per_s = ds_gui_count;
+			ds_gui_count = 0;
+			ds_gui_count_time = time_get();
+		}
+		ds_last_gui = ds_gui_frame;
+		gfx_ds_screens_frame(ds_gui_frame);
+		bool skip_render = GFX_SKIP_FRAME(cam_changed || ds_gui_frame);
+#else
 		bool skip_render = GFX_SKIP_FRAME(cam_changed);
+#endif
 
 		ptime_t _prof_render0 = time_get();
 		bool rendered_2d = false;
+#ifdef PLATFORM_DS
+		if(ds_gui_frame) {
+			gfx_clear_buffers(0, 0, 0);
+			gfx_fog(false);
+			gfx_mode_gui();
+			gutil_bg();
+			gfx_ds_gui_hash_begin(true);
+			render_2d_pass();
+			ds_gui_shown_hash = gfx_ds_gui_hash_end();
+			ds_gui_dirty = false;
+			rendered_2d = true;
+		} else
+#endif
 		if(!gstate.paused && !skip_render) {
 			// must not modify displaylists while still rendering!
 			chunk_mesher_receive();
@@ -1586,10 +1665,12 @@ int main(int argc, char **argv)
 						  screen_get_player(0) :
 						  gstate.current_screen;
 
+#ifndef PLATFORM_DS
 				if(active_screen->render3D) {
 					gfx_fog(false);
 					active_screen->render3D(active_screen, gstate.camera.view);
 				}
+#endif
 
 				if(render_world) {
 					gfx_fog(false);
@@ -1622,6 +1703,14 @@ int main(int argc, char **argv)
 					}
 					}
 
+#ifdef PLATFORM_DS
+				/* after entities and particles: render3D also draws the
+				 * crosshair, which must stay in front of them */
+				if(active_screen->render3D) {
+					gfx_fog(false);
+					active_screen->render3D(active_screen, gstate.camera.view);
+				}
+#endif
 				} /* spw block */
 				gfx_mode_gui();
 
@@ -1652,45 +1741,26 @@ int main(int argc, char **argv)
 			+ hitch_render_ms * 0.1f;
 
 		ptime_t _prof_gui0 = time_get();
+#ifdef PLATFORM_DS
+		/* every frame without the bottom screen only checks whether the 2D
+		 * pass would draw something else than shown there */
+		if(!ds_gui_frame) {
+			gfx_ds_gui_hash_begin(false);
+			render_2d_pass();
+			ds_gui_dirty = gfx_ds_gui_hash_end() != ds_gui_shown_hash;
+		}
+#else
 		if(!rendered_2d && !skip_render) {
 			#ifdef PLATFORM_PC
 			ptime_t _prof_gui_screen0 = time_get();
 			#endif
-			struct screen* active_screen = gstate.current_screen == &screen_ingame ?
-				screen_get_player(0) :
-				gstate.current_screen;
-			if(gstate.portal_loading[0]) {
-				/* Single-Player Portal-Ladescreen */
-				int gw = gfx_width(), gh = gfx_height();
-				gfx_mode_gui();
-				gfx_blending(MODE_OFF);
-				gfx_texture(false);
-				gfx_alpha_test(false);
-				gfx_draw_quads(
-					4,
-					(int16_t[]){0, 0, 0, gw, 0, 0, gw, gh, 0, 0, gh, 0},
-					(uint8_t[]){0,0,0,255, 0,0,0,255, 0,0,0,255, 0,0,0,255},
-					(uint16_t[]){0,0, 0,0, 0,0, 0,0});
-				gfx_texture(true);
-#ifdef SPLITSCREEN
-				if(gstate.player_dims[0] == WORLD_DIM_OVERWORLD)
-#else
-				if(gstate.player_dims == WORLD_DIM_OVERWORLD)
-#endif
-					gutil_bg_block(TEXAT_NETHERRACK);
-				else
-					gutil_bg();
-				gutil_text(gw / 2 - 100, gh / 2 - 8, "Loading World ...",
-				           GFX_GUI_SCALE * 8, true);
-			} else if(active_screen->render2D) {
-				active_screen->render2D(active_screen, gfx_width(),
-										gfx_height());
-			}
+			render_2d_pass();
 			#ifdef PLATFORM_PC
 			hitch_gui_screen_ms
 				= time_diff_s(_prof_gui_screen0, time_get()) * 1000.0f;
 			#endif
 		}
+#endif
 
 #ifdef SPLITSCREEN
 		if(splitscreen_enabled() && render_world) {

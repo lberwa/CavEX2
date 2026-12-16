@@ -20,9 +20,11 @@
 #ifndef DEBUG_LOG_H
 #define DEBUG_LOG_H
 
-/* On-screen log. On the DS(i) the lines go to the text console on the bottom
- * screen, prefixed with the seconds since boot; safe to call from any
- * thread. On other platforms DLOG() compiles to nothing.
+/* On-screen log. On the DS(i) the bottom screen shows the GUI, so the log
+ * is off unless a text console was set up with debug_log_console_init
+ * (fatal errors set one up themselves). Lines are prefixed with the seconds
+ * since boot; safe to call from any thread. On other platforms DLOG()
+ * compiles to nothing.
  *
  * The bottom console is 32 columns wide, keep messages short. */
 
@@ -45,6 +47,13 @@ void debug_log_idle_monitor_start(int fast_cpu);
  * and waits for START, then ends the program. */
 void debug_log_fatal(const char* what, int value, void* caller)
 	__attribute__((noreturn));
+/* Sets up the text console on the bottom screen and stops the screen
+ * switching of the GUI (for messages the game cannot continue without);
+ * the log is printed from then on. */
+void debug_log_console_show(void);
+/* Ends a console set up by debug_log_console_show before the GUI takes the
+ * bottom screen again (its VRAM would overlap the GUI's); logging stops. */
+void debug_log_console_hide(void);
 
 /* Splits the bottom screen console: the top DEBUG_LOG_STATUS_ROWS rows are
  * a fixed status area (overwritten every frame, e.g. the debug overlay),

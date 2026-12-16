@@ -334,29 +334,18 @@ int gutil_text_col(int col) {
 /* Debug overlay text goes to the status rows of the bottom screen console
  * instead of being drawn: each glyph would be a 3D quad, and the overlay
  * alone took a third of the DS polygon budget (2048 per frame). */
-static bool gutil_text_redirect = false;
-static int gutil_text_redirect_row = 0;
-
 void gutil_text_redirect_begin(bool first) {
-	gutil_text_redirect = true;
-	if(first)
-		gutil_text_redirect_row = 0;
+	(void)first;
+	gfx_ds_gui_hash_pause(true);
 }
 
 void gutil_text_redirect_end(bool last) {
-	gutil_text_redirect = false;
-	if(last)
-		debug_log_status_clear_from(gutil_text_redirect_row);
+	(void)last;
+	gfx_ds_gui_hash_pause(false);
 }
 #endif
 
 void gutil_text(int x, int y, const char* str, int scale, bool shadow) {
-#ifdef PLATFORM_DS
-	if(gutil_text_redirect) {
-		debug_log_status_line(gutil_text_redirect_row++, str);
-		return;
-	}
-#endif
 	gfx_bind_texture_virtual(&texture_font);
 
 	int skip = 0;
