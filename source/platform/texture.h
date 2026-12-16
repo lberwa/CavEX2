@@ -48,16 +48,21 @@ struct tex_gfx {
 	GLuint id;
 #endif
 #ifdef PLATFORM_DS
-	int name;        /* videoGL texture name, 0 = not in VRAM */
+	int name;        /* non-zero while the texture is in VRAM */
 	int ds_width;    /* size of the VRAM copy (power of two, <= 256) */
 	int ds_height;
-	uint16_t* ds_texels;   /* RAM copy (GL_RGBA), uploaded to VRAM on demand */
+	/* RAM copy, uploaded to VRAM on demand (see platform/ds/texture.c):
+	 * ds_comp = 4x4 compressed (texel words, block index halfwords,
+	 * palette), else ds_texels = direct 16 bit texels as a fallback */
+	uint8_t* ds_comp;
+	uint32_t ds_comp_palette; /* palette entries in ds_comp */
+	uint16_t* ds_texels;
+	uint32_t ds_vram;      /* texture VRAM offset while resident */
+	uint32_t ds_vram_pal;  /* palette VRAM offset while resident */
+	uint32_t ds_param;     /* TEXIMAGE_PARAM while resident */
 	uint32_t ds_last_used; /* frame stamp of the last bind (LRU eviction) */
-	bool ds_repeat;        /* wrap mode, applied on every upload */
+	bool ds_repeat;        /* wrap mode */
 	bool ds_registered;    /* listed in the DS texture cache */
-	char* ds_stream_file;  /* cache file holding the texels while they are
-							  not kept in RAM (see tex_ds_stream_all) */
-	uint32_t ds_retry_frame; /* no new upload attempt before this frame */
 #endif
 	size_t width, height;
 	enum tex_format fmt;
@@ -65,15 +70,10 @@ struct tex_gfx {
 };
 
 #ifdef PLATFORM_DS
-/* VRAM cache (platform/ds/texture.c): returns the VRAM texture name of tex,
- * uploading it from its RAM copy first if needed (0 if it does not fit). */
-int tex_ds_vram_name(struct tex_gfx* tex);
+/* Sets tex as the texture of the following polygons (NULL: none),
+ * uploading it from its RAM copy first if needed (platform/ds/texture.c). */
+void tex_ds_bind(struct tex_gfx* tex);
 void tex_ds_next_frame(void);
-/* Drops the RAM copies of all loaded textures; the texels are written to
- * cache files on the SD card and read back whenever a texture has to be
- * uploaded to VRAM again (after an eviction). Textures whose file cannot be
- * written keep their RAM copy. */
-void tex_ds_stream_all(void);
 #endif
 
 extern struct tex_gfx texture_fog;

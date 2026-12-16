@@ -150,7 +150,48 @@ static void gutil_bg_cube_face(int tex_id, const float* vertices) {
 	};
 
 	gfx_bind_texture(&texture_bg[tex_id]);
+#ifdef PLATFORM_DS
+	/* The side faces reach behind the camera. The DS geometry engine drops
+	 * such a large polygon that crosses the near plane completely, so only
+	 * the front face of the panorama showed. Split into 4x4 quads: the parts
+	 * behind the camera are dropped, the visible ones drawn. */
+	enum { N = 4 };
+	float v[N * N * 4 * 3];
+	float tc[N * N * 4 * 2];
+	uint8_t col[N * N * 4 * 4];
+	memset(col, 0xFF, sizeof(col));
+	int q = 0;
+	for(int j = 0; j < N; j++) {
+		for(int i = 0; i < N; i++) {
+			/* corners in the order of the face: (0,0) (1,0) (1,1) (0,1) */
+			const float uv[4][2] = {
+				{(float)i / N, (float)j / N},
+				{(float)(i + 1) / N, (float)j / N},
+				{(float)(i + 1) / N, (float)(j + 1) / N},
+				{(float)i / N, (float)(j + 1) / N},
+			};
+			for(int c = 0; c < 4; c++) {
+				float u = uv[c][0], w = uv[c][1];
+				for(int a = 0; a < 3; a++) {
+					/* bilinear over the face corners */
+					float top = vertices[0 * 3 + a] * (1 - u)
+						+ vertices[1 * 3 + a] * u;
+					float bottom = vertices[3 * 3 + a] * (1 - u)
+						+ vertices[2 * 3 + a] * u;
+					v[(q * 4 + c) * 3 + a] = top * (1 - w) + bottom * w;
+				}
+				tc[(q * 4 + c) * 2 + 0] = u;
+				tc[(q * 4 + c) * 2 + 1] = w;
+			}
+			q++;
+		}
+	}
+	(void)colors;
+	(void)texcoords;
+	gfx_draw_quads_flt(N * N * 4, v, col, tc);
+#else
 	gfx_draw_quads_flt(4, vertices, colors, texcoords);
+#endif
 }
 
 static void gutil_bg_panorama_cubemap() {

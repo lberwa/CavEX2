@@ -346,9 +346,7 @@ static void ds_apply_polyfmt(int alpha5) {
 
 static void ds_apply_texture(void) {
 	/* uploads the texture from RAM to VRAM if it is not resident */
-	glBindTexture(0, (ds_texture_enabled && ds_bound_tex) ?
-						 tex_ds_vram_name(ds_bound_tex) :
-						 0);
+	tex_ds_bind((ds_texture_enabled && ds_bound_tex) ? ds_bound_tex : NULL);
 }
 
 /* 16.16 factor converting a caller texcoord into t16 (texels * 16). */
@@ -504,6 +502,10 @@ void gfx_setup(void) {
 	vramSetBankB(VRAM_B_TEXTURE);
 	vramSetBankC(VRAM_C_TEXTURE);
 	vramSetBankD(VRAM_D_TEXTURE);
+	/* palettes of the 4x4 compressed textures (platform/ds/texture.c) */
+	vramSetBankE(VRAM_E_TEX_PALETTE);
+	vramSetBankF(VRAM_F_TEX_PALETTE_SLOT4);
+	vramSetBankG(VRAM_G_TEX_PALETTE_SLOT5);
 
 	iprintf(" glInit\n");
 	glInit();
@@ -1038,7 +1040,7 @@ void gfx_draw_lines(size_t vertex_count, const int16_t* vertices,
 
 	ds_load_modelview(DS_SCALE_FRAC8, NULL);
 	ds_apply_polyfmt(31);
-	glBindTexture(0, 0);
+	tex_ds_bind(NULL);
 
 	/* a triangle with two equal vertices is rendered as a line */
 	glBegin(GL_TRIANGLES);

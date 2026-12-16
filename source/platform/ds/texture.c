@@ -64,7 +64,7 @@
 #define DS_TEX_MAX_BG 128
 #define DS_TEX_CACHE_MAX 256
 
-/* all textures that own a RAM copy, candidates for upload/eviction */
+/* all loaded textures, candidates for upload/eviction */
 static struct tex_gfx* ds_tex_cache[DS_TEX_CACHE_MAX];
 static size_t ds_tex_cache_count;
 static uint32_t ds_tex_frame = 2;
@@ -92,9 +92,123 @@ static void ds_tex_register(struct tex_gfx* tex) {
 	tex->ds_registered = true;
 }
 
+/* TEXTURE_SIZE_8 == 0, each step doubles the size. */
+static int ds_tex_size_enum(int size) {
+	int e = TEXTURE_SIZE_8;
+	while((8 << e) < size)
+		e++;
+	return e;
+}
+
+/* --- VRAM management ------------------------------------------------------
+ * The texture VRAM (banks A-D, 4 slots of 128 KiB) and the palette VRAM
+ * (bank E, 64 KiB) are managed here instead of by videoGL, which has no
+ * support for the 4x4 compressed format:
+ *  - slot 0 and slot 2 hold compressed texel data (2 bits per texel); the
+ *    hardware reads the block index data from slot 1 at half the offset
+ *    (slot 0 -> first half of slot 1, slot 2 -> second half),
+ *  - slot 3 holds direct 16 bit textures (fallback when a texture could not
+ *    be compressed),
+ *  - banks E, F and G (palette slots 0-5, 96 KiB) hold the palettes of the
+ *    compressed textures.
+ * Compressed, all textures of the game take about 260 KiB, so nothing has
+ * to be evicted in normal play. */
+#define DS_SLOT_SIZE 0x20000
+#define DS_ARENA_MAX_BLOCKS 256
+
+struct ds_arena {
+	uint32_t start, end;
+	uint32_t align;
+	uint32_t count;
+	struct {
+		uint32_t start, size;
+	} used[DS_ARENA_MAX_BLOCKS]; /* sorted by start */
+};
+
+static struct ds_arena ds_arena_comp[2] = {
+	{.start = 0 * DS_SLOT_SIZE, .end = 1 * DS_SLOT_SIZE, .align = 8},
+	{.start = 2 * DS_SLOT_SIZE, .end = 3 * DS_SLOT_SIZE, .align = 8},
+};
+static struct ds_arena ds_arena_direct
+	= {.start = 3 * DS_SLOT_SIZE, .end = 4 * DS_SLOT_SIZE, .align = 8};
+static struct ds_arena ds_arena_palette
+	= {.start = 0, .end = 0x18000, .align = 16};
+
+/* First fit. Returns false if there is no gap large enough. */
+static bool ds_arena_alloc(struct ds_arena* a, uint32_t size, uint32_t* out) {
+	size = (size + a->align - 1) & ~(a->align - 1);
+	if(a->count >= DS_ARENA_MAX_BLOCKS)
+		return false;
+
+	uint32_t pos = a->start;
+	uint32_t k = 0;
+	for(; k <= a->count; k++) {
+		uint32_t gap_end = (k < a->count) ? a->used[k].start : a->end;
+		if(gap_end >= pos && gap_end - pos >= size)
+			break;
+		if(k < a->count)
+			pos = a->used[k].start + a->used[k].size;
+	}
+	if(k > a->count)
+		return false;
+
+	memmove(&a->used[k + 1], &a->used[k], (a->count - k) * sizeof(a->used[0]));
+	a->used[k].start = pos;
+	a->used[k].size = size;
+	a->count++;
+	*out = pos;
+	return true;
+}
+
+static void ds_arena_free(struct ds_arena* a, uint32_t start) {
+	for(uint32_t k = 0; k < a->count; k++) {
+		if(a->used[k].start == start) {
+			memmove(&a->used[k], &a->used[k + 1],
+					(a->count - k - 1) * sizeof(a->used[0]));
+			a->count--;
+			return;
+		}
+	}
+}
+
+/* Copies to texture VRAM (offset in the 512 KiB texture space). The banks
+ * are switched to the CPU for the copy; VRAM takes no 8 bit writes. */
+static void ds_vram_write(uint32_t offset, const void* src, size_t bytes) {
+	u32 saved = vramSetPrimaryBanks(VRAM_A_LCD, VRAM_B_LCD, VRAM_C_LCD,
+									VRAM_D_LCD);
+	vu16* dst = (vu16*)((uint8_t*)VRAM_A + offset);
+	const uint16_t* s = src;
+	for(size_t k = 0; k < bytes / 2; k++)
+		dst[k] = s[k];
+	vramRestorePrimaryBanks(saved);
+}
+
+/* Copies to palette VRAM; mapped to the CPU, banks E, F and G follow each
+ * other just like the palette slots 0-3, 4 and 5 they back. */
+static void ds_palette_write(uint32_t offset, const uint16_t* src,
+							 size_t count) {
+	vramSetBankE(VRAM_E_LCD);
+	vramSetBankF(VRAM_F_LCD);
+	vramSetBankG(VRAM_G_LCD);
+	vu16* dst = (vu16*)((uint8_t*)VRAM_E + offset);
+	for(size_t k = 0; k < count; k++)
+		dst[k] = src[k];
+	vramSetBankE(VRAM_E_TEX_PALETTE);
+	vramSetBankF(VRAM_F_TEX_PALETTE_SLOT4);
+	vramSetBankG(VRAM_G_TEX_PALETTE_SLOT5);
+}
+
 static void ds_tex_vram_free(struct tex_gfx* tex) {
-	if(tex->name)
-		glDeleteTextures(1, &tex->name);
+	if(!tex->name)
+		return;
+	if(tex->ds_comp) {
+		ds_arena_free(tex->ds_vram < DS_SLOT_SIZE ? &ds_arena_comp[0] :
+													&ds_arena_comp[1],
+					  tex->ds_vram);
+		ds_arena_free(&ds_arena_palette, tex->ds_vram_pal);
+	} else {
+		ds_arena_free(&ds_arena_direct, tex->ds_vram);
+	}
 	tex->name = 0;
 }
 
@@ -118,12 +232,280 @@ static bool ds_tex_evict_one(const struct tex_gfx* keep) {
 	return true;
 }
 
-/* TEXTURE_SIZE_8 == 0, each step doubles the size. */
-static int ds_tex_size_enum(int size) {
-	int e = TEXTURE_SIZE_8;
-	while((8 << e) < size)
-		e++;
-	return e;
+
+static uint32_t ds_tex_param(const struct tex_gfx* tex, uint32_t format) {
+	return ((tex->ds_vram >> 3) & 0xFFFF)
+		| (tex->ds_repeat ? (BIT(16) | BIT(17)) : 0)
+		| ((uint32_t)ds_tex_size_enum(tex->ds_width) << 20)
+		| ((uint32_t)ds_tex_size_enum(tex->ds_height) << 23)
+		| (format << 26);
+}
+
+/* Puts the texture into VRAM, evicting others if needed. */
+static bool ds_tex_upload(struct tex_gfx* tex) {
+	size_t texels = (size_t)tex->ds_width * tex->ds_height;
+
+	if(tex->ds_comp) {
+		size_t blocks = texels / 16;
+		/* a fully transparent texture has no palette, it gets a minimal one
+		 * so that every resident texture owns a palette block */
+		size_t pal_bytes = tex->ds_comp_palette * 2;
+		if(pal_bytes < 16)
+			pal_bytes = 16;
+		uint32_t off, pal = 0;
+		for(;;) {
+			bool ok = ds_arena_alloc(&ds_arena_comp[0], blocks * 4, &off)
+				|| ds_arena_alloc(&ds_arena_comp[1], blocks * 4, &off);
+			if(ok && ds_arena_alloc(&ds_arena_palette, pal_bytes, &pal))
+				break;
+			if(ok)
+				ds_arena_free(off < DS_SLOT_SIZE ? &ds_arena_comp[0] :
+												   &ds_arena_comp[1],
+							  off);
+			if(!ds_tex_evict_one(tex))
+				return false;
+		}
+		/* block index data: slot 1, at half the offset in its slot */
+		uint32_t index_off = DS_SLOT_SIZE + (off % DS_SLOT_SIZE) / 2
+			+ (off >= 2 * DS_SLOT_SIZE ? DS_SLOT_SIZE / 2 : 0);
+		const uint8_t* c = tex->ds_comp;
+		ds_vram_write(off, c, blocks * 4);
+		ds_vram_write(index_off, c + blocks * 4, blocks * 2);
+		if(tex->ds_comp_palette)
+			ds_palette_write(pal, (const uint16_t*)(c + blocks * 6),
+							 tex->ds_comp_palette);
+
+		tex->ds_vram = off;
+		tex->ds_vram_pal = pal;
+		tex->ds_param = ds_tex_param(tex, GL_COMPRESSED);
+		tex->name = 1;
+		return true;
+	}
+
+	if(!tex->ds_texels)
+		return false;
+
+	uint32_t off;
+	while(!ds_arena_alloc(&ds_arena_direct, texels * 2, &off)) {
+		if(!ds_tex_evict_one(tex))
+			return false;
+	}
+	ds_vram_write(off, tex->ds_texels, texels * 2);
+	tex->ds_vram = off;
+	tex->ds_vram_pal = 0;
+	tex->ds_param = ds_tex_param(tex, GL_RGBA);
+	tex->name = 1;
+	return true;
+}
+
+void tex_ds_bind(struct tex_gfx* tex) {
+	if(tex) {
+		tex->ds_last_used = ds_tex_frame;
+		if(!tex->name)
+			ds_tex_upload(tex);
+	}
+
+	if(tex && tex->name) {
+		GFX_TEX_FORMAT = tex->ds_param;
+		GFX_PAL_FORMAT = tex->ds_vram_pal >> 4;
+	} else {
+		GFX_TEX_FORMAT = 0;
+	}
+}
+
+/* --- 4x4 texel compression ------------------------------------------------
+ * Each 4x4 block: 32 bits of 2 bit texel indices (row by row, texel 0 in
+ * bits 0-1) and a 16 bit index word (bits 0-13: palette offset in 4 byte
+ * units, bits 14-15: mode). Mode 2 uses four palette colors, mode 0 three
+ * and index 3 is transparent. A block with up to four (three with
+ * transparency) colors is exact, otherwise the colors are reduced with a
+ * few k-means steps. Identical palettes are stored once. The DS output has
+ * 5 bits per channel; on the game's 16x16 textures the difference is hard
+ * to see, and the textures shrink to 3 bits per texel. */
+static inline int ds_color_dist(uint16_t a, uint16_t b) {
+	int dr = (int)(a & 31) - (int)(b & 31);
+	int dg = (int)((a >> 5) & 31) - (int)((b >> 5) & 31);
+	int db = (int)((a >> 10) & 31) - (int)((b >> 10) & 31);
+	return dr * dr + dg * dg + db * db;
+}
+
+/* Reduces the n distinct colors (with their counts) to k representatives. */
+static void ds_block_colors(const uint16_t* colors, const uint8_t* counts,
+							int n, int k, uint16_t* out) {
+	if(n <= k) {
+		for(int j = 0; j < k; j++)
+			out[j] = colors[j < n ? j : 0];
+		return;
+	}
+
+	/* farthest point start: brightest color, then the color farthest
+	 * from the chosen ones */
+	int best = 0, best_v = -1;
+	for(int i = 0; i < n; i++) {
+		int v = (colors[i] & 31) + ((colors[i] >> 5) & 31)
+			+ ((colors[i] >> 10) & 31);
+		if(v > best_v) {
+			best_v = v;
+			best = i;
+		}
+	}
+	out[0] = colors[best];
+	for(int j = 1; j < k; j++) {
+		int far = 0, far_d = -1;
+		for(int i = 0; i < n; i++) {
+			int d = 1 << 30;
+			for(int m = 0; m < j; m++) {
+				int dm = ds_color_dist(colors[i], out[m]);
+				if(dm < d)
+					d = dm;
+			}
+			if(d > far_d) {
+				far_d = d;
+				far = i;
+			}
+		}
+		out[j] = colors[far];
+	}
+
+	for(int iter = 0; iter < 4; iter++) {
+		int sum[4][3] = {{0}}, weight[4] = {0};
+		for(int i = 0; i < n; i++) {
+			int m_best = 0, d_best = 1 << 30;
+			for(int m = 0; m < k; m++) {
+				int d = ds_color_dist(colors[i], out[m]);
+				if(d < d_best) {
+					d_best = d;
+					m_best = m;
+				}
+			}
+			sum[m_best][0] += (colors[i] & 31) * counts[i];
+			sum[m_best][1] += ((colors[i] >> 5) & 31) * counts[i];
+			sum[m_best][2] += ((colors[i] >> 10) & 31) * counts[i];
+			weight[m_best] += counts[i];
+		}
+		for(int m = 0; m < k; m++) {
+			if(!weight[m])
+				continue;
+			int w = weight[m];
+			out[m] = (uint16_t)(((sum[m][0] + w / 2) / w)
+								| (((sum[m][1] + w / 2) / w) << 5)
+								| (((sum[m][2] + w / 2) / w) << 10));
+		}
+	}
+}
+
+/* Compresses direct texels (bit 15 = opaque). Returns the blob (texel words,
+ * index words, palette) or NULL if out of memory. */
+static uint8_t* ds_tex_compress(const uint16_t* texels, int width, int height,
+								uint32_t* palette_count) {
+	int bw = width / 4, bh = height / 4;
+	size_t blocks = (size_t)bw * bh;
+	size_t hash_size = 16;
+	while(hash_size < blocks * 2)
+		hash_size <<= 1;
+
+	uint32_t* words = malloc(blocks * 4);
+	uint16_t* index = malloc(blocks * 2);
+	uint16_t* palette = malloc(blocks * 4 * 2);
+	uint32_t* hash = calloc(hash_size, sizeof(uint32_t));
+	uint8_t* blob = NULL;
+	size_t pal_n = 0;
+
+	if(!words || !index || !palette || !hash)
+		goto done;
+
+	for(int by = 0; by < bh; by++) {
+		for(int bx = 0; bx < bw; bx++) {
+			uint16_t px[16];
+			uint16_t colors[16];
+			uint8_t counts[16];
+			int n = 0, opaque = 0;
+			for(int k = 0; k < 16; k++) {
+				px[k] = texels[(by * 4 + k / 4) * width + bx * 4 + k % 4];
+				if(!(px[k] & BIT(15)))
+					continue;
+				opaque++;
+				uint16_t c = px[k] & 0x7FFF;
+				int i = 0;
+				while(i < n && colors[i] != c)
+					i++;
+				if(i == n) {
+					colors[n] = c;
+					counts[n++] = 0;
+				}
+				counts[i]++;
+			}
+
+			size_t b = (size_t)by * bw + bx;
+			if(opaque == 0) {
+				words[b] = 0xFFFFFFFF; /* all index 3: transparent */
+				index[b] = 0;          /* mode 0 */
+				continue;
+			}
+
+			bool transparent = opaque < 16;
+			int k = transparent ? 3 : 4;
+			uint16_t pal[4];
+			ds_block_colors(colors, counts, n, k, pal);
+			if(transparent)
+				pal[3] = pal[0];
+
+			/* store the palette once */
+			uint32_t h = 2166136261u;
+			for(int j = 0; j < 4; j++)
+				h = (h ^ pal[j]) * 16777619u;
+			size_t slot = h & (hash_size - 1);
+			uint32_t entry = 0;
+			while(hash[slot]) {
+				uint32_t e = hash[slot] - 1;
+				if(!memcmp(palette + e, pal, sizeof(pal))) {
+					entry = e;
+					break;
+				}
+				slot = (slot + 1) & (hash_size - 1);
+			}
+			if(!hash[slot]) {
+				entry = pal_n;
+				memcpy(palette + pal_n, pal, sizeof(pal));
+				pal_n += 4;
+				hash[slot] = entry + 1;
+			}
+
+			uint32_t word = 0;
+			for(int t = 0; t < 16; t++) {
+				uint32_t v = 3;
+				if(px[t] & BIT(15)) {
+					int d_best = 1 << 30;
+					for(int m = 0; m < k; m++) {
+						int d = ds_color_dist(px[t] & 0x7FFF, pal[m]);
+						if(d < d_best) {
+							d_best = d;
+							v = m;
+						}
+					}
+				}
+				word |= v << (t * 2);
+			}
+			words[b] = word;
+			/* 4 palette entries = 8 bytes = 2 units of 4 bytes */
+			index[b] = (uint16_t)((entry / 2) | (transparent ? 0 : 2 << 14));
+		}
+	}
+
+	blob = malloc(blocks * 6 + pal_n * 2);
+	if(blob) {
+		memcpy(blob, words, blocks * 4);
+		memcpy(blob + blocks * 4, index, blocks * 2);
+		memcpy(blob + blocks * 6, palette, pal_n * 2);
+		*palette_count = pal_n;
+	}
+
+done:
+	free(words);
+	free(index);
+	free(palette);
+	free(hash);
+	return blob;
 }
 
 static uint16_t ds_tex_texel(const uint8_t* c, enum tex_format type) {
@@ -170,135 +552,6 @@ static uint8_t* ds_tex_lookup_copy(const uint8_t* img, size_t width,
 	return out;
 }
 
-static int ds_tex_upload(struct tex_gfx* tex, const uint16_t* texels) {
-	for(;;) {
-		int name = 0;
-		if(glGenTextures(1, &name)) {
-			glBindTexture(0, name);
-			if(glTexImage2D(0, 0, GL_RGBA, ds_tex_size_enum(tex->ds_width),
-							ds_tex_size_enum(tex->ds_height), 0, TEXGEN_OFF,
-							texels)) {
-				glTexParameter(0, tex->ds_repeat ?
-								   (GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T) :
-								   0);
-				return name;
-			}
-			glDeleteTextures(1, &name);
-		}
-
-		if(!ds_tex_evict_one(tex))
-			return 0;
-	}
-}
-
-/* Texture cache files, relative to the game directory. */
-#define DS_TEX_STREAM_DIR "dscache"
-
-/* Reads the texels of a streamed texture back from its cache file and
- * uploads them. The buffer only lives during the upload (glTexImage2D
- * copies synchronously). */
-static int ds_tex_upload_streamed(struct tex_gfx* tex) {
-	size_t size = (size_t)tex->ds_width * tex->ds_height * sizeof(uint16_t);
-	uint16_t* texels = malloc(size);
-	if(!texels)
-		return 0;
-
-	int name = 0;
-	FILE* f = fopen(tex->ds_stream_file, "rb");
-	if(f) {
-		if(fread(texels, 1, size, f) == size) {
-			DC_FlushRange(texels, size);
-			name = ds_tex_upload(tex, texels);
-		}
-		fclose(f);
-	}
-
-	free(texels);
-	return name;
-}
-
-int tex_ds_vram_name(struct tex_gfx* tex) {
-	if(!tex)
-		return 0;
-
-	tex->ds_last_used = ds_tex_frame;
-
-	if(!tex->name) {
-		if(tex->ds_texels)
-			tex->name = ds_tex_upload(tex, tex->ds_texels);
-		else if(tex->ds_stream_file && ds_tex_frame >= tex->ds_retry_frame) {
-			tex->name = ds_tex_upload_streamed(tex);
-			/* no SD card read every frame while VRAM stays full */
-			if(!tex->name)
-				tex->ds_retry_frame = ds_tex_frame + 30;
-		}
-	}
-
-	return tex->name;
-}
-
-static void ds_tex_stream(struct tex_gfx* tex, size_t index) {
-	if(!tex->ds_texels)
-		return;
-
-	char path[32];
-	snprintf(path, sizeof(path), DS_TEX_STREAM_DIR "/tex%03u.bin",
-			 (unsigned)index);
-
-	size_t size = (size_t)tex->ds_width * tex->ds_height * sizeof(uint16_t);
-	FILE* f = fopen(path, "wb");
-	if(!f)
-		return;
-	bool ok = fwrite(tex->ds_texels, 1, size, f) == size;
-	ok = (fclose(f) == 0) && ok;
-
-	char* file = ok ? strdup(path) : NULL;
-	if(!file) {
-		remove(path);
-		return;
-	}
-
-	free(tex->ds_stream_file);
-	tex->ds_stream_file = file;
-	free(tex->ds_texels);
-	tex->ds_texels = NULL;
-}
-
-/* Textures that are not drawn every frame but are needed at once when they
- * are (the inventory screens, the hotbar) keep their RAM copy: re-reading
- * one from the SD card after a VRAM eviction needs a temporary buffer and
- * the card. When that failed (low or fragmented heap, card busy with the
- * world) the texture stayed missing and was only retried 30 frames later:
- * the inventory turned white. Re-uploading from RAM cannot fail. The block
- * atlas and the font are drawn every frame in game and therefore never
- * evicted there; keeping them as well cost 160 KiB of the scarce heap. */
-static bool ds_tex_keep_in_ram(const struct tex_gfx* tex) {
-	return tex == &texture_items || tex == &texture_gui2
-		|| tex == &texture_gui_inventory
-		|| tex == &texture_gui_creative_inventory
-		|| tex == &texture_gui_crafting || tex == &texture_gui_chest
-		|| tex == &texture_anim || tex == &texture_fog
-		|| tex == &texture_pointer;
-}
-
-void tex_ds_stream_all(void) {
-	/* rewritten on every start, the texture pack may have changed.
-	 * libsysbase's mkdir() does not resolve relative paths against the
-	 * working directory: without a device prefix it uses the default device,
-	 * which is unset (-1) here, and then indexes devoptab_list[-1]. */
-	char dir[160];
-	if(!getcwd(dir, sizeof(dir)) || !strchr(dir, ':'))
-		return; /* no filesystem mounted, keep all texels in RAM */
-	size_t len = strlen(dir);
-	snprintf(dir + len, sizeof(dir) - len, "%s" DS_TEX_STREAM_DIR,
-			 (len > 0 && dir[len - 1] == '/') ? "" : "/");
-	mkdir(dir, 0777);
-	for(size_t k = 0; k < ds_tex_cache_count; k++) {
-		if(!ds_tex_keep_in_ram(ds_tex_cache[k]))
-			ds_tex_stream(ds_tex_cache[k], k);
-	}
-}
-
 void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 				  enum tex_format type, bool linear) {
 	assert(tex && img && width > 0 && height > 0);
@@ -327,20 +580,21 @@ void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 		}
 	}
 
-	/* glTexImage2D copies via DMA, which bypasses the data cache */
-	DC_FlushRange(texels, pw * ph * sizeof(uint16_t));
-
 	ds_tex_vram_free(tex);
-	if(tex->ds_texels)
-		free(tex->ds_texels);
-	free(tex->ds_stream_file); /* new texels replace the cached ones */
-	tex->ds_stream_file = NULL;
-	tex->ds_retry_frame = 0;
-
-	tex->ds_texels = texels;
+	free(tex->ds_texels);
+	free(tex->ds_comp);
+	tex->ds_texels = NULL;
+	tex->ds_comp = NULL;
 	tex->ds_width = pw;
 	tex->ds_height = ph;
 	tex->ds_last_used = 0;
+
+	/* keep the compressed copy only, the direct texels are the fallback */
+	tex->ds_comp = ds_tex_compress(texels, pw, ph, &tex->ds_comp_palette);
+	if(tex->ds_comp)
+		free(texels);
+	else
+		tex->ds_texels = texels;
 	ds_tex_register(tex);
 
 	if(tex->data)
@@ -360,18 +614,14 @@ void tex_gfx_wrap_mode(struct tex_gfx* tex, bool repeat) {
 	assert(tex);
 
 	tex->ds_repeat = repeat;
-
-	if(!tex->name)
-		return; /* applied on upload */
-
-	glBindTexture(0, tex->name);
-	glTexParameter(0, repeat ? (GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T) : 0);
+	if(tex->name)
+		tex->ds_param = ds_tex_param(tex, tex->ds_comp ? GL_COMPRESSED : GL_RGBA);
 }
 
 void tex_gfx_bind(struct tex_gfx* tex, int slot) {
 	assert(tex);
 	(void)slot; /* the DS has a single texture unit */
-	glBindTexture(0, tex_ds_vram_name(tex));
+	tex_ds_bind(tex);
 }
 
 void tex_gfx_lookup(struct tex_gfx* tex, int x, int y, uint8_t* color) {
