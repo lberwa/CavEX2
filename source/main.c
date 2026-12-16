@@ -524,6 +524,19 @@ static bool ds_mount_sd_fallback(void) {
 unsigned ds_gui_frames_per_s;
 #endif
 
+#ifdef PLATFORM_DS
+/* Starts the bottom screen pass (draw) or its change check: the same state
+ * before both, the hash covers the state the draw calls see. */
+static void ds_gui_pass_begin(bool draw) {
+	mat4 identity;
+	glm_mat4_identity(identity);
+	gfx_mode_gui();
+	gfx_matrix_modelview(identity);
+	gfx_ds_gui_hash_begin(draw);
+	gutil_bg();
+}
+#endif
+
 /* The 2D pass of the active screen (render2D, or the portal loading
  * screen). On the DS it goes to the bottom screen (ds_render_frame). */
 static void render_2d_pass(void) {
@@ -1308,6 +1321,12 @@ int main(int argc, char **argv)
 		static ptime_t ds_gui_time;
 		if(time_diff_ms(ds_gui_time, time_get()) >= 1000)
 			ds_gui_dirty = true;
+		extern unsigned tex_ds_uploads;
+		static unsigned ds_uploads_seen;
+		if(tex_ds_uploads != ds_uploads_seen) {
+			ds_uploads_seen = tex_ds_uploads;
+			ds_gui_dirty = true;
+		}
 		bool ds_gui_frame = ds_gui_dirty
 			&& !(ds_last_gui && gstate.current_screen == &screen_ingame);
 		static ptime_t ds_gui_count_time;
@@ -1333,10 +1352,7 @@ int main(int argc, char **argv)
 #ifdef PLATFORM_DS
 		if(ds_gui_frame) {
 			gfx_clear_buffers(0, 0, 0);
-			gfx_fog(false);
-			gfx_mode_gui();
-			gutil_bg();
-			gfx_ds_gui_hash_begin(true);
+			ds_gui_pass_begin(true);
 			render_2d_pass();
 			ds_gui_shown_hash = gfx_ds_gui_hash_end();
 			ds_gui_dirty = false;
@@ -1745,7 +1761,7 @@ int main(int argc, char **argv)
 		/* every frame without the bottom screen only checks whether the 2D
 		 * pass would draw something else than shown there */
 		if(!ds_gui_frame) {
-			gfx_ds_gui_hash_begin(false);
+			ds_gui_pass_begin(false);
 			render_2d_pass();
 			ds_gui_dirty = gfx_ds_gui_hash_end() != ds_gui_shown_hash;
 		}

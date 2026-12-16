@@ -113,7 +113,17 @@ void debug_log_console_show(void) {
 }
 
 void debug_log_console_hide(void) {
+	/* stdout stays hooked to the console: give it a map in RAM, the VRAM
+	 * address of its map is the GUI's (bank C) from now on */
+	static u16 dummy_map[32 * 32];
+	static PrintConsole dummy;
 	mutexLock(&debug_log_mutex);
+	if(debug_log_console) {
+		dummy = *debug_log_console;
+		dummy.fontBgMap = dummy_map;
+		dummy.fontBgGfx = NULL;
+		consoleSelect(&dummy);
+	}
 	debug_log_console = NULL;
 	debug_log_split = false;
 	vramSetBankH(VRAM_H_LCD);

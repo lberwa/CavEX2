@@ -248,7 +248,13 @@ static uint32_t ds_tex_param(const struct tex_gfx* tex, uint32_t format) {
 }
 
 /* Puts the texture into VRAM, evicting others if needed. */
+/* uploads so far: an upload maps banks A and B away from the 3D engine for
+ * a moment, the frame drawn then may show broken texels (main.c redraws
+ * the bottom screen, its image would keep them) */
+unsigned tex_ds_uploads;
+
 static bool ds_tex_upload(struct tex_gfx* tex) {
+	tex_ds_uploads++;
 	size_t texels = (size_t)tex->ds_width * tex->ds_height;
 
 	if(tex->ds_comp) {

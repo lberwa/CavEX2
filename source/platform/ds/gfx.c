@@ -726,7 +726,9 @@ void gfx_finish(bool vsync) {
 
 	/* adapt the GUI reserve to what the GUI used in this frame; counters
 	 * of an overflowed frame are meaningless, keep the reserve then */
-	if(ds_gui_start_polygons >= 0) {
+	if(ds_gui_start_polygons >= 0 && !ds_screen_pending_gui) {
+		/* (a bottom screen frame is all GUI and no measure for the world
+		 * frames) */
 		int polys = (int)DS_POLYGON_COUNT - ds_gui_start_polygons;
 		int verts = (int)DS_VERTEX_COUNT - ds_gui_start_vertices;
 		bool overflow = DS_POLYGON_COUNT >= DS_MAX_POLYGONS
@@ -751,8 +753,9 @@ void gfx_finish(bool vsync) {
 	ds_gui_start_polygons = -1;
 
 	/* manual sort: translucent polygons keep submission order (GUI) */
-	glFlush(GL_TRANS_MANUALSORT);
+	/* before the flush: the VBlank of the swap may come right after it */
 	ds_screens_flushed();
+	glFlush(GL_TRANS_MANUALSORT);
 }
 
 void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {

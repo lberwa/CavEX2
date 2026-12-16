@@ -162,7 +162,7 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 	 * scaled down, and the DS cannot invert the colours behind it: a
 	 * translucent white plus from two bars, one screen pixel (two GUI units)
 	 * thick. */
-	if(gstate.current_screen == &screen_ingame) {
+	if(s == &screen_ingame) {
 		int len = 10 * GFX_GUI_SCALE;
 		int thick = 2;
 		int mx = gfx_width() / 2;
@@ -672,9 +672,11 @@ static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 		int hud_gap = (GFX_GUI_SCALE * 16) * 8 / 5;
 		int hx = (gfx_width() - 182 * GFX_GUI_SCALE) / 2;
 		int hy = gfx_height() - hud_gap - 22 * GFX_GUI_SCALE;
-		input_ds_set_camera_area(hy);
+		bool ingame = screen_get_player(gstate_active_player())
+			== &screen_ingame;
+		input_ds_set_camera_area(ingame ? hy : 0);
 		int tx, ty;
-		if(input_ds_tap(&tx, &ty) && tx >= hx && tx < hx + 182 * GFX_GUI_SCALE
+		if(ingame && input_ds_tap(&tx, &ty) && tx >= hx && tx < hx + 182 * GFX_GUI_SCALE
 		   && ty >= hy && ty < hy + 22 * GFX_GUI_SCALE) {
 			int k = (tx - hx - GFX_GUI_SCALE) / (20 * GFX_GUI_SCALE);
 			if(k < 0)
