@@ -342,6 +342,8 @@ mac-clean:
 	@echo "cleaning ..."
 	@rm -rf $(MAC_BUILD)
 
+# Builds only the game client (cavex); "make pc" builds the server, lobby and
+# tests as well.
 pc-just-make:
 	@[ -d $(PC_BUILD) ] || mkdir -p $(PC_BUILD)
 	@[ -d $(PC_BUILD)/tmp ] || mkdir -p $(PC_BUILD)/tmp
@@ -352,7 +354,7 @@ pc-just-make:
 	@cp $(CURDIR)/2CMakeLists.txt $(PC_BUILD)/CMakeLists.txt
 
 	@cd $(PC_BUILD) && unset CC CXX CPPFLAGS CFLAGS CXXFLAGS LDFLAGS && TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" cmake -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF .
-	@cd $(PC_BUILD) && env TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" $(MAKE) -j$(nropt)
+	@cd $(PC_BUILD) && env TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" $(MAKE) -j$(nropt) cavex
 
 config:
 	@jq --arg home "$(HOME_PATH)" \

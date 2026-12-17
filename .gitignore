@@ -22,6 +22,9 @@ CMakeFiles/
 CMakeCache.txt
 buildpc/
 build/
+build-ds/
+cavex2.elf
+cavex2.nds
 boot.elf
 boot.dol
 ffCavEX.dol

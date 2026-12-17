@@ -641,3 +641,19 @@ if(IS_PC_BUILD AND NOT WIN32)
         target_link_libraries(${t} ${CAVEX_TLS_LIBS} ZLIB::ZLIB ${CMAKE_THREAD_LIBS_INIT} m)
     endforeach()
 endif()
+
+
+# The test programs are left out of a plain "make"; build them explicitly,
+# one by name ("make test_tls") or all at once ("make tests").
+set(CAVEX_TESTS test_world test_protocol test_players test_time test_tls
+    test_deleted test_legacy test_lobby)
+set(CAVEX_TESTS_PRESENT)
+foreach(t ${CAVEX_TESTS})
+    if(TARGET ${t})
+        set_target_properties(${t} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+        list(APPEND CAVEX_TESTS_PRESENT ${t})
+    endif()
+endforeach()
+if(CAVEX_TESTS_PRESENT)
+    add_custom_target(tests DEPENDS ${CAVEX_TESTS_PRESENT})
+endif()
