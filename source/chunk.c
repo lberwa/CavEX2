@@ -474,6 +474,7 @@ static size_t chunk_ds_water_promised;
 
 void chunk_ds_frame_begin(void) {
 	chunk_ds_water_promised = 0;
+	gfx_ds_chunks_begin();
 }
 #endif
 

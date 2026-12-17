@@ -393,6 +393,21 @@ static int ds_skipped_draws;
 static unsigned ds_sync_timeouts, ds_sync_start_max, ds_sync_skip_max;
 static unsigned ds_frame_skips;
 static bool ds_frame_started;
+/* at the first skipped world draw of the frame with the most skips:
+ * polygons and vertices counted, vertices asked for, GUI reserve
+ * (polygons), polygons counted when the chunks started */
+static unsigned ds_skip_at_p, ds_skip_at_v, ds_skip_req, ds_skip_res;
+static unsigned ds_frame_first[4], ds_chunks_start, ds_frame_chunks_start;
+static unsigned ds_shown_detail[5];
+
+void gfx_ds_chunks_begin(void) {
+	ds_frame_chunks_start = DS_POLYGON_COUNT;
+}
+
+void gfx_ds_sync_detail(unsigned* d) {
+	for(int k = 0; k < 5; k++)
+		d[k] = ds_shown_detail[k];
+}
 
 void gfx_ds_sync_stats(unsigned* timeouts, unsigned* start_polys,
 					   unsigned* skipped) {
@@ -403,6 +418,11 @@ void gfx_ds_sync_stats(unsigned* timeouts, unsigned* start_polys,
 	if(now - last >= TICK_FREQ) {
 		shown_start = ds_sync_start_max;
 		shown_skip = ds_sync_skip_max;
+		ds_shown_detail[0] = ds_skip_at_p;
+		ds_shown_detail[1] = ds_skip_at_v;
+		ds_shown_detail[2] = ds_skip_req;
+		ds_shown_detail[3] = ds_skip_res;
+		ds_shown_detail[4] = ds_chunks_start;
 		ds_sync_start_max = ds_sync_skip_max = 0;
 		last = now;
 	}
@@ -430,6 +450,12 @@ static bool ds_world_budget_ok(size_t vertex_count) {
 	   || DS_POLYGON_COUNT + vertex_count / 4
 		   > DS_MAX_POLYGONS - ds_gui_reserve_polygons) {
 		ds_skipped_draws++;
+		if(!ds_frame_skips) {
+			ds_frame_first[0] = DS_POLYGON_COUNT;
+			ds_frame_first[1] = DS_VERTEX_COUNT;
+			ds_frame_first[2] = (unsigned)vertex_count;
+			ds_frame_first[3] = ds_gui_reserve_polygons;
+		}
 		ds_frame_skips++;
 		return false;
 	}
@@ -746,9 +772,18 @@ void gfx_finish(bool vsync) {
 	}
 
 	/* skipped frame: no geometry was sent, without a flush the hardware
-	 * keeps showing the previous frame */
-	if(ds_frame_skipped)
+	 * keeps showing the previous frame. The GUI start must still be reset:
+	 * the change check of the bottom screen switches to the GUI in skipped
+	 * frames too, and a start kept from such a frame made the next world
+	 * frame count all its geometry as GUI (the reserve grew to the size of
+	 * the world, the frame after it lost most chunks). */
+	if(ds_frame_skipped) {
+		ds_gui_start_vertices = -1;
+		ds_gui_start_polygons = -1;
+		ds_frame_skips = 0;
+		ds_frame_started = false;
 		return;
+	}
 
 	/* adapt the GUI reserve to what the GUI used in this frame; counters
 	 * of an overflowed frame are meaningless, keep the reserve then */
@@ -779,8 +814,14 @@ void gfx_finish(bool vsync) {
 	ds_gui_start_polygons = -1;
 
 	/* manual sort: translucent polygons keep submission order (GUI) */
-	if(ds_frame_skips > ds_sync_skip_max)
+	if(ds_frame_skips > ds_sync_skip_max) {
 		ds_sync_skip_max = ds_frame_skips;
+		ds_skip_at_p = ds_frame_first[0];
+		ds_skip_at_v = ds_frame_first[1];
+		ds_skip_req = ds_frame_first[2];
+		ds_skip_res = ds_frame_first[3];
+		ds_chunks_start = ds_frame_chunks_start;
+	}
 	ds_frame_skips = 0;
 	ds_frame_started = false;
 

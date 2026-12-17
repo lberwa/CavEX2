@@ -794,6 +794,17 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	snprintf(str, sizeof(str), "%zu chunks, gui %u/s, sync %u/%u/%u",
 			 gstate.stats.chunks_rendered, ds_gui_frames_per_s, sync_to,
 			 sync_start, sync_skip);
+	{
+		/* first skipped draw of that frame: polygons, vertices, vertices
+		 * asked for, GUI reserve; polygons when the chunks started */
+		char dstr[64];
+		unsigned d[5];
+		gfx_ds_sync_detail(d);
+		snprintf(dstr, sizeof(dstr), "skip p%u v%u q%u r%u c%u", d[0], d[1],
+				 d[2], d[3], d[4]);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 13, dstr,
+				   GFX_GUI_SCALE * 8, true);
+	}
 #else
 	snprintf(str, sizeof(str), "%zu chunks", gstate.stats.chunks_rendered);
 #endif

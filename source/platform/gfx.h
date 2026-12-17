@@ -79,6 +79,10 @@ void gfx_ds_gui_hash_pause(bool pause);
  * world frame, most world draws skipped by the budget in one frame */
 void gfx_ds_sync_stats(unsigned* timeouts, unsigned* start_polys,
 					   unsigned* skipped);
+/* for the frame with the most skips: polygons, vertices, vertices asked for
+ * and GUI reserve at its first skip, polygons when its chunks started */
+void gfx_ds_sync_detail(unsigned* detail5);
+void gfx_ds_chunks_begin(void);
 #define GFX_SKIP_FRAME(scene_changed) gfx_ds_skip_frame(scene_changed)
 #else
 #define GFX_SKIP_FRAME(scene_changed) ((void)(scene_changed), false)
