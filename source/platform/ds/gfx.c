@@ -641,7 +641,9 @@ float gfx_lookup_light(uint8_t light) {
 }
 
 void gfx_clear_buffers(uint8_t r, uint8_t g, uint8_t b) {
-	glClearColor(r >> 3, g >> 3, b >> 3, 31);
+	/* written at the swap of this frame (ds/screens.c) */
+	ds_screen_clear_pending = (uint16_t)((r >> 3) | ((g >> 3) << 5)
+										 | ((b >> 3) << 10));
 }
 
 static bool ds_frame_skipped = false;
@@ -769,6 +771,14 @@ void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
 	 * the other threads, the old frame stays on screen meanwhile anyway. */
 	for(int k = 0; k < 2 && (DS_VERTEX_COUNT || DS_POLYGON_COUNT); k++)
 		swiWaitForVBlank();
+	/* No geometry of the next frame before the VBlank interrupt has taken
+	 * the swap of this one (ds/screens.c): commands sent earlier run right
+	 * at the swap, the interrupt would see the engine busy and miss it, and
+	 * the screens would show the frames with the wrong type and clear
+	 * color. */
+	for(int k = 0; k < 8 && ds_screen_swap_pending; k++)
+		swiWaitForVBlank();
+
 	/* VBlank just started: the next frame is not being rendered yet */
 	ds_fog_apply();
 	threadSleep((ds_frame_skipped ? DS_IDLE_SLEEP_MS : DS_WORKER_SLICE_MS)

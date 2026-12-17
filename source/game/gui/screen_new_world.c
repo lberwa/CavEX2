@@ -333,6 +333,13 @@ void screen_new_world_update(struct screen* s, float dt) {
 	}
 }
 
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, this screen on the bottom one */
+static void screen_new_world_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
+
 void screen_new_world_render2d(struct screen* s, int width, int height) {
 	(void)s;
 	int scale = GFX_GUI_SCALE;
@@ -378,6 +385,10 @@ struct screen screen_new_world = {
 	.reset = screen_new_world_reset,
 	.update = screen_new_world_update,
 	.render2D = screen_new_world_render2d,
+#ifdef PLATFORM_DS
+	.render3D = screen_new_world_render3D,
+#else
 	.render3D = NULL,
+#endif
 	.render_world = false,
 };

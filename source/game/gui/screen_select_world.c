@@ -235,6 +235,13 @@ static void screen_sworld_update(struct screen* s, float dt) {
 	}
 }
 
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, this screen on the bottom one */
+static void screen_sworld_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
+
 static void screen_sworld_render2D(struct screen* s, int width, int height) {
 	sworld_layout(height);
 
@@ -310,6 +317,10 @@ struct screen screen_select_world = {
 	.reset = screen_sworld_reset,
 	.update = screen_sworld_update,
 	.render2D = screen_sworld_render2D,
+#ifdef PLATFORM_DS
+	.render3D = screen_sworld_render3D,
+#else
 	.render3D = NULL,
+#endif
 	.render_world = false,
 };

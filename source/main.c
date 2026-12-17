@@ -1351,7 +1351,9 @@ int main(int argc, char **argv)
 		bool rendered_2d = false;
 #ifdef PLATFORM_DS
 		if(ds_gui_frame) {
-			gfx_clear_buffers(0, 0, 0);
+			/* no gfx_clear_buffers: gutil_bg covers the whole screen, and a
+			 * clear color of its own reached the first refresh of the next
+			 * world frame (a black sky) */
 			ds_gui_pass_begin(true);
 			render_2d_pass();
 			ds_gui_shown_hash = gfx_ds_gui_hash_end();

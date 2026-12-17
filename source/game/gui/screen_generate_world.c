@@ -87,6 +87,13 @@ static void screen_gworld_update(struct screen* s, float dt) {
 		screen_set(&screen_ingame);
 }
 
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, this screen on the bottom one */
+static void screen_gworld_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
+
 static void screen_gworld_render2D(struct screen* s, int width, int height) {
 	gutil_bg();
 
@@ -115,6 +122,10 @@ struct screen screen_generate_world = {
 	.reset = screen_gworld_reset,
 	.update = screen_gworld_update,
 	.render2D = screen_gworld_render2D,
+#ifdef PLATFORM_DS
+	.render3D = screen_gworld_render3D,
+#else
 	.render3D = NULL,
+#endif
 	.render_world = false,
 };

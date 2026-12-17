@@ -42,6 +42,11 @@ static bool ds_screen_pending_gui; /* type of the frame being built */
 static volatile bool ds_screen_shown_gui; /* type of the frame on display */
 /* a flushed frame waits for its swap; its type */
 static volatile bool ds_screen_swap_pending, ds_screen_swap_gui;
+/* Clear color of the frame being built and of the flushed one. The clear
+ * color register acts at once on the frame on display (the 3D engine draws
+ * it anew every refresh): set while building a GUI frame, the world on the
+ * top screen got a black sky until the swap. It is written at the swap. */
+static uint16_t ds_screen_clear_pending = 0x8000, ds_screen_clear_swap;
 
 static void ds_screen_clear(uint16_t* bank) {
 	for(int k = 0; k < 256 * 192; k++)
@@ -117,20 +122,31 @@ bool gfx_ds_screens_gui_shown(void) {
 }
 
 static void ds_screens_vblank(void) {
-	/* the swap empties the vertex and polygon RAM of the frame being
-	 * built: both counters read 0 right after it, while a flushed frame
-	 * that still waits for its swap counts its geometry (the busy flag was
-	 * sometimes still set in the VBlank of the swap, the GUI frame then
-	 * showed on the top screen for one VBlank) */
-	if(ds_screen_swap_pending && DS_POLYGON_COUNT == 0
-	   && DS_VERTEX_COUNT == 0) {
+	if(!ds_screen_swap_pending)
+		return;
+	/* Was the flushed frame swapped in? After SwapBuffers the geometry
+	 * engine stays busy until the swap in VBlank, so not busy means
+	 * swapped; the flag clears a moment after the VBlank starts, wait a few
+	 * lines for it. The counters alone were not enough: they also read 0
+	 * right after the flush while the engine had not processed the frame's
+	 * commands yet, the switch came a frame early (a GUI frame's black
+	 * clear color on the world, the world on the bottom screen). */
+	while(GFX_BUSY && REG_VCOUNT < 196)
+		;
+	if(!GFX_BUSY && DS_POLYGON_COUNT == 0 && DS_VERTEX_COUNT == 0) {
 		ds_screen_swap_pending = false;
+		glClearColor(ds_screen_clear_swap & 31, (ds_screen_clear_swap >> 5) & 31,
+					 (ds_screen_clear_swap >> 10) & 31, 31);
 		ds_screen_apply(ds_screen_swap_gui);
 	}
 }
 
-/* Right after the frame was flushed (SwapBuffers sent). */
+/* Right before the frame is flushed (SwapBuffers sent). */
 static void ds_screens_flushed(void) {
+	/* the frame before must be on screen first, its type would be lost */
+	for(int k = 0; k < 4 && ds_screen_swap_pending; k++)
+		swiWaitForVBlank();
 	ds_screen_swap_gui = ds_screen_pending_gui;
+	ds_screen_clear_swap = ds_screen_clear_pending;
 	ds_screen_swap_pending = true;
 }
