@@ -78,10 +78,25 @@ int main(int argc, char** argv) {
 		return listen_lan();
 
 	/* --walk: after loading, walk east for 10 s (tests chunk streaming)
-	 * --goto X Y Z: after loading, fly there and report the chunks around it
-	 * for 20 s */
+	 * --goto X Y Z: after loading, move there and report the chunks around
+	 * it for 20 s
+	 * --cheat teleport|dig: act like a cheating client (tests the server
+	 * guard): exit 0 if the host kicks the probe, 2 if not
+	 * Movement stays within the server guard's limits: 4 blocks/s walking,
+	 * flying (8 blocks/s up/down) only if the host made the probe creative. */
 	bool walk = argc > 3 && !strcmp(argv[3], "--walk");
 	bool go = argc > 6 && !strcmp(argv[3], "--goto");
+	const char* cheat
+		= argc > 4 && !strcmp(argv[3], "--cheat") ? argv[4] : NULL;
+	bool cheat_tp = cheat && !strcmp(cheat, "teleport");
+	bool cheat_dig = cheat && !strcmp(cheat, "dig");
+	if(cheat && !cheat_tp && !cheat_dig) {
+		printf("--cheat: teleport or dig\n");
+		return 1;
+	}
+	bool creative = false;
+	int corrections = 0;
+	int dig_index = 0;
 	float gx = go ? (float)atof(argv[4]) : 0, gy = go ? (float)atof(argv[5]) : 0,
 		  gz = go ? (float)atof(argv[6]) : 0;
 	/* chunks received around the target (7x7, index x+3 + (z+3)*7) */
@@ -113,7 +128,9 @@ int main(int argc, char** argv) {
 	int chunks_at_load = 0;
 	bool loaded = false;
 	uint32_t start = now_ms(), loaded_at = 0;
-	while(net_conn_pump(&c, now_ms())) {
+	for(;;) {
+		/* frames that arrived with the close are still read (a kick) */
+		bool alive = net_conn_pump(&c, now_ms());
 		uint8_t type;
 		struct wire_reader r;
 		while(net_conn_peek(&c, &type, &r) == 1) {
@@ -126,6 +143,12 @@ int main(int argc, char** argv) {
 				struct proto_reject j;
 				proto_read_reject(&r, &j);
 				printf("rejected (%u): %s\n", j.reason, j.message);
+				if(cheat) {
+					printf("cheat '%s': kicked after %u ms, %d corrections\n",
+						   cheat, loaded ? now_ms() - loaded_at : 0,
+						   corrections);
+					return 0;
+				}
 				return 1;
 			} else if(type == PMSG_CLIENT_RPC) {
 				struct client_rpc call;
@@ -184,6 +207,10 @@ int main(int argc, char** argv) {
 					proto_write_server_rpc(&c.out, &ack, my_slot);
 					net_conn_end(&c, af);
 				}
+				if(call.type == CRPC_GAMEMODE)
+					creative = call.payload.gamemode.creative;
+				if(call.type == CRPC_PLAYER_POS && loaded)
+					corrections++;
 				if(call.type == CRPC_PLAYER_POS) {
 					px = call.payload.player_pos.position[0];
 					py = call.payload.player_pos.position[1];
@@ -201,6 +228,11 @@ int main(int argc, char** argv) {
 					printf("world loaded after %u ms, %d chunks\n",
 						   loaded_at - start, counts[CRPC_CHUNK]);
 					chunks_at_load = counts[CRPC_CHUNK];
+					if((go || walk) && !creative)
+						printf("note: the host did not make the probe "
+							   "creative; without physics (gravity, terrain) "
+							   "the server guard corrects and finally kicks "
+							   "it\n");
 				}
 			} else if(type == PMSG_PING) {
 				uint32_t t = wire_get_u32(&r);
@@ -214,15 +246,62 @@ int main(int argc, char** argv) {
 			}
 			net_conn_pop(&c);
 		}
-		uint32_t wait_after = walk ? 11000 : go ? 20000 : 3000;
-		if(go && loaded && now_ms() - last_step >= 100) {
+		if(!alive) {
+			printf("connection closed by the host\n");
+			break;
+		}
+		uint32_t wait_after = walk ? 11000 : go ? 20000 : cheat ? 10000 : 3000;
+		if(cheat_tp && loaded && now_ms() - last_step >= 50) {
 			last_step = now_ms();
+			px += 50.0F;
 			struct server_rpc pos = {
 				.type = SRPC_PLAYER_POS,
-				.payload.player_pos.x = gx,
-				.payload.player_pos.y = gy,
-				.payload.player_pos.z = gz,
-				.payload.player_pos.flying = true,
+				.payload.player_pos.x = px,
+				.payload.player_pos.y = py,
+				.payload.player_pos.z = pz,
+			};
+			size_t pf = net_conn_begin(&c, PMSG_SERVER_RPC);
+			proto_write_server_rpc(&c.out, &pos, my_slot);
+			net_conn_end(&c, pf);
+		}
+		if(cheat_dig && loaded && now_ms() - last_step >= 10
+		   && dig_index < 16 * 16 * 4) {
+			/* break the blocks below the probe's chunk without a dig start */
+			last_step = now_ms();
+			int cx = ((int)floorf(px) >> 4) << 4, cz = ((int)floorf(pz) >> 4) << 4;
+			struct server_rpc dig = {
+				.type = SRPC_BLOCK_DIG,
+				.payload.block_dig.x = cx + dig_index % 16,
+				.payload.block_dig.y = (int)floorf(py) - 2 - dig_index / 256,
+				.payload.block_dig.z = cz + (dig_index / 16) % 16,
+				.payload.block_dig.side = SIDE_TOP,
+				.payload.block_dig.finished = true,
+			};
+			dig_index++;
+			size_t pf = net_conn_begin(&c, PMSG_SERVER_RPC);
+			proto_write_server_rpc(&c.out, &dig, my_slot);
+			net_conn_end(&c, pf);
+		}
+		if(go && loaded && now_ms() - last_step >= 50) {
+			last_step = now_ms();
+			/* 0.2 blocks per 50 ms horizontally; height only when flying */
+			float dx = gx - px, dz = gz - pz;
+			float d = sqrtf(dx * dx + dz * dz);
+			if(d > 0.2F) {
+				px += dx / d * 0.2F;
+				pz += dz / d * 0.2F;
+			} else {
+				px = gx;
+				pz = gz;
+			}
+			if(creative)
+				py += fmaxf(-0.4F, fminf(0.4F, gy - py));
+			struct server_rpc pos = {
+				.type = SRPC_PLAYER_POS,
+				.payload.player_pos.x = px,
+				.payload.player_pos.y = py,
+				.payload.player_pos.z = pz,
+				.payload.player_pos.flying = creative,
 			};
 			size_t pf = net_conn_begin(&c, PMSG_SERVER_RPC);
 			proto_write_server_rpc(&c.out, &pos, my_slot);
@@ -231,13 +310,13 @@ int main(int argc, char** argv) {
 		if(walk && loaded && now_ms() - loaded_at < 10000
 		   && now_ms() - last_step >= 50) {
 			last_step = now_ms();
-			px += 0.5F; /* 10 blocks per second */
+			px += 0.2F; /* 4 blocks per second */
 			struct server_rpc pos = {
 				.type = SRPC_PLAYER_POS,
 				.payload.player_pos.x = px,
 				.payload.player_pos.y = py,
 				.payload.player_pos.z = pz,
-				.payload.player_pos.flying = true,
+				.payload.player_pos.flying = creative,
 			};
 			size_t pf = net_conn_begin(&c, PMSG_SERVER_RPC);
 			proto_write_server_rpc(&c.out, &pos, my_slot);
@@ -261,6 +340,14 @@ int main(int argc, char** argv) {
 				printf("walked to x=%.0f: %d new chunks, %d unloads\n", px,
 					   counts[CRPC_CHUNK] - chunks_at_load,
 					   counts[CRPC_UNLOAD_CHUNK]);
+			if(go || walk)
+				printf("at %.1f %.1f %.1f, %d corrections by the server\n", px,
+					   py, pz, corrections);
+			if(cheat) {
+				printf("cheat '%s': NOT kicked after %u ms, %d corrections\n",
+					   cheat, wait_after, corrections);
+				return 2;
+			}
 			break;
 		}
 		if(!loaded && now_ms() - start > 30000) {
