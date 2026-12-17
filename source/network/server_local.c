@@ -67,6 +67,7 @@
 #define BLOCK_PLACE_SERVER_PRINTF(...) ((void)0)
 #endif
 #include "server_world.h"
+#include "../item/tool.h"
 #include "complex_block_archive.h"
 #include "../parson/parson.h"
 #include "../entity/entity_monster.h"
@@ -1786,6 +1787,31 @@ static struct guard_world guard_world_of(struct server_local* s, int pid) {
 	};
 }
 
+/* undo a block change the client predicted: send it the true block */
+static void guard_resend_block(struct server_local* s, int pid, int x, int y,
+							   int z) {
+	struct block_data blk;
+	if(!server_world_get_block(PWORLD(s, pid), x, y, z, &blk))
+		return;
+	svout_rpc_send(&(struct client_rpc) {
+		CRPC_PLAYER_ID(pid)
+		.type = CRPC_SET_BLOCK,
+		.payload.set_block.x = x,
+		.payload.set_block.y = y,
+		.payload.set_block.z = z,
+		.payload.set_block.block = blk,
+		.payload.set_block.dimension = s->players[pid]->dimension,
+	});
+}
+
+/* is the centre of block (x, y, z) within reach of player pid? */
+static bool guard_block_in_reach(struct server_local* s, int pid, int x, int y,
+								 int z) {
+	return guard_in_reach(&s->players[pid]->guard,
+						  (float[3]) {x + 0.5F, y + 0.5F, z + 0.5F},
+						  GUARD_DIG_REACH_TOL);
+}
+
 void server_local_set_player_health(struct server_local* s, int player_id, short new_health) {
 #ifdef SPLITSCREEN
 	if(player_id < 0 || player_id >= s->players_cap)
@@ -2904,6 +2930,39 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				   (int)call->payload.block_dig.y,
 				   (int)call->payload.block_dig.z,
 				   (int)call->payload.block_dig.finished);
+			if(guard_on(s, pid) && player->has_pos) {
+				int dx = call->payload.block_dig.x;
+				int dy = call->payload.block_dig.y;
+				int dz = call->payload.block_dig.z;
+				uint32_t now = guard_now_ms();
+				if(!call->payload.block_dig.finished) {
+					if(guard_block_in_reach(s, pid, dx, dy, dz))
+						guard_dig_start(&player->guard, dx, dy, dz, now);
+					else
+						guard_count(s, pid, "dig-reach");
+					break;
+				}
+				struct block_data target;
+				struct item_data held;
+				bool has_item
+					= inventory_get_hotbar_item(&player->inventory, &held);
+				int expected = 0;
+				if(!player->creative
+				   && server_world_get_block(AWORLD(s), dx, dy, dz, &target)
+				   && blocks[target.type])
+					expected = tool_dig_delay_ms(blocks[target.type],
+												 has_item ? item_get(&held) :
+															NULL);
+				if(!guard_rate(&player->guard, GUARD_DIG, now)
+				   || !guard_block_in_reach(s, pid, dx, dy, dz)
+				   || guard_dig_finish(&player->guard, dx, dy, dz, expected,
+									   now)
+					   != GUARD_OK) {
+					guard_resend_block(s, pid, dx, dy, dz);
+					guard_count(s, pid, "dig");
+					break;
+				}
+			}
 			if(player->has_pos && call->payload.block_dig.y >= 0
 			   && call->payload.block_dig.y < WORLD_HEIGHT
 			   && call->payload.block_dig.finished) {
@@ -3002,9 +3061,39 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				struct item_data held;
 				if(inventory_get_hotbar_item(&player->inventory, &held)
 				   && server_local_item_is_food(held.id)) {
+					if(guard_on(s, pid)
+					   && !guard_rate(&player->guard, GUARD_ITEM_USE,
+									  guard_now_ms())) {
+						guard_count(s, pid, "use");
+						break;
+					}
 					server_local_eat(s, pid, held.id);
 					break;
 				}
+			}
+			if(guard_on(s, pid)
+			   && (!guard_rate(&player->guard, GUARD_PLACE, guard_now_ms())
+				   || !guard_block_in_reach(s, pid, call->payload.block_place.x,
+											call->payload.block_place.y,
+											call->payload.block_place.z))) {
+				/* undo the client's prediction like a failed placement */
+				int ox, oy, oz;
+				blocks_side_offset(call->payload.block_place.side, &ox, &oy,
+								   &oz);
+				guard_resend_block(s, pid, call->payload.block_place.x + ox,
+								   call->payload.block_place.y + oy,
+								   call->payload.block_place.z + oz);
+				size_t slot = inventory_get_hotbar(&player->inventory);
+				svout_rpc_send(&(struct client_rpc) {
+					CRPC_PLAYER_ID(pid)
+					.type = CRPC_INVENTORY_SLOT,
+					.payload.inventory_slot.window = WINDOWC_INVENTORY,
+					.payload.inventory_slot.slot = slot + INVENTORY_SLOT_HOTBAR,
+					.payload.inventory_slot.item
+					= player->inventory.items[slot + INVENTORY_SLOT_HOTBAR],
+				});
+				guard_count(s, pid, "place");
+				break;
 			}
 			BLOCK_LAT_PRINTF("[PLACE_SERVER_RECV] p=%d id=%u hit=(%d,%d,%d) "
 						"side=%d click_player=(%.3f,%.3f,%.3f) "
@@ -3049,9 +3138,12 @@ static void server_local_process(struct server_rpc* call, void* user) {
 						.z = call->payload.block_place.z,
 					};
 
-					struct item_data it_data;
-					inventory_get_hotbar_item(&player->inventory, &it_data);
-					struct item* it = item_get(&it_data);
+					/* nothing in hand: right-click actions only, no placing */
+					struct item_data it_data = {.id = 0, .durability = 0,
+												.count = 0};
+					bool has_item = inventory_get_hotbar_item(
+						&player->inventory, &it_data);
+					struct item* it = has_item ? item_get(&it_data) : NULL;
 					bool placed = false;
 					bool target_replaceable = !blocks[blk_where.type]
 						|| blocks[blk_where.type]->place_ignore;
