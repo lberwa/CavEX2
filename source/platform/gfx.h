@@ -74,6 +74,11 @@ uint32_t gfx_ds_gui_hash_end(void);
 /* Draw calls while paused are drawn but not hashed: parts that change all
  * the time (the debug overlay) do not cause bottom screen frames. */
 void gfx_ds_gui_hash_pause(bool pause);
+/* screen sync diagnostics since the last call (debug overlay): swap waits
+ * that timed out (total), most polygons already counted at the start of a
+ * world frame, most world draws skipped by the budget in one frame */
+void gfx_ds_sync_stats(unsigned* timeouts, unsigned* start_polys,
+					   unsigned* skipped);
 #define GFX_SKIP_FRAME(scene_changed) gfx_ds_skip_frame(scene_changed)
 #else
 #define GFX_SKIP_FRAME(scene_changed) ((void)(scene_changed), false)

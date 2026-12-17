@@ -540,6 +540,21 @@ static bool dpad_active;
 // ersten Button klickbar machen.
 static bool button_click;
 static int button_player;
+#ifdef PLATFORM_DS
+/* Touch buttons: a button lights up while the stylus is on it and fires
+ * when the stylus is lifted on the same button it was put down on (like a
+ * button on a touch screen, not a pointer that clicks on touch). */
+static bool touch_down, touch_released;
+static float touch_start_x, touch_start_y;
+
+static bool gutil_touch_hit(int x, int y, int width, int height) {
+	return touch_released && touch_start_x >= x && touch_start_x < x + width
+		&& touch_start_y >= y && touch_start_y < y + height && ptr_x >= x
+		&& ptr_x < x + width && ptr_y >= y && ptr_y < y + height;
+}
+#else
+#define gutil_touch_hit(x, y, width, height) false
+#endif
 
 void gutil_button_reset(int player, bool ptr_avail, float px, float py) {
 	button_player = player;
@@ -548,6 +563,18 @@ void gutil_button_reset(int player, bool ptr_avail, float px, float py) {
 	enable_buttons = 0;
 
 	button_click = input_pressed(IB_GUI_CLICK, player);
+#ifdef PLATFORM_DS
+	/* the touch screen fires on release (gutil_touch_hit), the click of
+	 * gui_click while touching is for the item slots of the inventories */
+	touch_released = !ptr_avail && touch_down;
+	if(ptr_avail && !touch_down) {
+		touch_start_x = px;
+		touch_start_y = py;
+	}
+	touch_down = ptr_avail;
+	if(ptr_avail || touch_released)
+		button_click = false;
+#endif
 
 	ptr_available = ptr_avail;
 	if (ptr_available) {
@@ -585,7 +612,8 @@ void gutil_button(int x, int y, int width, int height,
 
 	buttons[enable_buttons].choosen = dpad_active ? selected : hover;
 
-	if (button_click && buttons[enable_buttons].choosen) {
+	if ((button_click && buttons[enable_buttons].choosen)
+		|| gutil_touch_hit(x, y, width, height)) {
 		func(arg);
 	}
 
@@ -726,7 +754,8 @@ void gutil_button_toggle(int x, int y, bool enable, void (*func)(int),
 
 	buttons[enable_buttons].choosen = dpad_active ? selected : hover;
 
-	if (button_click && buttons[enable_buttons].choosen) {
+	if ((button_click && buttons[enable_buttons].choosen)
+		|| gutil_touch_hit(x, y, toggle_width, toggle_height)) {
 		func(arg);
 	}
 

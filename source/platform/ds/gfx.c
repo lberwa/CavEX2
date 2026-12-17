@@ -387,6 +387,29 @@ static void ds_emit_texcoord(uint16_t s, uint16_t t, int32_t fs, int32_t ft) {
 static void ds_fog_apply(void);
 
 static int ds_skipped_draws;
+/* Screen sync diagnostics for the debug overlay (gfx_ds_sync_stats):
+ * waits for a swap that timed out, geometry already counted when a world
+ * frame starts, world draw calls skipped by the budget in one frame. */
+static unsigned ds_sync_timeouts, ds_sync_start_max, ds_sync_skip_max;
+static unsigned ds_frame_skips;
+static bool ds_frame_started;
+
+void gfx_ds_sync_stats(unsigned* timeouts, unsigned* start_polys,
+					   unsigned* skipped) {
+	/* maxima of the last full second (read every frame by the overlay) */
+	static unsigned shown_start, shown_skip;
+	static u64 last;
+	u64 now = tickGetCount();
+	if(now - last >= TICK_FREQ) {
+		shown_start = ds_sync_start_max;
+		shown_skip = ds_sync_skip_max;
+		ds_sync_start_max = ds_sync_skip_max = 0;
+		last = now;
+	}
+	*timeouts = ds_sync_timeouts;
+	*start_polys = shown_start;
+	*skipped = shown_skip;
+}
 
 /* Frame profile in ticks (TICK_FREQ), summed up between two log lines. */
 static u64 ds_prof_cpu;   /* CPU vertex submission (GUI, mobs, sky, ...) */
@@ -407,6 +430,7 @@ static bool ds_world_budget_ok(size_t vertex_count) {
 	   || DS_POLYGON_COUNT + vertex_count / 4
 		   > DS_MAX_POLYGONS - ds_gui_reserve_polygons) {
 		ds_skipped_draws++;
+		ds_frame_skips++;
 		return false;
 	}
 	return true;
@@ -755,6 +779,11 @@ void gfx_finish(bool vsync) {
 	ds_gui_start_polygons = -1;
 
 	/* manual sort: translucent polygons keep submission order (GUI) */
+	if(ds_frame_skips > ds_sync_skip_max)
+		ds_sync_skip_max = ds_frame_skips;
+	ds_frame_skips = 0;
+	ds_frame_started = false;
+
 	/* before the flush: the VBlank of the swap may come right after it */
 	ds_screens_flushed();
 	glFlush(GL_TRANS_MANUALSORT);
@@ -778,6 +807,8 @@ void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
 	 * color. */
 	for(int k = 0; k < 8 && ds_screen_swap_pending; k++)
 		swiWaitForVBlank();
+	if(ds_screen_swap_pending)
+		ds_sync_timeouts++;
 
 	/* VBlank just started: the next frame is not being rendered yet */
 	ds_fog_apply();
@@ -850,6 +881,11 @@ void gfx_end_panorama_capture(void) {
 }
 
 void gfx_mode_world(void) {
+	if(!ds_frame_started) {
+		ds_frame_started = true;
+		if(DS_POLYGON_COUNT > ds_sync_start_max)
+			ds_sync_start_max = DS_POLYGON_COUNT;
+	}
 	ds_gui_mode = false;
 	gfx_matrix_texture(false, NULL);
 	gfx_write_buffers(true, true, true);
@@ -1150,6 +1186,9 @@ void gfx_draw_lines(size_t vertex_count, const int16_t* vertices,
 void gfx_draw_quads(size_t vertex_count, const int16_t* vertices,
 					const uint8_t* colors, const uint16_t* texcoords) {
 	assert(vertices && colors && texcoords);
+	/* no pointer on the DS: the stylus touches the GUI directly */
+	if(ds_bound_tex == &texture_pointer)
+		return;
 	if(ds_hash_active) {
 		if(!ds_hash_paused) {
 			ds_hash_bytes(colors, vertex_count * 4);
@@ -1200,6 +1239,9 @@ void gfx_draw_quads(size_t vertex_count, const int16_t* vertices,
 void gfx_draw_quads_flt(size_t vertex_count, const float* vertices,
 						const uint8_t* colors, const float* texcoords) {
 	assert(vertices && colors && texcoords);
+	/* no pointer on the DS: the stylus touches the GUI directly */
+	if(ds_bound_tex == &texture_pointer)
+		return;
 	if(ds_hash_active) {
 		if(!ds_hash_paused) {
 			ds_hash_bytes(colors, vertex_count * 4);

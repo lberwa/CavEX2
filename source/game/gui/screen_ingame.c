@@ -787,8 +787,13 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 #ifdef PLATFORM_DS
 	/* gui: frames drawn for the bottom screen per second (main.c) */
 	extern unsigned ds_gui_frames_per_s;
-	snprintf(str, sizeof(str), "%zu chunks, gui %u/s",
-			 gstate.stats.chunks_rendered, ds_gui_frames_per_s);
+	/* sync: swap waits timed out / polygons counted at the start of a world
+	 * frame / world draws skipped in one frame (gfx_ds_sync_stats) */
+	unsigned sync_to, sync_start, sync_skip;
+	gfx_ds_sync_stats(&sync_to, &sync_start, &sync_skip);
+	snprintf(str, sizeof(str), "%zu chunks, gui %u/s, sync %u/%u/%u",
+			 gstate.stats.chunks_rendered, ds_gui_frames_per_s, sync_to,
+			 sync_start, sync_skip);
 #else
 	snprintf(str, sizeof(str), "%zu chunks", gstate.stats.chunks_rendered);
 #endif
