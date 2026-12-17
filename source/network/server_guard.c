@@ -30,7 +30,7 @@ static const struct {
 } guard_rates[GUARD_ACTION_COUNT] = {
 	[GUARD_DIG] = {6.0F, 8.0F},
 	[GUARD_PLACE] = {6.0F, 8.0F},
-	[GUARD_ATTACK] = {8.0F, 10.0F},
+	[GUARD_ATTACK] = {15.0F, 20.0F}, /* fast clicking, no client cooldown */
 	[GUARD_IGNITE] = {2.0F, 3.0F},
 	[GUARD_ITEM_USE] = {5.0F, 8.0F},
 };

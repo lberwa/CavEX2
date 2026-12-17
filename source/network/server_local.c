@@ -2029,6 +2029,36 @@ enum world_dim server_local_entity_dim(const struct server_local* s,
 
 bool place_block = false;
 
+/* guard: does remote player pid hold item `id`? Counts a violation if not. */
+static bool guard_holds(struct server_local* s, int pid, int id,
+						const char* rule) {
+	if(!guard_on(s, pid))
+		return true;
+	struct item_data held;
+	if(inventory_get_hotbar_item(&s->players[pid]->inventory, &held)
+	   && held.id == id)
+		return true;
+	guard_count(s, pid, rule);
+	return false;
+}
+
+/* guard: may remote player pid act on entity e (attack, ignite)? Same
+ * dimension, within reach, within the action's rate. Counts a violation
+ * (rule) if not. */
+static bool guard_entity_action(struct server_local* s, int pid,
+								const struct entity* e, enum guard_action a,
+								const char* rule) {
+	if(!guard_on(s, pid))
+		return true;
+	struct server_player* p = s->players[pid];
+	if(server_local_entity_dim(s, e) == p->dimension
+	   && guard_in_reach(&p->guard, e->pos, GUARD_ATTACK_REACH_TOL)
+	   && guard_rate(&p->guard, a, guard_now_ms()))
+		return true;
+	guard_count(s, pid, rule);
+	return false;
+}
+
 /* ----------------------------------------------------- remote players */
 
 /* chunks a remote client gets per tick (per connection) */
@@ -3400,7 +3430,8 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		case SRPC_ENTITY_ATTACK: {
 		  uint32_t id = call->payload.entity_attack.entity_id;
 		  struct entity **ptr = dict_entity_get(s->entities, id);
-		  if (ptr && *ptr) {
+		  if (ptr && *ptr
+		      && guard_entity_action(s, pid, *ptr, GUARD_ATTACK, "attack")) {
 		    struct entity *e = *ptr;
 		    server_local_sound(pid, SOUND_EVENT_PCM, pcm_successful_hit,
 		                       NULL, 1.0F);
@@ -3466,7 +3497,9 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		      = dict_entity_get(s->entities, call->payload.entity_ignite.entity_id);
 		  if (ep && *ep && (*ep)->type == ENTITY_MONSTER
 		      && (*ep)->data.monster.id == MONSTER_CREEPER
-		      && (*ep)->health > 0 && !(*ep)->data.monster.lit) {
+		      && (*ep)->health > 0 && !(*ep)->data.monster.lit
+		      && guard_holds(s, pid, ITEM_FLINT_STEEL, "ignite")
+		      && guard_entity_action(s, pid, *ep, GUARD_IGNITE, "ignite")) {
 		    struct entity* e = *ep;
 		    e->data.monster.lit = true;
 		    // Short fuse; keep a shorter one if it was already burning.
@@ -3564,6 +3597,11 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		} break;
 		case SRPC_ITEM_USE: {
 		  // Right-click use with no block/entity target (e.g. drinking milk).
+		  if(guard_on(s, pid)
+		     && !guard_rate(&player->guard, GUARD_ITEM_USE, guard_now_ms())) {
+		    guard_count(s, pid, "use");
+		    break;
+		  }
 		  struct item_data it_data;
 		  if(inventory_get_hotbar_item(&player->inventory, &it_data)) {
 		    struct item* it = item_get(&it_data);
@@ -3652,7 +3690,16 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		     && call->payload.player_attack.target_player_id != pid) {
 			uint8_t target_pid = call->payload.player_attack.target_player_id;
 			struct server_player* target = s->players[target_pid];
-			if(target->has_pos
+			bool allowed = !guard_on(s, pid)
+				|| (guard_in_reach(&player->guard,
+								   (float[3]) {target->x, target->y - 0.9F,
+											   target->z},
+								   GUARD_ATTACK_REACH_TOL)
+					&& guard_rate(&player->guard, GUARD_ATTACK,
+								  guard_now_ms()));
+			if(!allowed)
+				guard_count(s, pid, "attack");
+			if(allowed && target->has_pos
 			   && target->dimension == player->dimension) {
 				server_local_set_player_health(
 					s, target_pid, target->health - HEALTH_PER_HEART);
