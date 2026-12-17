@@ -390,6 +390,28 @@ static void test_move_corrections(void) {
 	CHECK(counted == 3, "move_correction_timeout_counts_once_per_second: %d",
 		  counted);
 
+	/* a client that keeps ignoring the correction: after the grace time
+	 * every packet counts, so it reaches the kick limit within seconds */
+	place(0.5F, 64, 0.5F);
+	step(50.5F, 64, 0.5F, 50, false, false);
+	int rejects = 0, early = 0;
+	for(int i = 1; i <= 60; i++) {
+		now += 50;
+		guard_correction_due(&g, now); /* like the server, every packet */
+		enum guard_result r = guard_check_move(
+			&g, &fw, &(struct guard_move) {.eye = {50.5F, 64 + EYE, 0.5F}},
+			now);
+		if(r == GUARD_REJECT) {
+			rejects++;
+			if(i * 50 <= GUARD_CORRECTION_GRACE_MS)
+				early++;
+		}
+	}
+	CHECK(early == 0, "move_correction_grace: %d counted in the grace time",
+		  early);
+	CHECK(rejects > GUARD_KICK_VIOLATIONS,
+		  "move_ignored_correction_counts: %d rejects in 3 s", rejects);
+
 	/* a server teleport that takes long is re-sent but never counted */
 	place(0.5F, 64, 0.5F);
 	guard_reset(&g, (float[3]) {-200.5F, 64 + EYE, 0.5F}, 0, now);
@@ -403,6 +425,28 @@ static void test_move_corrections(void) {
 	}
 	CHECK(resent == 3 && counted == 0,
 		  "slow server teleport: %d resent, %d counted", resent, counted);
+
+	/* a client that never arrives after a server teleport (join, respawn):
+	 * dropped silently for GUARD_TELEPORT_GRACE_MS, then it counts */
+	place(0.5F, 64, 0.5F);
+	guard_reset(&g, (float[3]) {-200.5F, 64 + EYE, 0.5F}, 0, now);
+	int early_rej = 0, late_rej = 0;
+	uint32_t t0 = now;
+	for(int i = 0; i < 160; i++) {
+		now += 50;
+		guard_correction_due(&g, now);
+		enum guard_result r = guard_check_move(
+			&g, &fw, &(struct guard_move) {.eye = {0.5F, 64 + EYE, 0.5F}}, now);
+		if(r == GUARD_REJECT) {
+			if(now - t0 <= GUARD_TELEPORT_GRACE_MS)
+				early_rej++;
+			else
+				late_rej++;
+		}
+	}
+	CHECK(early_rej == 0, "move_teleport_grace: %d counted early", early_rej);
+	CHECK(late_rej > GUARD_KICK_VIOLATIONS,
+		  "move_never_arrives_counts: %d counted", late_rej);
 
 	/* explosion knockback: thrown 6 blocks in 0.5 s */
 	place(-60.5F, 64, 0.5F);

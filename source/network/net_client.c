@@ -312,7 +312,10 @@ static void* client_thread_main(void* arg) {
 	uint32_t start = client_now();
 	while(client_run) {
 		uint32_t now = client_now();
-		bool alive = net_conn_pump(&c, now) && client_frames(&c);
+		/* frames that came with the close are still read: a reject (kick)
+		 * carries the message to show */
+		bool pumped = net_conn_pump(&c, now);
+		bool alive = client_frames(&c) && pumped;
 		if(alive && state == NETC_CONNECTING
 		   && now - start > CLIENT_CONNECT_TIMEOUT_MS) {
 			set_error("Server does not answer");

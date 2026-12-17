@@ -1708,11 +1708,12 @@ static void guard_count(struct server_local* s, int pid, const char* rule) {
 	if(guard_log_all())
 		printf("[guard] %s (slot %d): %s\n", p->name, pid, rule);
 	if(kick && !p->guard_kicked) {
-		p->guard_kicked = true;
+		p->guard_kicked = net_host_kick(pid, "Kicked: invalid actions");
 		printf("[guard] kicked %s (slot %d): %s, more than %d violations "
 			   "in %d s\n",
 			   p->name, pid, rule, GUARD_KICK_VIOLATIONS,
 			   GUARD_KICK_WINDOW_MS / 1000);
+		fflush(stdout);
 	}
 }
 

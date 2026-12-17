@@ -53,6 +53,7 @@ void guard_reset(struct guard_player* g, const float eye[3], int dim,
 	g->correcting = true;
 	g->correction_counts = false;
 	g->correction_ms = now_ms;
+	g->correction_start_ms = now_ms;
 
 	/* on the first reset the buckets start full; later resets (server
 	 * teleports) keep buckets and violations, a teleport wipes no record */
@@ -209,6 +210,7 @@ static enum guard_result move_reject(struct guard_player* g, uint32_t now_ms) {
 	g->correcting = true;
 	g->correction_counts = true;
 	g->correction_ms = now_ms;
+	g->correction_start_ms = now_ms;
 	return GUARD_REJECT;
 }
 
@@ -217,8 +219,14 @@ enum guard_result guard_check_move(struct guard_player* g,
 								   const struct guard_move* m,
 								   uint32_t now_ms) {
 	if(g->correcting) {
-		if(dist3(m->eye, g->eye) > GUARD_CORRECTION_RADIUS)
-			return GUARD_DROP;
+		if(dist3(m->eye, g->eye) > GUARD_CORRECTION_RADIUS) {
+			/* in flight, or a client that ignores the correction */
+			uint32_t grace = g->correction_counts ?
+				GUARD_CORRECTION_GRACE_MS :
+				GUARD_TELEPORT_GRACE_MS;
+			return now_ms - g->correction_start_ms > grace ? GUARD_REJECT :
+															 GUARD_DROP;
+		}
 		g->correcting = false;
 	}
 

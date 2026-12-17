@@ -80,6 +80,11 @@ void net_host_get_stats(struct net_host_stats* out);
  * The message is copied. For CRPC_CHUNK the malloc'd transfer block
  * (payload.chunk.ids, PROTO_CHUNK_MAX_RAW bytes) is taken over and freed by
  * the host - also when false is returned. */
+/* Closes the connection that owns player `slot` with `message` (shown to
+ * the player), after everything already queued for it. Thread-safe (called
+ * from the server thread). False if it could not be queued. */
+bool net_host_kick(uint16_t slot, const char* message);
+
 bool net_host_enqueue(uint16_t target, const struct client_rpc* call,
 					  bool block);
 

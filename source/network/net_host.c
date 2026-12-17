@@ -45,6 +45,9 @@
 struct host_msg {
 	uint16_t target;
 	struct client_rpc call;
+	/* not an RPC: close the connection of `target` with this message */
+	bool kick;
+	char kick_message[64];
 };
 
 enum conn_state {
@@ -517,6 +520,17 @@ static void dispatch_out(void) {
 	void* p;
 	for(int k = 0; k < 4096 && tchannel_receive(&out_q, &p, false); k++) {
 		struct host_msg* m = p;
+		if(m->kick) {
+			/* after everything queued before it, e.g. the last corrections */
+			struct host_conn* hc = conn_by_slot(m->target);
+			if(hc && !hc->close_after_flush) {
+				printf("[net_host] kicking %s: %s\n", hc->peer,
+					   m->kick_message);
+				conn_reject(hc, PREJECT_DENIED, m->kick_message);
+			}
+			free_msg(m);
+			continue;
+		}
 		wire_reset(&frame);
 		size_t f = proto_frame_begin(&frame, PMSG_CLIENT_RPC);
 		uint16_t net_id = m->target;
@@ -675,6 +689,7 @@ bool net_host_enqueue(uint16_t target, const struct client_rpc* call,
 	}
 	m->target = target;
 	m->call = *call;
+	m->kick = false;
 	/* never block for real: if the host stops while the queue is full, a
 	 * blocking send would hang the server thread forever */
 	while(!tchannel_send(&out_q, m, false)) {
@@ -686,6 +701,28 @@ bool net_host_enqueue(uint16_t target, const struct client_rpc* call,
 	}
 	msgs_enqueued++;
 	return true;
+}
+
+bool net_host_kick(uint16_t slot, const char* message) {
+	if(!host_active)
+		return false;
+	struct host_msg* m = calloc(1, sizeof(*m));
+	if(!m)
+		return false;
+	m->target = slot;
+	m->call.type = CRPC_TIME_SET; /* unused, anything but CRPC_CHUNK */
+	m->kick = true;
+	snprintf(m->kick_message, sizeof(m->kick_message), "%s", message);
+	/* never wait for long: this runs on the server thread */
+	for(int i = 0; i < 100; i++) {
+		if(tchannel_send(&out_q, m, false))
+			return true;
+		if(!host_run)
+			break;
+		thread_msleep(1);
+	}
+	free(m);
+	return false;
 }
 
 bool net_host_start(uint16_t port, const char* world_name) {
