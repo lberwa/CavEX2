@@ -1670,6 +1670,122 @@ static void server_local_food_tick(struct server_local* s, int player_id,
 			player->saturation);
 }
 
+/* ----------------------------------------------------- server guard */
+
+/* Remote players are checked by server_guard: everything they send must be
+ * possible for an honest player. Local split-screen players are trusted. */
+
+static bool guard_on(struct server_local* s, int pid) {
+	return pid >= 0 && pid < s->players_cap && s->players[pid]->active
+		&& s->players[pid]->remote;
+}
+
+/* monotonic milliseconds for the guard */
+static uint32_t guard_now_ms(void) {
+	static bool started = false;
+	static ptime_t epoch;
+	if(!started) {
+		epoch = time_get();
+		started = true;
+	}
+	return (uint32_t)time_diff_ms(epoch, time_get());
+}
+
+/* CAVEX_GUARD_LOG=1 logs every violation; kicks are always logged */
+static bool guard_log_all(void) {
+	static int on = -1;
+	if(on < 0) {
+		const char* v = getenv("CAVEX_GUARD_LOG");
+		on = v && v[0] && v[0] != '0';
+	}
+	return on;
+}
+
+static void guard_count(struct server_local* s, int pid, const char* rule) {
+	struct server_player* p = s->players[pid];
+	bool kick = guard_violation(&p->guard, guard_now_ms());
+	if(guard_log_all())
+		printf("[guard] %s (slot %d): %s\n", p->name, pid, rule);
+	if(kick && !p->guard_kicked) {
+		p->guard_kicked = true;
+		printf("[guard] kicked %s (slot %d): %s, more than %d violations "
+			   "in %d s\n",
+			   p->name, pid, rule, GUARD_KICK_VIOLATIONS,
+			   GUARD_KICK_WINDOW_MS / 1000);
+	}
+}
+
+/* the client gets the last accepted position back */
+static void guard_send_correction(struct server_local* s, int pid) {
+	struct server_player* p = s->players[pid];
+	float eye[3];
+	guard_accepted_eye(&p->guard, eye);
+	svout_rpc_send(&(struct client_rpc) {
+		CRPC_PLAYER_ID(pid)
+		.type = CRPC_PLAYER_POS,
+		.payload.player_pos.position = {eye[0], eye[1], eye[2]},
+		.payload.player_pos.rotation = {p->rx, p->ry},
+		.payload.player_pos.dimension = p->dimension,
+		.payload.player_pos.teleport = true,
+	});
+}
+
+/* the server moved player pid itself (join, respawn, portal, ...) */
+void server_local_guard_reset(struct server_local* s, int pid) {
+	if(pid < 0 || pid >= s->players_cap)
+		return;
+	struct server_player* p = s->players[pid];
+	guard_reset(&p->guard, (float[3]) {p->x, p->y, p->z}, p->dimension,
+				guard_now_ms());
+}
+
+void server_local_guard_knockback(struct server_local* s, int pid,
+								  const float vel[3]) {
+	if(guard_on(s, pid))
+		guard_knockback(&s->players[pid]->guard, vel, guard_now_ms());
+}
+
+/* the world as server_guard sees it: blocks of the player's dimension */
+static int guard_world_boxes(void* ctx, int x, int y, int z, struct AABB* out,
+							 int max) {
+	struct block_data blk;
+	if(!server_world_get_block(ctx, x, y, z, &blk) || !blocks[blk.type]
+	   || !blocks[blk.type]->getBoundingBox)
+		return 0;
+	struct block_info info = {
+		.block = &blk, .neighbours = NULL, .x = x, .y = y, .z = z};
+	size_t n = blocks[blk.type]->getBoundingBox(&info, true, NULL);
+	if(n == 0 || n > (size_t)max)
+		return 0;
+	blocks[blk.type]->getBoundingBox(&info, true, out);
+	return (int)n;
+}
+
+static unsigned guard_world_cell(void* ctx, int x, int y, int z) {
+	if(y < 0 || y >= WORLD_HEIGHT)
+		return 0;
+	struct block_data blk;
+	if(!server_world_get_block(ctx, x, y, z, &blk))
+		return GUARD_CELL_UNLOADED;
+	switch(blk.type) {
+		case BLOCK_WATER_FLOW:
+		case BLOCK_WATER_STILL:
+		case BLOCK_LAVA_FLOW:
+		case BLOCK_LAVA_STILL: return GUARD_CELL_LIQUID;
+		case BLOCK_LADDER:
+		case BLOCK_VINE: return GUARD_CELL_CLIMBABLE;
+		default: return 0;
+	}
+}
+
+static struct guard_world guard_world_of(struct server_local* s, int pid) {
+	return (struct guard_world) {
+		.ctx = PWORLD(s, pid),
+		.boxes = guard_world_boxes,
+		.cell = guard_world_cell,
+	};
+}
+
 void server_local_set_player_health(struct server_local* s, int player_id, short new_health) {
 #ifdef SPLITSCREEN
 	if(player_id < 0 || player_id >= s->players_cap)
@@ -1739,6 +1855,7 @@ void server_local_set_player_health(struct server_local* s, int player_id, short
 			});
 		} else {
 			/* In der Oberwelt gestorben → direkt respawnen, kein Ladescreen. */
+			server_local_guard_reset(s, player_id);
 			svout_rpc_send(&(struct client_rpc) {
 				CRPC_PLAYER_ID(player_id)
 				.type = CRPC_PLAYER_POS,
@@ -1999,6 +2116,10 @@ static void server_local_player_join(struct server_local* s, int slot,
 	p->inventory.hotbar_slot = 0;
 	p->has_pos = true;
 	p->finished_loading = false;
+	memset(&p->guard, 0, sizeof(p->guard));
+	p->guard_kicked = false;
+	p->riding_vehicle = 0;
+	server_local_guard_reset(s, slot);
 
 	svout_rpc_send(&(struct client_rpc) {
 		CRPC_PLAYER_ID(slot)
@@ -2036,6 +2157,7 @@ static void server_local_player_leave(struct server_local* s, int slot) {
 		player_save_store(string_get_cstr(s->level_name), p->save_key, p);
 	p->active = false;
 	p->remote = false;
+	p->riding_vehicle = 0;
 	p->has_pos = false;
 	p->finished_loading = false;
 	if(p->vis_spawned) {
@@ -2180,6 +2302,7 @@ static void server_local_remote_finish(struct server_local* s, int slot) {
 	/* re-announce every player so the newcomer sees them */
 	for(int i = 0; i < s->players_cap; i++)
 		s->players[i]->vis_spawned = false;
+	server_local_guard_reset(s, slot);
 	svout_rpc_send(&(struct client_rpc) {
 		CRPC_PLAYER_ID(slot)
 		.type = CRPC_PLAYER_POS,
@@ -2549,6 +2672,34 @@ static void server_local_process(struct server_rpc* call, void* user) {
 			 * scheitert. Daher ignorieren bis der Teleport abgeschlossen ist. */
 			if(player->portal_pending_active)
 				break;
+			if(guard_on(s, pid)) {
+				uint32_t now = guard_now_ms();
+				enum guard_result due = guard_correction_due(&player->guard, now);
+				if(due != GUARD_OK) {
+					guard_send_correction(s, pid);
+					if(due == GUARD_REJECT)
+						guard_count(s, pid, "move-timeout");
+				}
+				struct guard_world gw = guard_world_of(s, pid);
+				enum guard_result r = guard_check_move(
+					&player->guard, &gw,
+					&(struct guard_move) {
+						.eye = {call->payload.player_pos.x,
+								call->payload.player_pos.y,
+								call->payload.player_pos.z},
+						.flying = call->payload.player_pos.flying,
+						.creative = player->creative,
+						.riding = player->riding_vehicle != 0,
+					},
+					now);
+				if(r == GUARD_DROP)
+					break;
+				if(r == GUARD_REJECT) {
+					guard_send_correction(s, pid);
+					guard_count(s, pid, "move");
+					break;
+				}
+			}
 			player->sprinting = !player->creative
 				&& call->payload.player_pos.sprinting
 				&& player->food >= 7;
@@ -2565,6 +2716,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 			if(player->y <= WORLD_FALL_BOUNDARY_Y) {
 				player->y = WORLD_FALL_BOUNDARY_Y;
 				player->vel_y = 0.0F;
+				server_local_guard_reset(s, pid);
 				svout_rpc_send(&(struct client_rpc) {
 					CRPC_PLAYER_ID(pid)
 					.type = CRPC_PLAYER_POS,
@@ -3255,6 +3407,30 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		     || ((*ep)->type != ENTITY_BOAT && (*ep)->type != ENTITY_MINECART))
 		    break;
 		  struct entity* e = *ep;
+		  if(guard_on(s, pid)) {
+		    /* only the rider moves a vehicle, and only next to itself;
+		     * the vehicle speed is bounded by the rider's movement check */
+		    uint32_t vid = call->payload.vehicle_state.entity_id;
+		    bool taken = false;
+		    for(int i = 0; i < s->players_cap && !taken; i++)
+		      taken = i != pid && s->players[i]->active
+		          && s->players[i]->riding_vehicle == vid;
+		    float eye[3];
+		    guard_accepted_eye(&player->guard, eye);
+		    float dx = call->payload.vehicle_state.pos[0] - eye[0];
+		    float dy = call->payload.vehicle_state.pos[1] - eye[1];
+		    float dz = call->payload.vehicle_state.pos[2] - eye[2];
+		    bool near = dx * dx + dy * dy + dz * dz
+		        <= GUARD_VEHICLE_RIDER_DIST * GUARD_VEHICLE_RIDER_DIST;
+		    bool own = player->riding_vehicle == vid;
+		    if(taken || !near
+		       || (!call->payload.vehicle_state.ridden && !own)) {
+		      guard_count(s, pid, "vehicle");
+		      break;
+		    }
+		    player->riding_vehicle
+		        = call->payload.vehicle_state.ridden ? vid : 0;
+		  }
 		  glm_vec3_copy(call->payload.vehicle_state.pos, e->pos);
 		  if(e->type == ENTITY_BOAT)
 		    e->data.boat.yaw = call->payload.vehicle_state.yaw;
@@ -4571,6 +4747,7 @@ unload_done: ;
 				}
 			}
 
+			server_local_guard_reset(s, i);
 			svout_rpc_send(&(struct client_rpc) {
 				CRPC_PLAYER_ID(i)
 				.type = CRPC_PLAYER_POS,
@@ -5072,6 +5249,7 @@ unload_done: ;
 			 * teleport=true damit Client Dimension wechselt und Ladescreen
 			 * (portal_loading) beendet. */
 			portal_pending_send_pos:
+			server_local_guard_reset(s, _pi);
 			svout_rpc_send(&(struct client_rpc) {
 				CRPC_PLAYER_ID(_pi)
 				.type = CRPC_PLAYER_POS,

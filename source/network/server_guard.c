@@ -168,11 +168,14 @@ static unsigned box_cells(const struct guard_world* w, struct AABB* box) {
 	return flags;
 }
 
+/* is there a block top just below the feet? The footprint is the full
+ * hitbox plus a margin: a player may stand with a sliver over an edge. */
 static bool on_ground(const struct guard_world* w, const float eye[3]) {
 	struct AABB feet;
-	player_box(eye, GUARD_COLLISION_EPS, &feet);
-	feet.y2 = feet.y1 - GUARD_COLLISION_EPS;
-	feet.y1 -= 2.0F * GUARD_COLLISION_EPS;
+	player_box(eye, -GUARD_COLLISION_EPS, &feet);
+	float y = eye[1] - GUARD_EYE_HEIGHT;
+	feet.y1 = y - 2.0F * GUARD_COLLISION_EPS;
+	feet.y2 = y - 0.001F;
 	return box_collides(w, &feet);
 }
 

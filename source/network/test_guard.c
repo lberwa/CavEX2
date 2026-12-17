@@ -291,6 +291,15 @@ static void test_move_honest(void) {
 	}
 	CHECK(bad == 0, "move_creative_fly_ok: %d bad", bad);
 
+	/* standing on the very edge of the wall top for 3 s (bridging): the
+	 * hitbox overlaps the wall block x = 5 by only 0.03, below is air */
+	place(6.27F, 71, 0.5F);
+	bad = 0;
+	for(int i = 0; i < 60; i++)
+		if(step(6.27F, 71, 0.5F, 50, false, false) != GUARD_OK)
+			bad++;
+	CHECK(bad == 0, "move_stand_on_edge_ok: %d bad", bad);
+
 	/* walking into a region the host has not loaded (would be solid) */
 	place(98.5F, 64, 0.5F);
 	bad = 0;

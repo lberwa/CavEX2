@@ -9838,6 +9838,10 @@ static void server_world_explosion_damage(struct server_local* s, vec3 center,
         float hd = sqrtf(dx * dx + dz * dz);
         float hx = hd > 0.01f ? dx / hd : 0.0f;
         float hz = hd > 0.01f ? dz / hd : 0.0f;
+        server_local_guard_knockback(s, i,
+            (float[3]) {hx * EXPLOSION_PUSH_SPEED * f,
+                        EXPLOSION_PUSH_LIFT * f,
+                        hz * EXPLOSION_PUSH_SPEED * f});
         svout_rpc_send(&(struct client_rpc) {
             CRPC_PLAYER_ID(i)
             .type = CRPC_PLAYER_KNOCKBACK,

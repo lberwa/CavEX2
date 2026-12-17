@@ -33,6 +33,7 @@
 #include "client_interface.h"
 #include "server_interface.h"
 #include "chunk_set.h"
+#include "server_guard.h"
 
 #define MAX_REGIONS 4
 /* obere Grenze in Chunks. Auf der Wii war 5 fuer 2-Spieler-Splitscreen NICHT
@@ -232,6 +233,10 @@ struct server_player {
 	 * steht. Verhindert sofortiges Zurück-Teleportieren; wird gelöscht sobald
 	 * der Spieler einmal außerhalb eines Portal-Blocks war. */
 	bool portal_cooldown;
+	/* plausibility checks of a remote player's actions (server_guard.h) */
+	struct guard_player guard;
+	bool guard_kicked;        /* kick already requested */
+	uint32_t riding_vehicle;  /* entity id of the ridden vehicle, 0 = none */
 };
 
 /* Dimension-Index: 0 = Overworld, 1 = Nether */
@@ -427,6 +432,10 @@ void server_local_spawn_block_drops(struct server_local* s,
 void server_local_send_inv_changes(uint8_t player_id, set_inv_slot_t changes,
 								   struct inventory* inv, uint8_t window);
 void server_local_set_player_health(struct server_local* s, int player_id, short new_health);
+/* server guard: the server moved player pid itself / pushed it */
+void server_local_guard_reset(struct server_local* s, int pid);
+void server_local_guard_knockback(struct server_local* s, int pid,
+								  const float vel[3]);
 void server_local_set_player_food(struct server_local* s, int player_id,
 							  uint8_t food, float saturation);
 bool server_local_eat(struct server_local* s, int player_id, uint16_t item_id);
