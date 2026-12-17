@@ -387,7 +387,8 @@ static void test_move_corrections(void) {
 						 &(struct guard_move) {.eye = {50.5F, 64 + EYE, 0.5F}},
 						 now);
 	}
-	CHECK(counted == 3, "move_correction_timeout_counts_once_per_second: %d",
+	/* resent at 1, 2, 3 s; counted only after the grace (2 and 3 s) */
+	CHECK(counted == 2, "move_correction_timeout_counts_after_grace: %d",
 		  counted);
 
 	/* a client that keeps ignoring the correction: after the grace time
@@ -426,8 +427,9 @@ static void test_move_corrections(void) {
 	CHECK(resent == 3 && counted == 0,
 		  "slow server teleport: %d resent, %d counted", resent, counted);
 
-	/* a client that never arrives after a server teleport (join, respawn):
-	 * dropped silently for GUARD_TELEPORT_GRACE_MS, then it counts */
+	/* a client that never arrives after a server teleport (join, respawn,
+	 * slow portal over a relay): its packets are dropped and the teleport
+	 * re-sent, but it never counts - ignoring it gains nothing */
 	place(0.5F, 64, 0.5F);
 	guard_reset(&g, (float[3]) {-200.5F, 64 + EYE, 0.5F}, 0, now);
 	int early_rej = 0, late_rej = 0;
@@ -438,21 +440,63 @@ static void test_move_corrections(void) {
 		enum guard_result r = guard_check_move(
 			&g, &fw, &(struct guard_move) {.eye = {0.5F, 64 + EYE, 0.5F}}, now);
 		if(r == GUARD_REJECT) {
-			if(now - t0 <= GUARD_TELEPORT_GRACE_MS)
+			if(now - t0 <= 5000)
 				early_rej++;
 			else
 				late_rej++;
 		}
 	}
-	CHECK(early_rej == 0, "move_teleport_grace: %d counted early", early_rej);
-	CHECK(late_rej > GUARD_KICK_VIOLATIONS,
-		  "move_never_arrives_counts: %d counted", late_rej);
+	CHECK(early_rej == 0 && late_rej == 0,
+		  "move_teleport_never_counts: %d early, %d late", early_rej, late_rej);
+
+	/* riding a minecart: the rider's hitbox reaches into the block below
+	 * the rail (feet 0.52 under the rail), no wall check while riding */
+	place(-140.5F, 64, 0.5F);
+	bad = 0;
+	float x = -140.5F;
+	for(int i = 0; i < 40; i++) {
+		x -= 0.35F;
+		now += 50;
+		if(guard_check_move(&g, &fw,
+							&(struct guard_move) {.eye = {x, 63.48F + EYE, 0.5F},
+												  .riding = true},
+							now)
+		   != GUARD_OK)
+			bad++;
+	}
+	CHECK(bad == 0, "move_minecart_ok: %d bad", bad);
+
+	/* riding: a refused move is counted, but the rider is not sent into a
+	 * correction it can never complete (it sits on the moving vehicle) */
+	now += 50;
+	CHECK(guard_check_move(&g, &fw,
+						   &(struct guard_move) {.eye = {x - 30, 63.48F + EYE, 0.5F},
+												 .riding = true},
+						   now)
+			  == GUARD_REJECT,
+		  "riding teleport rejected");
+	now += 50;
+	CHECK(guard_check_move(&g, &fw,
+						   &(struct guard_move) {.eye = {x - 0.35F, 63.48F + EYE, 0.5F},
+												 .riding = true},
+						   now)
+			  == GUARD_OK,
+		  "move_riding_reject_no_correction");
+
+	/* standing above a region the host has not loaded: no hover flag */
+	place(110.5F, 70, 0.5F);
+	bad = 0;
+	for(int i = 0; i < 60; i++)
+		if(step(110.5F, 70, 0.5F, 50, false, false) != GUARD_OK)
+			bad++;
+	CHECK(bad == 0, "move_unloaded_ground_ok: %d bad", bad);
 
 	/* explosion knockback: thrown 6 blocks in 0.5 s */
 	place(-60.5F, 64, 0.5F);
 	guard_knockback(&g, (float[3]) {-1.5F, 0.6F, 0}, now);
 	bad = 0;
-	float x = -60.5F, feet = 64, vy = 0.6F;
+	x = -60.5F;
+	float feet = 64, vy = 0.6F;
 	for(int i = 0; i < 10; i++) {
 		x -= 0.6F;
 		feet += vy;

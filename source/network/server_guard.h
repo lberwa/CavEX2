@@ -68,9 +68,6 @@
 /* after a correction, far packets are in flight for at most this long;
  * later ones count: the client ignores the correction */
 #define GUARD_CORRECTION_GRACE_MS 1500
-/* the same after a server teleport (join, respawn, portal): the client may
- * be busy loading for a while */
-#define GUARD_TELEPORT_GRACE_MS 5000
 /* knockback velocity (blocks/tick) -> extra distance budget, and how long */
 #define GUARD_KNOCKBACK_FACTOR 20.0F
 #define GUARD_KNOCKBACK_MS 2000
@@ -146,6 +143,7 @@ struct guard_player {
 	 * server teleport; correction_counts: a rejected move, not a teleport */
 	bool correcting;
 	bool correction_counts;
+	bool riding; /* the last checked move was on a vehicle */
 	uint32_t correction_ms;       /* correction last sent */
 	uint32_t correction_start_ms; /* correction first sent */
 

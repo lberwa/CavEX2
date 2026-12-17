@@ -177,7 +177,9 @@ static bool on_ground(const struct guard_world* w, const float eye[3]) {
 	float y = eye[1] - GUARD_EYE_HEIGHT;
 	feet.y1 = y - 2.0F * GUARD_COLLISION_EPS;
 	feet.y2 = y - 0.001F;
-	return box_collides(w, &feet);
+	/* the host does not know what is below: assume ground */
+	return box_collides(w, &feet)
+		|| (box_cells(w, &feet) & GUARD_CELL_UNLOADED);
 }
 
 /* is the straight way from `from` to `to` free of solid blocks? */
@@ -205,8 +207,12 @@ static float dist3(const float a[3], const float b[3]) {
 	return sqrtf(dx * dx + dy * dy + dz * dz);
 }
 
-/* a rejected move: the client gets `eye` back and must arrive there */
+/* a rejected move: the client gets `eye` back and must arrive there - unless
+ * it rides: it sits on its vehicle and can never arrive, so a rider's
+ * refused move is only counted */
 static enum guard_result move_reject(struct guard_player* g, uint32_t now_ms) {
+	if(g->riding)
+		return GUARD_REJECT;
 	g->correcting = true;
 	g->correction_counts = true;
 	g->correction_ms = now_ms;
@@ -220,15 +226,19 @@ enum guard_result guard_check_move(struct guard_player* g,
 								   uint32_t now_ms) {
 	if(g->correcting) {
 		if(dist3(m->eye, g->eye) > GUARD_CORRECTION_RADIUS) {
-			/* in flight, or a client that ignores the correction */
-			uint32_t grace = g->correction_counts ?
-				GUARD_CORRECTION_GRACE_MS :
-				GUARD_TELEPORT_GRACE_MS;
-			return now_ms - g->correction_start_ms > grace ? GUARD_REJECT :
-															 GUARD_DROP;
+			/* in flight, or a client that ignores a correction. A server
+			 * teleport never counts: delivery can take long (portal
+			 * chunks, relay), and ignoring it gains the client nothing */
+			return g->correction_counts
+					&& now_ms - g->correction_start_ms
+						> GUARD_CORRECTION_GRACE_MS ?
+				GUARD_REJECT :
+				GUARD_DROP;
 		}
 		g->correcting = false;
 	}
+
+	g->riding = m->riding;
 
 	/* refill the budgets for the time since the last update */
 	uint32_t dt = now_ms - g->eye_ms;
@@ -287,10 +297,11 @@ enum guard_result guard_check_move(struct guard_player* g,
 	}
 
 	/* no way into or through solid blocks; a player already stuck in a
-	 * block (placed there) may move out */
+	 * block (placed there) may move out. A rider's hitbox reaches into the
+	 * block under its vehicle: no wall check while riding. */
 	struct AABB here;
 	player_box(g->eye, GUARD_COLLISION_EPS, &here);
-	if(!box_collides(w, &here) && !path_free(w, g->eye, m->eye))
+	if(!m->riding && !box_collides(w, &here) && !path_free(w, g->eye, m->eye))
 		return move_reject(g, now_ms);
 
 	/* accepted: use up the budgets */
@@ -324,7 +335,12 @@ enum guard_result guard_correction_due(struct guard_player* g,
 	if(!g->correcting || now_ms - g->correction_ms < GUARD_CORRECTION_TIMEOUT_MS)
 		return GUARD_OK;
 	g->correction_ms = now_ms;
-	return g->correction_counts ? GUARD_REJECT : GUARD_DROP;
+	/* counts only after the grace: before, the client may still be on its
+	 * way; a server teleport never counts */
+	return g->correction_counts
+			&& now_ms - g->correction_start_ms > GUARD_CORRECTION_GRACE_MS ?
+		GUARD_REJECT :
+		GUARD_DROP;
 }
 
 void guard_knockback(struct guard_player* g, const float vel[3],

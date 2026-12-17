@@ -253,7 +253,9 @@ int main(int argc, char** argv) {
 		uint32_t wait_after = walk ? 11000 : go ? 20000 : cheat ? 10000 : 3000;
 		if(cheat_tp && loaded && now_ms() - last_step >= 50) {
 			last_step = now_ms();
-			px += 50.0F;
+			/* first arrive where the server put the probe, then jump */
+			if(now_ms() - loaded_at > 1000)
+				px += 50.0F;
 			struct server_rpc pos = {
 				.type = SRPC_PLAYER_POS,
 				.payload.player_pos.x = px,

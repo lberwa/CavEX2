@@ -1739,6 +1739,7 @@ void server_local_guard_reset(struct server_local* s, int pid) {
 	struct server_player* p = s->players[pid];
 	guard_reset(&p->guard, (float[3]) {p->x, p->y, p->z}, p->dimension,
 				guard_now_ms());
+	p->riding_vehicle = 0;
 }
 
 void server_local_guard_knockback(struct server_local* s, int pid,
@@ -1803,6 +1804,43 @@ static void guard_resend_block(struct server_local* s, int pid, int x, int y,
 		.payload.set_block.block = blk,
 		.payload.set_block.dimension = s->players[pid]->dimension,
 	});
+}
+
+/* Does player pid really ride its vehicle at eye position `eye`? The
+ * vehicle must still exist, be next to the rider and sit where it can move:
+ * a minecart on a rail, a boat on water. Otherwise a client could claim a
+ * vehicle to fly. Clears a vehicle that is gone. */
+static bool guard_riding(struct server_local* s, int pid, const float eye[3]) {
+	struct server_player* p = s->players[pid];
+	if(!p->riding_vehicle)
+		return false;
+	struct entity** ep = dict_entity_get(s->entities, p->riding_vehicle);
+	if(!ep || !*ep
+	   || ((*ep)->type != ENTITY_BOAT && (*ep)->type != ENTITY_MINECART)) {
+		p->riding_vehicle = 0;
+		return false;
+	}
+	struct entity* e = *ep;
+	float dx = e->pos[0] - eye[0], dy = e->pos[1] - eye[1],
+		  dz = e->pos[2] - eye[2];
+	if(dx * dx + dy * dy + dz * dz
+	   > GUARD_VEHICLE_RIDER_DIST * GUARD_VEHICLE_RIDER_DIST)
+		return false;
+	int bx = (int)floorf(e->pos[0]), by = (int)floorf(e->pos[1]),
+		bz = (int)floorf(e->pos[2]);
+	for(int y = by; y >= by - 1; y--) {
+		struct block_data blk;
+		if(!server_world_get_block(PWORLD(s, pid), bx, y, bz, &blk))
+			return true; /* not loaded here: cannot tell */
+		if(e->type == ENTITY_MINECART
+		   && (blk.type == BLOCK_RAIL || blk.type == BLOCK_POWERED_RAIL
+			   || blk.type == BLOCK_DETECTOR_RAIL))
+			return true;
+		if(e->type == ENTITY_BOAT
+		   && (blk.type == BLOCK_WATER_STILL || blk.type == BLOCK_WATER_FLOW))
+			return true;
+	}
+	return false;
 }
 
 /* is the centre of block (x, y, z) within reach of player pid? */
@@ -2052,12 +2090,13 @@ static bool guard_entity_action(struct server_local* s, int pid,
 	if(!guard_on(s, pid))
 		return true;
 	struct server_player* p = s->players[pid];
-	if(server_local_entity_dim(s, e) == p->dimension
-	   && guard_in_reach(&p->guard, e->pos, GUARD_ATTACK_REACH_TOL)
-	   && guard_rate(&p->guard, a, guard_now_ms()))
-		return true;
-	guard_count(s, pid, rule);
-	return false;
+	if(server_local_entity_dim(s, e) != p->dimension
+	   || !guard_in_reach(&p->guard, e->pos, GUARD_ATTACK_REACH_TOL)) {
+		guard_count(s, pid, rule);
+		return false;
+	}
+	/* too fast is only refused (fast clicking), not counted */
+	return guard_rate(&p->guard, a, guard_now_ms());
 }
 
 /* ----------------------------------------------------- remote players */
@@ -2731,28 +2770,34 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				break;
 			if(guard_on(s, pid)) {
 				uint32_t now = guard_now_ms();
-				enum guard_result due = guard_correction_due(&player->guard, now);
-				if(due != GUARD_OK) {
-					guard_send_correction(s, pid);
-					if(due == GUARD_REJECT)
-						guard_count(s, pid, "move-timeout");
-				}
+				float eye[3] = {call->payload.player_pos.x,
+								call->payload.player_pos.y,
+								call->payload.player_pos.z};
 				struct guard_world gw = guard_world_of(s, pid);
 				enum guard_result r = guard_check_move(
 					&player->guard, &gw,
 					&(struct guard_move) {
-						.eye = {call->payload.player_pos.x,
-								call->payload.player_pos.y,
-								call->payload.player_pos.z},
+						.eye = {eye[0], eye[1], eye[2]},
 						.flying = call->payload.player_pos.flying,
 						.creative = player->creative,
-						.riding = player->riding_vehicle != 0,
+						.riding = guard_riding(s, pid, eye),
 					},
 					now);
-				if(r == GUARD_DROP)
+				if(r == GUARD_DROP) {
+					/* still waiting for the client to arrive */
+					enum guard_result due
+						= guard_correction_due(&player->guard, now);
+					if(due != GUARD_OK)
+						guard_send_correction(s, pid);
+					if(due == GUARD_REJECT)
+						guard_count(s, pid, "move-timeout");
 					break;
+				}
 				if(r == GUARD_REJECT) {
-					guard_send_correction(s, pid);
+					/* a refused rider is not corrected (it sits on its
+					 * vehicle), only counted */
+					if(player->guard.correcting)
+						guard_send_correction(s, pid);
 					guard_count(s, pid, "move");
 					break;
 				}
@@ -2967,10 +3012,10 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				int dz = call->payload.block_dig.z;
 				uint32_t now = guard_now_ms();
 				if(!call->payload.block_dig.finished) {
+					/* out of reach: no start, the finish is refused and
+					 * counted then */
 					if(guard_block_in_reach(s, pid, dx, dy, dz))
 						guard_dig_start(&player->guard, dx, dy, dz, now);
-					else
-						guard_count(s, pid, "dig-reach");
 					break;
 				}
 				struct block_data target;
@@ -3092,25 +3137,31 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				struct item_data held;
 				if(inventory_get_hotbar_item(&player->inventory, &held)
 				   && server_local_item_is_food(held.id)) {
+					/* too fast: ignored, not counted (fast clicking) */
 					if(guard_on(s, pid)
 					   && !guard_rate(&player->guard, GUARD_ITEM_USE,
-									  guard_now_ms())) {
-						guard_count(s, pid, "use");
+									  guard_now_ms()))
 						break;
-					}
 					server_local_eat(s, pid, held.id);
 					break;
 				}
 			}
+			bool place_in_reach = !guard_on(s, pid)
+				|| guard_block_in_reach(s, pid, call->payload.block_place.x,
+										call->payload.block_place.y,
+										call->payload.block_place.z);
 			if(guard_on(s, pid)
-			   && (!guard_rate(&player->guard, GUARD_PLACE, guard_now_ms())
-				   || !guard_block_in_reach(s, pid, call->payload.block_place.x,
-											call->payload.block_place.y,
-											call->payload.block_place.z))) {
-				/* undo the client's prediction like a failed placement */
+			   && (!place_in_reach
+				   || !guard_rate(&player->guard, GUARD_PLACE,
+								  guard_now_ms()))) {
+				/* undo the client's prediction like a failed placement:
+				 * the clicked block (a door it toggled) and the neighbour */
 				int ox, oy, oz;
 				blocks_side_offset(call->payload.block_place.side, &ox, &oy,
 								   &oz);
+				guard_resend_block(s, pid, call->payload.block_place.x,
+								   call->payload.block_place.y,
+								   call->payload.block_place.z);
 				guard_resend_block(s, pid, call->payload.block_place.x + ox,
 								   call->payload.block_place.y + oy,
 								   call->payload.block_place.z + oz);
@@ -3123,7 +3174,10 @@ static void server_local_process(struct server_rpc* call, void* user) {
 					.payload.inventory_slot.item
 					= player->inventory.items[slot + INVENTORY_SLOT_HOTBAR],
 				});
-				guard_count(s, pid, "place");
+				/* too fast is only refused (fast clicking), out of reach
+				 * counts */
+				if(!place_in_reach)
+					guard_count(s, pid, "place");
 				break;
 			}
 			BLOCK_LAT_PRINTF("[PLACE_SERVER_RECV] p=%d id=%u hit=(%d,%d,%d) "
@@ -3551,7 +3605,9 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		    bool own = player->riding_vehicle == vid;
 		    if(taken || !near
 		       || (!call->payload.vehicle_state.ridden && !own)) {
-		      guard_count(s, pid, "vehicle");
+		      /* while a correction is under way the rider is elsewhere */
+		      if(!player->guard.correcting)
+		        guard_count(s, pid, "vehicle");
 		      break;
 		    }
 		    player->riding_vehicle
@@ -3598,11 +3654,10 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		} break;
 		case SRPC_ITEM_USE: {
 		  // Right-click use with no block/entity target (e.g. drinking milk).
+		  /* too fast: ignored, not counted (fast clicking) */
 		  if(guard_on(s, pid)
-		     && !guard_rate(&player->guard, GUARD_ITEM_USE, guard_now_ms())) {
-		    guard_count(s, pid, "use");
+		     && !guard_rate(&player->guard, GUARD_ITEM_USE, guard_now_ms()))
 		    break;
-		  }
 		  struct item_data it_data;
 		  if(inventory_get_hotbar_item(&player->inventory, &it_data)) {
 		    struct item* it = item_get(&it_data);
@@ -3691,15 +3746,18 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		     && call->payload.player_attack.target_player_id != pid) {
 			uint8_t target_pid = call->payload.player_attack.target_player_id;
 			struct server_player* target = s->players[target_pid];
-			bool allowed = !guard_on(s, pid)
-				|| (guard_in_reach(&player->guard,
-								   (float[3]) {target->x, target->y - 0.9F,
-											   target->z},
-								   GUARD_ATTACK_REACH_TOL)
-					&& guard_rate(&player->guard, GUARD_ATTACK,
-								  guard_now_ms()));
-			if(!allowed)
+			bool in_reach = !guard_on(s, pid)
+				|| guard_in_reach(&player->guard,
+								  (float[3]) {target->x, target->y - 0.9F,
+											  target->z},
+								  GUARD_ATTACK_REACH_TOL);
+			if(!in_reach)
 				guard_count(s, pid, "attack");
+			/* too fast is only refused (fast clicking), not counted */
+			bool allowed = in_reach
+				&& (!guard_on(s, pid)
+					|| guard_rate(&player->guard, GUARD_ATTACK,
+								  guard_now_ms()));
 			if(allowed && target->has_pos
 			   && target->dimension == player->dimension) {
 				server_local_set_player_health(
