@@ -28,6 +28,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "../block/aabb.h"
+
 /* reach of a player (blocks, from the eye) and the tolerance on top for
  * movement during the action and latency */
 #define GUARD_REACH 4.5F
@@ -41,6 +43,58 @@
 /* kick when more than GUARD_KICK_VIOLATIONS happen within the window */
 #define GUARD_KICK_VIOLATIONS 20
 #define GUARD_KICK_WINDOW_MS 10000
+
+/* movement limits (blocks per second), about 1.4 times the game's real
+ * speeds: walk 4.4, sprint 6.6, sprint-jump 7.2, fly 7.2 (vertical 8),
+ * boat/minecart at most 8 */
+#define GUARD_WALK_SPEED_MAX 10.0F
+#define GUARD_FLY_SPEED_MAX 12.0F
+#define GUARD_FLY_VSPEED_MAX 11.0F
+#define GUARD_VEHICLE_SPEED_MAX 12.0F
+/* distance budget always available, and how long unused budget is saved */
+#define GUARD_MOVE_SLACK 1.0F
+#define GUARD_ELAPSED_CAP_MS 1000
+/* survival: highest rise above the last ground contact (jump 1.25 + step) */
+#define GUARD_JUMP_RISE_MAX 1.9F
+/* survival: longest time in the air without falling */
+#define GUARD_AIRBORNE_MAX_MS 2000
+/* the hitbox is shrunk by this before it is tested against blocks */
+#define GUARD_COLLISION_EPS 0.05F
+/* blocks between two collision samples on the way to a new position */
+#define GUARD_SWEEP_STEP 0.3F
+/* after a correction: packets farther away than this are still in flight */
+#define GUARD_CORRECTION_RADIUS 1.0F
+#define GUARD_CORRECTION_TIMEOUT_MS 1000
+/* knockback velocity (blocks/tick) -> extra distance budget, and how long */
+#define GUARD_KNOCKBACK_FACTOR 20.0F
+#define GUARD_KNOCKBACK_MS 2000
+/* a vehicle a player rides must be this close to the player */
+#define GUARD_VEHICLE_RIDER_DIST 3.0F
+
+/* player hitbox (blocks) and the eye height above the feet */
+#define GUARD_PLAYER_WIDTH 0.6F
+#define GUARD_PLAYER_HEIGHT 1.8F
+#define GUARD_EYE_HEIGHT 1.62F
+
+/* what struct guard_world.cell reports about a block */
+#define GUARD_CELL_UNLOADED 1u  /* not loaded on the server: skip collision */
+#define GUARD_CELL_LIQUID 2u    /* water or lava */
+#define GUARD_CELL_CLIMBABLE 4u /* ladder, vine */
+
+struct guard_world {
+	void* ctx;
+	/* collision boxes of block (x, y, z) in block-local coordinates (like
+	 * blocks[]->getBoundingBox(info, true, out)); returns the count */
+	int (*boxes)(void* ctx, int x, int y, int z, struct AABB* out, int max);
+	unsigned (*cell)(void* ctx, int x, int y, int z); /* GUARD_CELL_* */
+};
+
+struct guard_move {
+	float eye[3];
+	bool flying;
+	bool creative;
+	bool riding;
+};
 
 enum guard_action {
 	GUARD_DIG,
@@ -71,6 +125,22 @@ struct guard_player {
 	float eye[3];
 	int dim;
 	uint32_t eye_ms;
+
+	/* distance budgets (blocks), refilled with time */
+	float budget_h, budget_v;
+	/* feet height of the last ground/liquid/ladder contact */
+	float base_feet;
+	/* highest feet height since the player last fell, and since when */
+	float hover_feet;
+	uint32_t hover_ms;
+	/* knockback bonus budget and when it ends */
+	float knock_bonus;
+	uint32_t knock_until_ms;
+	/* waiting for the client to arrive at `eye` after a correction or a
+	 * server teleport; correction_counts: a rejected move, not a teleport */
+	bool correcting;
+	bool correction_counts;
+	uint32_t correction_ms;
 
 	/* block the current dig started on */
 	bool dig_active;
@@ -104,6 +174,28 @@ void guard_dig_start(struct guard_player* g, int x, int y, int z,
  * time for this block and the held tool (0 in creative, < 0 unbreakable). */
 enum guard_result guard_dig_finish(struct guard_player* g, int x, int y, int z,
 								   int expected_delay_ms, uint32_t now_ms);
+
+/* Checks a position update. GUARD_OK: accepted, it is the new `eye`.
+ * GUARD_REJECT: violation, send `eye` back to the client (teleport).
+ * GUARD_DROP: sent before the client got a correction/teleport, ignore. */
+enum guard_result guard_check_move(struct guard_player* g,
+								   const struct guard_world* w,
+								   const struct guard_move* m,
+								   uint32_t now_ms);
+
+/* last accepted eye position */
+void guard_accepted_eye(const struct guard_player* g, float out[3]);
+
+/* Call before each position update. GUARD_OK: nothing to do. Otherwise the
+ * client has not arrived at `eye` for GUARD_CORRECTION_TIMEOUT_MS: send it
+ * again; GUARD_REJECT means it also counts as a violation (the client
+ * ignores a correction), GUARD_DROP not (a slow server teleport). */
+enum guard_result guard_correction_due(struct guard_player* g,
+									   uint32_t now_ms);
+
+/* the server pushed the player with velocity `vel` (blocks per tick) */
+void guard_knockback(struct guard_player* g, const float vel[3],
+					 uint32_t now_ms);
 
 /* records a violation; true when the kick threshold is exceeded */
 bool guard_violation(struct guard_player* g, uint32_t now_ms);

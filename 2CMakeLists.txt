@@ -527,6 +527,7 @@ if(IS_PC_BUILD AND NOT WIN32)
     add_executable(test_guard
         source/network/test_guard.c
         source/network/server_guard.c
+        source/block/aabb.c
     )
     target_include_directories(test_guard PRIVATE source)
     set_target_properties(test_guard PROPERTIES C_STANDARD 99)
