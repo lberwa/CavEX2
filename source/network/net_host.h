@@ -31,6 +31,8 @@
 
 #include "client_interface.h"
 
+struct net_tls;
+
 /* start hosting (main thread); false if the port cannot be opened */
 bool net_host_start(uint16_t port, const char* world_name);
 /* stop hosting and disconnect everyone (main thread) */
@@ -45,10 +47,11 @@ const char* net_host_world(void);
 void net_host_set_friends(bool open);
 bool net_host_friends(void);
 /* Take over an already connected socket, e.g. a friend coming in through
- * the lobby relay. preamble (may be NULL) is sent before anything else.
- * Any thread. Returns false (and closes fd) if not hosting. */
-bool net_host_adopt(int fd, const char* peer, const void* preamble,
-					size_t preamble_len);
+ * the lobby relay. tls (may be NULL) is the session on it, taken over too.
+ * preamble (may be NULL) is sent before anything else. Any thread. Returns
+ * false (and closes fd, frees tls) if not hosting. */
+bool net_host_adopt(int fd, struct net_tls* tls, const char* peer,
+					const void* preamble, size_t preamble_len);
 
 struct net_host_stats {
 	bool active;
@@ -56,6 +59,18 @@ struct net_host_stats {
 	uint32_t queued;       /* server messages not yet handed to a connection */
 	uint32_t max_unsent;   /* largest send backlog of a connection (bytes) */
 	uint32_t max_rtt_ms;   /* slowest connection's PING round trip */
+	/* diagnostics: network thread rounds, accepted connections, LAN
+	 * announcements sent / failed, socket handles (negative = none) */
+	uint32_t loops, accepted, announce_ok, announce_fail;
+	int listen_fd, lan_fd;
+	/* chunk frame self-check: decoded fine after encoding / corrupt after
+	 * encoding / corrupt after the copy into the send buffer / fine and
+	 * corrupt as handed to send() */
+	uint32_t chk_ok, chk_bad_encode, chk_bad_copy, chk_sent_ok, chk_bad_sent;
+	/* last LAN broadcast errno to 255.255.255.255 / to the subnet broadcast
+	 * address (0 = no error), and which one worked last (0 none, 1 global,
+	 * 2 subnet) */
+	int lan_err, lan_err_subnet, lan_via;
 };
 
 /* snapshot for the debug overlay */

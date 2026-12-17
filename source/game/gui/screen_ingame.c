@@ -886,6 +886,25 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 				 server_stats.remote_chunks_in_flight);
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 13, str,
 				   GFX_GUI_SCALE * 8, true);
+		/* is the host's network thread running and reachable? */
+		snprintf(str, sizeof(str),
+				 "net host thread: %u rounds, %u accepted, lan sent %u "
+				 "failed %u (err %d, subnet err %d, via %d), fd %d/%d",
+				 (unsigned)nh.loops, (unsigned)nh.accepted,
+				 (unsigned)nh.announce_ok, (unsigned)nh.announce_fail,
+				 nh.lan_err, nh.lan_err_subnet, nh.lan_via, nh.listen_fd,
+				 nh.lan_fd);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 17, str,
+				   GFX_GUI_SCALE * 8, true);
+		/* where do chunk frames get corrupt? */
+		snprintf(str, sizeof(str),
+				 "chunk check: %u ok, bad after encode %u, after copy %u; "
+				 "as sent %u ok, %u bad",
+				 (unsigned)nh.chk_ok, (unsigned)nh.chk_bad_encode,
+				 (unsigned)nh.chk_bad_copy, (unsigned)nh.chk_sent_ok,
+				 (unsigned)nh.chk_bad_sent);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 18, str,
+				   GFX_GUI_SCALE * 8, true);
 	}
 	struct net_client_stats nc;
 	net_client_get_stats(&nc);
@@ -898,6 +917,41 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 				 (unsigned)nc.chunks_imported, (unsigned)nc.chunks_received,
 				 (unsigned)nc.inbox_full);
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 14, str,
+				   GFX_GUI_SCALE * 8, true);
+	}
+
+	/* why chunks are (not) loading: "chunk_cap" = memory limit reached,
+	 * "no_candidate" = everything in range is loaded */
+	if(server_stats.chunks.free_mb >= 0)
+		snprintf(str, sizeof(str),
+				 "chunks: %d / cap %d, view %d, free %d MB, stop: %s",
+				 server_stats.chunks.loaded, server_stats.chunks.cap,
+				 server_stats.chunks.view_distance,
+				 server_stats.chunks.free_mb,
+				 server_stats.chunks.stop ? server_stats.chunks.stop : "-");
+	else
+		snprintf(str, sizeof(str), "chunks: %d, view %d, stop: %s",
+				 server_stats.chunks.loaded,
+				 server_stats.chunks.view_distance,
+				 server_stats.chunks.stop ? server_stats.chunks.stop : "-");
+	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 15, str, GFX_GUI_SCALE * 8,
+			   true);
+	if(server_stats.chunks.corrupt || server_stats.chunks.no_memory) {
+		if(server_stats.chunks.corrupt)
+			snprintf(str, sizeof(str),
+					 "!! %lu chunk(s) unreadable (%lu tries), last (%d, %d): "
+					 "%s; out of memory %lu x",
+					 server_stats.chunks.corrupt,
+					 server_stats.chunks.read_failures,
+					 server_stats.chunks.bad_x, server_stats.chunks.bad_z,
+					 server_stats.chunks.bad_reason
+						 ? server_stats.chunks.bad_reason
+						 : "?",
+					 server_stats.chunks.no_memory);
+		else
+			snprintf(str, sizeof(str), "!! chunk load out of memory %lu x",
+					 server_stats.chunks.no_memory);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 16, str,
 				   GFX_GUI_SCALE * 8, true);
 	}
    }

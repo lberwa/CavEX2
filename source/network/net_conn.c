@@ -38,10 +38,15 @@ void net_conn_init(struct net_conn* c, int fd, uint32_t now_ms) {
 	c->last_ping_ms = now_ms;
 	c->closed = fd < 0;
 	c->keepalive = true;
+	c->tls = NULL;
+	c->on_sent = NULL;
+	c->on_sent_ctx = NULL;
 }
 
 void net_conn_close(struct net_conn* c) {
 	assert(c);
+	net_tls_free(c->tls);
+	c->tls = NULL;
 	if(c->fd >= 0)
 		nsock_close(c->fd);
 	c->fd = NSOCK_INVALID;
@@ -66,7 +71,23 @@ static void net_conn_compact(struct wire_buf* b, size_t* pos) {
 	}
 }
 
+const char* net_conn_tls_error(const struct net_conn* c) {
+	return c->tls ? net_tls_error(c->tls) : "";
+}
+
+/* the socket, or the TLS session on it */
+static int conn_recv(struct net_conn* c, void* data, size_t len) {
+	return c->tls ? net_tls_recv(c->tls, data, len)
+				  : nsock_recv(c->fd, data, len);
+}
+
+static int conn_send(struct net_conn* c, const void* data, size_t len) {
+	return c->tls ? net_tls_send(c->tls, data, len)
+				  : nsock_send(c->fd, data, len);
+}
+
 static void net_conn_fail(struct net_conn* c) {
+	net_tls_socket_closed(c->tls); /* freed later, with its error text */
 	if(c->fd >= 0)
 		nsock_close(c->fd);
 	c->fd = NSOCK_INVALID;
@@ -86,7 +107,7 @@ bool net_conn_pump(struct net_conn* c, uint32_t now_ms) {
 			net_conn_fail(c);
 			return false;
 		}
-		int n = nsock_recv(c->fd, dst, NET_CONN_READ_CHUNK);
+		int n = conn_recv(c, dst, NET_CONN_READ_CHUNK);
 		c->in.len -= NET_CONN_READ_CHUNK - (n > 0 ? (size_t)n : 0);
 		if(n == NSOCK_CLOSED) {
 			net_conn_fail(c);
@@ -107,14 +128,16 @@ bool net_conn_pump(struct net_conn* c, uint32_t now_ms) {
 
 	/* send */
 	while(c->out_pos < c->out.len) {
-		int n = nsock_send(c->fd, c->out.data + c->out_pos,
-						   c->out.len - c->out_pos);
+		int n = conn_send(c, c->out.data + c->out_pos,
+						  c->out.len - c->out_pos);
 		if(n == NSOCK_CLOSED) {
 			net_conn_fail(c);
 			return false;
 		}
 		if(n == NSOCK_WOULD_BLOCK)
 			break;
+		if(c->on_sent)
+			c->on_sent(c->on_sent_ctx, c->out.data + c->out_pos, (size_t)n);
 		c->out_pos += (size_t)n;
 	}
 	net_conn_compact(&c->out, &c->out_pos);
@@ -164,6 +187,16 @@ void net_conn_end(struct net_conn* c, size_t frame_start) {
 
 bool net_conn_want_write(const struct net_conn* c) {
 	return !c->closed && c->out.len > c->out_pos;
+}
+
+bool net_conn_wait_write(const struct net_conn* c) {
+	/* during the TLS handshake the queued data cannot go out yet: waiting
+	 * for "writable" would return at once and spin the thread (on the Wii
+	 * that starves every thread of the same priority, e.g. the world
+	 * server); the handshake moves on when the other side answers */
+	if(c->tls && !net_tls_ready(c->tls))
+		return false;
+	return net_conn_want_write(c);
 }
 
 size_t net_conn_pending(const struct net_conn* c) {

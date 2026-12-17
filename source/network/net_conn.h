@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "net_tls.h"
 #include "protocol.h"
 #include "wire.h"
 
@@ -51,11 +52,20 @@ struct net_conn {
 	/* false: never inject PING frames (raw relay streams: the bytes belong
 	 * to the two game endpoints, which keep the stream alive themselves) */
 	bool keepalive;
+	/* set: everything goes through this TLS session (owned, freed by
+	 * net_conn_close); NULL: plain socket */
+	struct net_tls* tls;
+	/* diagnostics, may be NULL: called with every slice of out that send()
+	 * accepted, exactly as it was handed to the socket */
+	void (*on_sent)(void* ctx, const uint8_t* data, size_t len);
+	void* on_sent_ctx;
 };
 
 void net_conn_init(struct net_conn* c, int fd, uint32_t now_ms);
-/* closes the socket and frees the buffers */
+/* closes the socket and frees the buffers (and the TLS session) */
 void net_conn_close(struct net_conn* c);
+/* why the TLS session failed, "" if it did not (or there is none) */
+const char* net_conn_tls_error(const struct net_conn* c);
 
 /* Reads everything available and sends as much queued data as possible.
  * Also sends a PING when idle. Returns false once the connection is closed
@@ -74,6 +84,8 @@ size_t net_conn_begin(struct net_conn* c, enum proto_msg type);
 void net_conn_end(struct net_conn* c, size_t frame_start);
 
 bool net_conn_want_write(const struct net_conn* c);
+/* for nsock_wait: wait until writable (not during a TLS handshake) */
+bool net_conn_wait_write(const struct net_conn* c);
 /* bytes queued but not yet handed to the socket */
 size_t net_conn_pending(const struct net_conn* c);
 

@@ -64,11 +64,14 @@ struct host_conn {
 	uint32_t accepted_ms;
 	uint32_t rtt_ms;
 	bool close_after_flush;
+	/* diagnostics: the bytes send() accepted, until a frame is complete */
+	struct wire_buf sent_copy;
 };
 
 /* a connected socket handed over by another thread (lobby relay) */
 struct host_adopt {
 	int fd;
+	struct net_tls* tls;
 	char peer[32];
 	size_t preamble_len;
 	uint8_t preamble[]; /* sent before anything else */
@@ -92,6 +95,81 @@ static volatile uint32_t msgs_dispatched = 0;
 static volatile int stat_connections = 0;
 static volatile uint32_t stat_max_unsent = 0;
 static volatile uint32_t stat_max_rtt = 0;
+/* is the network thread alive and is the network answering? */
+static volatile uint32_t stat_loops = 0, stat_accepted = 0;
+static volatile uint32_t stat_announce_ok = 0, stat_announce_fail = 0;
+
+/* Chunk frame self-check (diagnostics for corrupt chunks on the Wii): every
+ * chunk frame is decoded again right after encoding, after the copy into the
+ * connection's send buffer and in the form send() accepted it. */
+static volatile uint32_t chk_ok = 0, chk_bad_encode = 0, chk_bad_copy = 0,
+						 chk_sent_ok = 0, chk_bad_sent = 0;
+
+static uint8_t* chk_alloc(void) {
+	static uint8_t buf[PROTO_CHUNK_MAX_RAW];
+	return buf;
+}
+
+static void chk_release(uint8_t* b) {
+	(void)b;
+}
+
+/* 1: chunk frame that decodes, 0: other frame, -1: corrupt chunk frame */
+static int chk_frame(const uint8_t* payload, size_t len, uint8_t type) {
+	if(type != PMSG_CLIENT_RPC || len < 1 || payload[0] != CRPC_CHUNK)
+		return 0;
+	struct wire_reader r;
+	wire_reader_init(&r, payload, len);
+	struct client_rpc c;
+	uint16_t id;
+	return proto_read_client_rpc(&r, &c, &id, chk_alloc, chk_release)
+			== PROTO_OK
+		? 1
+		: -1;
+}
+
+static int chk_whole_frame(const uint8_t* data, size_t len) {
+	uint8_t type;
+	const uint8_t* payload;
+	size_t payload_len, frame_len;
+	if(proto_frame_peek(data, len, &type, &payload, &payload_len, &frame_len)
+	   != 1)
+		return -1;
+	return chk_frame(payload, payload_len, type);
+}
+
+static void chk_on_sent(void* ctx, const uint8_t* data, size_t len) {
+	struct host_conn* hc = ctx;
+	struct wire_buf* b = &hc->sent_copy;
+	wire_bytes(b, data, len);
+	size_t pos = 0;
+	while(1) {
+		uint8_t type;
+		const uint8_t* payload;
+		size_t payload_len, frame_len;
+		int res = proto_frame_peek(b->data + pos, b->len - pos, &type,
+								   &payload, &payload_len, &frame_len);
+		if(res < 0) {
+			/* stream itself broken: count once, drop what we have */
+			chk_bad_sent++;
+			pos = b->len;
+			break;
+		}
+		if(res == 0)
+			break;
+		int ok = chk_frame(payload, payload_len, type);
+		if(ok > 0)
+			chk_sent_ok++;
+		else if(ok < 0) {
+			chk_bad_sent++;
+			printf("[net_host] chunk frame corrupt as sent, %u bytes\n",
+				   (unsigned)frame_len);
+		}
+		pos += frame_len;
+	}
+	memmove(b->data, b->data + pos, b->len - pos);
+	b->len -= pos;
+}
 
 /* network thread only */
 static int listen_fd = NSOCK_INVALID;
@@ -156,6 +234,7 @@ static void conn_drop(int index) {
 	}
 	printf("[net_host] %s disconnected (%s)\n", hc->peer, nsock_last_error());
 	net_conn_close(&hc->c);
+	wire_free(&hc->sent_copy);
 	free(hc);
 	conns[index] = conns[--conn_count];
 }
@@ -177,6 +256,9 @@ static struct host_conn* conn_accept(int fd, const char* peer) {
 		return NULL;
 	}
 	net_conn_init(&hc->c, fd, host_now());
+	wire_init(&hc->sent_copy);
+	hc->c.on_sent = chk_on_sent;
+	hc->c.on_sent_ctx = hc;
 	hc->id = next_conn_id++;
 	hc->state = CONN_HANDSHAKE;
 	hc->accepted_ms = host_now();
@@ -192,8 +274,13 @@ static void adopt_pending(void) {
 	while(tchannel_receive(&adopt_q, &p, false)) {
 		struct host_adopt* a = p;
 		struct host_conn* hc = conn_accept(a->fd, a->peer);
-		if(hc && a->preamble_len)
-			wire_bytes(&hc->c.out, a->preamble, a->preamble_len);
+		if(hc) {
+			hc->c.tls = a->tls;
+			if(a->preamble_len)
+				wire_bytes(&hc->c.out, a->preamble, a->preamble_len);
+		} else {
+			net_tls_free(a->tls); /* conn_accept closed the socket */
+		}
 		free(a);
 	}
 }
@@ -202,6 +289,7 @@ static void adopt_discard(void) {
 	void* p;
 	while(tchannel_receive(&adopt_q, &p, false)) {
 		struct host_adopt* a = p;
+		net_tls_free(a->tls);
 		nsock_close(a->fd);
 		free(a);
 	}
@@ -414,6 +502,16 @@ static struct host_conn* conn_by_slot(uint16_t slot) {
 	return NULL;
 }
 
+/* append a frame to a send buffer, check chunk frames after the copy */
+static void host_append(struct wire_buf* out, const struct wire_buf* frame,
+						bool is_chunk) {
+	size_t at = out->len;
+	wire_bytes(out, frame->data, frame->len);
+	if(is_chunk && !out->oom
+	   && chk_whole_frame(out->data + at, frame->len) <= 0)
+		chk_bad_copy++;
+}
+
 static void dispatch_out(void) {
 	static struct wire_buf frame;
 	void* p;
@@ -425,15 +523,23 @@ static void dispatch_out(void) {
 		bool ok = proto_write_client_rpc(&frame, &m->call, net_id);
 		proto_frame_end(&frame, f);
 
+		bool is_chunk = ok && m->call.type == CRPC_CHUNK;
+		if(is_chunk) {
+			if(chk_whole_frame(frame.data, frame.len) > 0)
+				chk_ok++;
+			else
+				chk_bad_encode++;
+		}
+
 		if(ok) {
 			if(m->target == SVOUT_BROADCAST) {
 				for(int i = 0; i < conn_count; i++)
 					if(conns[i]->state == CONN_PLAYING)
-						wire_bytes(&conns[i]->c.out, frame.data, frame.len);
+						host_append(&conns[i]->c.out, &frame, is_chunk);
 			} else {
 				struct host_conn* hc = conn_by_slot(m->target);
 				if(hc)
-					wire_bytes(&hc->c.out, frame.data, frame.len);
+					host_append(&hc->c.out, &frame, is_chunk);
 			}
 		}
 		free_msg(m);
@@ -455,8 +561,11 @@ static void* host_thread_main(void* arg) {
 
 		char peer[32];
 		int fd;
-		while((fd = nsock_accept(listen_fd, peer, sizeof(peer))) >= 0)
+		stat_loops++;
+		while((fd = nsock_accept(listen_fd, peer, sizeof(peer))) >= 0) {
+			stat_accepted++;
 			conn_accept(fd, peer);
+		}
 		adopt_pending();
 
 		pending_flush();
@@ -490,8 +599,11 @@ static void* host_thread_main(void* arg) {
 		stat_max_rtt = max_rtt;
 
 		if(now - last_announce >= HOST_ANNOUNCE_MS) {
-			net_lan_announce(lan_fd, host_port, (uint16_t)remote_players,
-							 host_world, identity_console_id());
+			if(net_lan_announce(lan_fd, host_port, (uint16_t)remote_players,
+								host_world, identity_console_id()))
+				stat_announce_ok++;
+			else
+				stat_announce_fail++;
 			last_announce = now;
 		}
 
@@ -511,7 +623,7 @@ static void* host_thread_main(void* arg) {
 			ww[0] = false;
 			for(int i = 0; i < conn_count; i++) {
 				fds[i + 1] = conns[i]->c.fd;
-				ww[i + 1] = net_conn_want_write(&conns[i]->c);
+				ww[i + 1] = net_conn_wait_write(&conns[i]->c);
 			}
 			nsock_wait(fds, ww, n, 5);
 		} else {
@@ -616,7 +728,8 @@ bool net_host_start(uint16_t port, const char* world_name) {
 	host_run = true;
 	host_active = true;
 	svout_set_remote(net_host_enqueue);
-	thread_create(&host_thread, host_thread_main, NULL, 8);
+	/* TLS handshakes need well over the Wii's default 8 KB of stack */
+	thread_create_stack(&host_thread, host_thread_main, NULL, 8, NET_THREAD_STACK);
 	printf("[net_host] hosting '%s' on port %u\n", host_world, port);
 	return true;
 }
@@ -639,6 +752,19 @@ void net_host_get_stats(struct net_host_stats* out) {
 	out->queued = msgs_enqueued - msgs_dispatched;
 	out->max_unsent = stat_max_unsent;
 	out->max_rtt_ms = stat_max_rtt;
+	out->loops = stat_loops;
+	out->accepted = stat_accepted;
+	out->announce_ok = stat_announce_ok;
+	out->announce_fail = stat_announce_fail;
+	out->listen_fd = listen_fd;
+	out->lan_fd = lan_fd;
+	out->chk_ok = chk_ok;
+	out->chk_bad_encode = chk_bad_encode;
+	out->chk_bad_copy = chk_bad_copy;
+	out->chk_sent_ok = chk_sent_ok;
+	out->chk_bad_sent = chk_bad_sent;
+	nsock_udp_broadcast_info(&out->lan_err, &out->lan_err_subnet,
+							 &out->lan_via);
 }
 
 bool net_host_running(void) {
@@ -663,23 +789,27 @@ bool net_host_friends(void) {
 	return host_friends;
 }
 
-bool net_host_adopt(int fd, const char* peer, const void* preamble,
-					size_t preamble_len) {
+bool net_host_adopt(int fd, struct net_tls* tls, const char* peer,
+					const void* preamble, size_t preamble_len) {
 	if(!host_run || !out_q_ready) {
+		net_tls_free(tls);
 		nsock_close(fd);
 		return false;
 	}
 	struct host_adopt* a = malloc(sizeof(*a) + preamble_len);
 	if(!a) {
+		net_tls_free(tls);
 		nsock_close(fd);
 		return false;
 	}
 	a->fd = fd;
+	a->tls = tls;
 	snprintf(a->peer, sizeof(a->peer), "%s", peer ? peer : "relay");
 	a->preamble_len = preamble ? preamble_len : 0;
 	if(a->preamble_len)
 		memcpy(a->preamble, preamble, preamble_len);
 	if(!tchannel_send(&adopt_q, a, false)) {
+		net_tls_free(tls);
 		nsock_close(fd);
 		free(a);
 		return false;
