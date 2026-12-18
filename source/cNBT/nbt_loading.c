@@ -8,6 +8,7 @@
  * -----------------------------------------------------------------------------
  */
 #include "nbt.h"
+#include "../platform/big_bss.h"
 
 #include "buffer.h"
 #include "list.h"
@@ -40,7 +41,7 @@
  * sequenziell im Server-Thread, also genügt ein Puffer. Damit braucht das
  * Komprimieren nie wieder malloc und kann nicht mehr an RAM-Mangel scheitern. */
 #define NBT_ZARENA_SIZE (320 * 1024)
-static unsigned char nbt_zarena[NBT_ZARENA_SIZE];
+static unsigned char nbt_zarena[NBT_ZARENA_SIZE] BIG_BSS;
 static size_t nbt_zarena_off;
 
 static voidpf nbt_zarena_alloc(voidpf opaque, uInt items, uInt size) {
@@ -71,7 +72,7 @@ static void nbt_zarena_free(voidpf opaque, voidpf address) {
  * genuegt. Ist das Flag aus, verhaelt sich alles exakt wie zuvor (echtes
  * malloc/free), damit level.dat & Co. unveraendert bleiben. */
 #define NBT_PARENA_SIZE (1024 * 1024)
-static unsigned char nbt_parena[NBT_PARENA_SIZE];
+static unsigned char nbt_parena[NBT_PARENA_SIZE] BIG_BSS;
 static size_t nbt_parena_off;
 static bool nbt_parena_active = false;
 

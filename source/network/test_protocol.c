@@ -325,7 +325,7 @@ static void fill_chunk(struct client_rpc* c, uint8_t* buf) {
 }
 
 static void test_client_rpcs(void) {
-	for(int type = 0; type <= CRPC_VEHICLE_STATE; type++) {
+	for(int type = 0; type <= CRPC_PLAYER_SET_OXYGEN; type++) {
 		if(type == CRPC_CHUNK)
 			continue; /* holds pointers, tested separately */
 		for(int round = 0; round < 8; round++) {

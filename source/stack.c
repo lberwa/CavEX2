@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "stack.h"
+#include "platform/debug_log.h"
 
 void stack_create(struct stack* stk, size_t inital_size, size_t element_size) {
 	assert(stk != NULL && inital_size > 0 && element_size > 0);
@@ -40,6 +41,11 @@ void stack_push(struct stack* stk, void* obj) {
 	if(stk->index >= stk->length) {
 		stk->length *= 2;
 		stk->data = realloc(stk->data, stk->length * stk->element_size);
+#ifdef PLATFORM_DS
+		if(!stk->data) /* show who ran out of memory */
+			debug_log_fatal("stack_push OOM", (int)stk->length,
+							__builtin_return_address(0));
+#endif
 		assert(stk->data);
 	}
 

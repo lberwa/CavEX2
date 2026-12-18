@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "time.h"
@@ -107,6 +107,44 @@ int32_t time_diff_ms(ptime_t f, ptime_t s) {
 
 float time_diff_s(ptime_t f, ptime_t s) {
 	return (float)(s - f) / (float)(1000UL * TB_TIMER_CLOCK);
+}
+
+int get_random(int from, int to) {
+	return (rand() % to + from);
+}
+#endif
+
+#ifdef PLATFORM_DS
+
+#include <stdlib.h>
+#include <time.h>
+
+#include <calico/system/tick.h>
+
+/* ptime_t counts calico system ticks (TICK_FREQ, about 523 kHz). */
+#define DS_TICKS_PER_MS (TICK_FREQ / 1000)
+
+static u64 ds_time_base = 0;
+
+void time_reset() {
+	ds_time_base = tickGetCount();
+	srand(time(NULL));
+}
+
+ptime_t time_get() {
+	return tickGetCount() - ds_time_base;
+}
+
+ptime_t time_add_ms(ptime_t t, unsigned int ms) {
+	return t + (ptime_t)DS_TICKS_PER_MS * ms;
+}
+
+int32_t time_diff_ms(ptime_t f, ptime_t s) {
+	return (int32_t)((int64_t)(s - f) / DS_TICKS_PER_MS);
+}
+
+float time_diff_s(ptime_t f, ptime_t s) {
+	return (float)(int64_t)(s - f) / (float)TICK_FREQ;
 }
 
 int get_random(int from, int to) {

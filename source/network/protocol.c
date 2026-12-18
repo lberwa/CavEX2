@@ -487,8 +487,34 @@ static bool w_chunk(struct wire_buf* b, const struct client_rpc* c) {
 	uint8_t* out = wire_reserve(b, comp_len);
 	if(!out)
 		return false;
+#ifdef PLATFORM_DS
+	/* compress2() allocates about 256 KiB of deflate state for every chunk
+	 * and frees it again; the DSi host has far less free heap than that.
+	 * One stream with a 4 KiB window and memLevel 5 (about 32 KiB, made
+	 * once) instead. The receiver's inflate takes any window size. */
+	static z_stream zs;
+	static bool zs_ready = false;
+	if(!zs_ready) {
+		memset(&zs, 0, sizeof(zs));
+		if(deflateInit2(&zs, Z_BEST_SPEED, Z_DEFLATED, 12, 5,
+						Z_DEFAULT_STRATEGY)
+		   != Z_OK)
+			return false;
+		zs_ready = true;
+	} else if(deflateReset(&zs) != Z_OK) {
+		return false;
+	}
+	zs.next_in = raw;
+	zs.avail_in = (uInt)raw_len;
+	zs.next_out = out;
+	zs.avail_out = (uInt)comp_len;
+	if(deflate(&zs, Z_FINISH) != Z_STREAM_END)
+		return false;
+	comp_len = (uLongf)zs.total_out;
+#else
 	if(compress2(out, &comp_len, raw, (uLong)raw_len, Z_BEST_SPEED) != Z_OK)
 		return false;
+#endif
 	b->len = (size_t)(out - b->data) + comp_len; /* trim unused bound */
 
 	wire_put_u32_at(b->data + len_pos, (uint32_t)comp_len);
@@ -720,6 +746,9 @@ bool proto_write_client_rpc(struct wire_buf* b, const struct client_rpc* c,
 			wire_u16(b, c->payload.vehicle_state.rider_slot);
 			w_vec3(b, c->payload.vehicle_state.rider_off);
 			break;
+		case CRPC_PLAYER_SET_OXYGEN:
+			wire_u16(b, (uint16_t)c->payload.player_set_oxygen.oxygen);
+			break;
 		/* no payload */
 		case CRPC_WORLD_LOADED:
 		case CRPC_PORTAL_LOADING:
@@ -916,6 +945,9 @@ enum proto_result proto_read_client_rpc(struct wire_reader* r,
 			c->payload.vehicle_state.ridden = wire_get_bool(r);
 			c->payload.vehicle_state.rider_slot = wire_get_u16(r);
 			r_vec3(r, c->payload.vehicle_state.rider_off);
+			break;
+		case CRPC_PLAYER_SET_OXYGEN:
+			c->payload.player_set_oxygen.oxygen = (int16_t)wire_get_u16(r);
 			break;
 		case CRPC_WORLD_LOADED:
 		case CRPC_PORTAL_LOADING:

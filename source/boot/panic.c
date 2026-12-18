@@ -1,7 +1,7 @@
 /*
 	Copyright (c) 2022-2026 ByteBit/xtreme8000, lberwa
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
 	Portions derived from the Homebrew Channel (fail0verflow/hbc),
 	Copyright (C) 2008-2009 Team Twiizers / Hector Martin "marcan" et al.,
@@ -11,7 +11,7 @@
 	data referenced here originates from libogc (zlib-style license).
 	See the NOTICE file.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.

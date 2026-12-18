@@ -60,7 +60,7 @@ static void (*done_cb)(const char* id);
 static char name[LOBBY_NAME_LEN + 1];
 static char new_id[LOBBY_ID_LEN + 1];
 static ptime_t wait_start;
-static char message[96];
+static char message[160];
 static int requested = ARG_NONE;
 static char account_labels[LOBBY_MAX_ACCOUNTS][64];
 
@@ -98,6 +98,13 @@ static void show_message(const char* text) {
 	state = NP_MESSAGE;
 }
 
+/* the lobby refused or is unreachable: say why (lobby_client_status) */
+static void show_lobby_error(void) {
+	snprintf(message, sizeof(message), "No connection to the lobby: %s",
+			 lobby_client_status());
+	state = NP_MESSAGE;
+}
+
 static void make_local(void) {
 	char id[LOBBY_ID_LEN + 1];
 	if(players_create_local(name, id)) {
@@ -120,7 +127,7 @@ static void make_in_account(int account) {
 		return;
 	players_new_id(new_id);
 	if(!lobby_client_player_create(acc->entries[account].id, new_id, name)) {
-		show_message("No connection to the lobby");
+		show_lobby_error();
 		return;
 	}
 	state = NP_WAITING;

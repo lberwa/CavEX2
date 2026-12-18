@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -396,9 +396,25 @@ void world_set_block_immediate(struct world* w, w_coord_t x, w_coord_t y,
 					   .y = y,
 					   .z = z,
 					   .blk = blk,
+					   .applied = true,
 				   });
 
 	world_set_block(w, x, y, z, blk, false);
+
+	/* A single block changed by the server (dig, place, ...): its chunk and
+	 * the chunks sharing the block's faces are meshed before everything
+	 * else. Otherwise the change waits behind the chunks kept busy by light
+	 * updates, which took up to half a minute on the DSi. */
+	static const int8_t around[7][3] = {
+		{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0},
+		{0, -1, 0}, {0, 0, 1}, {0, 0, -1},
+	};
+	for(int k = 0; k < 7; k++) {
+		struct chunk* c = world_find_chunk(w, x + around[k][0],
+										   y + around[k][1], z + around[k][2]);
+		if(c && c->rebuild_displist)
+			c->rebuild_priority = true;
+	}
 }
 
 bool world_import_chunk_column(struct world* w, w_coord_t x, w_coord_t y,
@@ -422,6 +438,26 @@ bool world_import_chunk_column(struct world* w, w_coord_t x, w_coord_t y,
 		struct chunk* c = world_get_or_create_chunk(w, s, cx, cy, cz);
 		c->rebuild_displist = true;
 		c->has_spawner = false;
+
+		/* Only air with full sky light (above the terrain): share the
+		 * read-only air buffer instead of 10 KB of its own, no mesh. The
+		 * 16 blocks of a column inside the chunk are contiguous; cy * 16 is
+		 * even, so their nibbles fill 8 whole bytes. */
+		bool all_air = true;
+		for(c_coord_t lx = 0; lx < CHUNK_SIZE && all_air; lx++) {
+			for(c_coord_t lz = 0; lz < CHUNK_SIZE && all_air; lz++) {
+				size_t base = (size_t)lx * CHUNK_SIZE * WORLD_HEIGHT
+					+ (size_t)lz * WORLD_HEIGHT + (size_t)cy * CHUNK_SIZE;
+				for(int k = 0; k < CHUNK_SIZE && all_air; k++)
+					all_air = ids[base + k] == BLOCK_AIR;
+				for(int k = 0; k < CHUNK_SIZE / 2 && all_air; k++)
+					all_air = metadata[base / 2 + k] == 0
+						&& lighting_sky[base / 2 + k] == 0xFF
+						&& lighting_torch[base / 2 + k] == 0;
+			}
+		}
+		if(all_air && chunk_share_air(c))
+			continue;
 
 		for(c_coord_t lx = 0; lx < CHUNK_SIZE; lx++) {
 			for(c_coord_t lz = 0; lz < CHUNK_SIZE; lz++) {
@@ -521,9 +557,17 @@ void world_update_lighting(struct world* w) {
 	for(size_t i = 0; i < process; i++) {
 		struct world_modification_entry source;
 		stack_at(&w->lighting_updates, &source, i);
-		world_set_block(w, source.x, source.y, source.z, source.blk, false);
+		/* An entry of world_set_block_immediate was set right away. Setting
+		 * it again here, possibly seconds later behind a backlog, put back an
+		 * outdated block over newer changes: flowing water kept vanishing
+		 * and reappearing. */
+		if(!source.applied)
+			world_set_block(w, source.x, source.y, source.z, source.blk,
+							false);
+		/* only the main thread updates the client's light */
+		static struct lighting_scratch scratch;
 		lighting_update_at_block(source, false, world_light_get_block,
-								 world_light_set_light, w);
+								 world_light_set_light, w, &scratch);
 	}
 
 	if(process == n) {
@@ -693,7 +737,14 @@ void world_pre_render(struct world* w, struct camera* c, mat4 view) {
 
 		chunk_pre_render(c, view, has_fog);
 
+#ifdef PLATFORM_DS
+		/* DS: hardware fog needs no back-to-front order. Keep the BFS order
+		 * (near chunks first), the DS backend drops world geometry once its
+		 * per-frame polygon budget is used up. */
+		if(false) {
+#else
 		if(has_fog) {
+#endif
 			ilist_chunks_remove(w->render, it); /* entfernt c, rueckt it vor */
 			ilist_chunks_push_back(fogged, c);  /* separate Liste -> sicher */
 		} else {
@@ -715,6 +766,16 @@ void world_pre_render_clear(struct world* w) {
 
 size_t world_build_chunks(struct world* w, size_t tokens) {
 	ilist_chunks_it_t it;
+
+	/* chunks with a changed block first (see world_set_block_immediate) */
+	ilist_chunks_it(it, w->render);
+	while(tokens > 0 && !ilist_chunks_end_p(it)) {
+		struct chunk* c = ilist_chunks_ref(it);
+		if(c->rebuild_priority && chunk_check_built(c))
+			tokens--;
+		ilist_chunks_next(it);
+	}
+
 	ilist_chunks_it(it, w->render);
 
 	while(tokens > 0 && !ilist_chunks_end_p(it)) {
@@ -1313,6 +1374,10 @@ size_t world_render(struct world* w, struct camera* c, bool pass) {
 		gfx_alpha_test(true);
 		gfx_write_buffers(true, true, true);
 
+#ifdef PLATFORM_DS
+		chunk_ds_frame_begin();
+#endif
+
 		ilist_chunks_it(it, w->render);
 
 		while(!ilist_chunks_end_p(it)) {
@@ -1338,7 +1403,13 @@ size_t world_render(struct world* w, struct camera* c, bool pass) {
 		gfx_matrix_texture(true, matrix_anim);
 		gfx_bind_texture(&texture_anim);
 
+#ifdef PLATFORM_DS
+		/* no depth-only pass: the DS cannot mask the colour output, the
+		 * first pass drew all water a second time (twice the polygons) */
+		for(int t_pass = 1; t_pass < 2; t_pass++) {
+#else
 		for(int t_pass = 0; t_pass < 2; t_pass++) {
+#endif
 			if(t_pass == 1)
 				gfx_write_buffers(true, false, true);
 

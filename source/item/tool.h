@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef TOOL_H
@@ -44,5 +44,13 @@ struct item;
 
 int tool_tier_divider(enum tool_tier tier);
 int tool_dig_delay_ms(struct block* type, struct item* it);
+
+/* Attack damage in half hearts of the held item (it may be NULL = fist). */
+int tool_attack_damage(struct item* it);
+
+/* Damage points a tool takes when it breaks a block / hits an entity.
+ * Pure functions without side effects; the server applies the result. */
+int tool_wear_on_block_break(struct block* type, struct item* it);
+int tool_wear_on_attack(struct item* it);
 
 #endif

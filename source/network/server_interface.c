@@ -1,28 +1,35 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
+#include <stdio.h>
 
 #include "../platform/thread.h"
 #include "server_interface.h"
 
+/* calico-Mailboxen (DS) fassen max. 255 Eintraege; mit 256 blockiert das
+ * Vorbefuellen der Leer-Queue in *_init() beim 256. Senden endlos. */
+#ifdef PLATFORM_DS
+#define RPC_INBOX_SIZE 255
+#else
 #define RPC_INBOX_SIZE 256
+#endif
 static struct server_rpc rpc_msg[RPC_INBOX_SIZE];
 static struct thread_channel svin_inbox;
 static struct thread_channel svin_empty_msg;
@@ -33,6 +40,9 @@ void svin_init() {
 
 	for(int k = 0; k < RPC_INBOX_SIZE; k++)
 		tchannel_send(&svin_empty_msg, rpc_msg + k, true);
+#ifdef PLATFORM_DS
+	iprintf(" svin: msgs filled (%d)\n", RPC_INBOX_SIZE);
+#endif
 }
 
 void svin_process_messages(void (*process)(struct server_rpc*, void*),

@@ -23,8 +23,8 @@ CMakeCache.txt
 buildpc/
 build/
 build-ds/
-cavex2.elf
 cavex2.nds
+cavex2.elf
 boot.elf
 boot.dol
 ffCavEX.dol
@@ -103,3 +103,7 @@ source/recastnavigation/version.h.in
 
 # Fallback-Temp-Ordner des Makefiles (wenn /tmp voll ist)
 .tmp/
+
+# mbedTLS for the DS: build output of ds_network/build_mbedtls.sh
+ds_network/build/
+ds_network/install/

@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef RENDER_BLOCK_H
@@ -128,6 +128,12 @@ size_t render_block_fluid(struct displaylist* d, struct block_info* this,
 size_t render_block_full(struct displaylist* d, struct block_info* this,
 						 enum side side, struct block_info* it,
 						 uint8_t* vertex_light, bool count_only);
+void render_block_full_rect(struct displaylist* d, int bx, int by, int bz,
+							enum side side, int w, int h, uint16_t tex,
+							uint8_t luminance, const uint8_t* vertex_light);
+void render_block_full_poly(struct displaylist* d, enum side side, int p,
+							const int16_t (*uv)[2], uint16_t tex,
+							uint8_t luminance, uint8_t light);
 
 size_t render_block_chest(struct displaylist* d, struct block_info* this,
 						  enum side side, struct block_info* it,

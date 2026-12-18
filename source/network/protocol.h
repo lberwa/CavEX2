@@ -37,8 +37,9 @@
 #include "wire.h"
 
 #define PROTO_MAGIC 0x43415658u /* "CAVX" */
-/* 2: console id in HELLO and in the LAN announcement */
-#define PROTO_VERSION 2
+/* 2: console id in HELLO and in the LAN announcement
+ * 3: CRPC_PLAYER_SET_OXYGEN */
+#define PROTO_VERSION 3
 #define PROTO_DEFAULT_PORT 25566
 /* upper bound for a single frame (a compressed chunk is far below this) */
 #define PROTO_MAX_FRAME (512u * 1024u)

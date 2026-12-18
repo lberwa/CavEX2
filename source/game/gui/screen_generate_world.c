@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2026 lberwa
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 
@@ -46,7 +46,7 @@ static float screen_gworld_progress(void) {
 	int target = 0;
 	for(int z = -vd; z <= vd; z++) {
 		for(int x = -vd; x <= vd; x++) {
-			if(x * x + z * z <= vd * vd)
+			if(x * x + z * z <= VIEW_RADIUS2(vd))
 				target++;
 		}
 	}
@@ -56,7 +56,22 @@ static float screen_gworld_progress(void) {
 	float current = (float)server_stats.gen.built;
 	if(server_stats.gen.active)
 		current += (float)server_stats.gen.percent / 100.0f;
+#ifdef PLATFORM_DS
+	/* The DS starts a new world once the 3x3 columns around the spawn exist
+	 * (with land in reach, see server_local.c). Measured against the whole
+	 * view area the bar crept to a third and then jumped: the first 9
+	 * columns fill 85 %, further ones (no land yet) the rest. */
+	const float spawn_columns = 9.0f;
+	float progress;
+	if(current < spawn_columns || target <= (int)spawn_columns)
+		progress = 0.85f * current / spawn_columns;
+	else
+		progress = 0.85f
+			+ 0.15f * (current - spawn_columns)
+				/ ((float)target - spawn_columns);
+#else
 	float progress = current / (float)target;
+#endif
 	if(progress < 0.0f)
 		progress = 0.0f;
 	if(progress > 1.0f)
@@ -68,6 +83,13 @@ static void screen_gworld_update(struct screen* s, float dt) {
 	if(gstate.world_loaded)
 		screen_set(&screen_ingame);
 }
+
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, this screen on the bottom one */
+static void screen_gworld_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
 
 static void screen_gworld_render2D(struct screen* s, int width, int height) {
 	gutil_bg();
@@ -97,6 +119,10 @@ struct screen screen_generate_world = {
 	.reset = screen_gworld_reset,
 	.update = screen_gworld_update,
 	.render2D = screen_gworld_render2D,
+#ifdef PLATFORM_DS
+	.render3D = screen_gworld_render3D,
+#else
 	.render3D = NULL,
+#endif
 	.render_world = false,
 };

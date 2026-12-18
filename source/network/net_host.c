@@ -39,6 +39,8 @@
 /* server_rpc.player_id is 8 bit for now */
 #define HOST_MAX_SLOT 255
 #define HOST_HANDSHAKE_TIMEOUT_MS 10000u
+/* after a reject: how long to wait for the peer to close (see lingering) */
+#define HOST_LINGER_MS 2000u
 #define HOST_ANNOUNCE_MS 1000u
 #define HOST_PENDING 512
 
@@ -67,6 +69,11 @@ struct host_conn {
 	uint32_t accepted_ms;
 	uint32_t rtt_ms;
 	bool close_after_flush;
+	/* the reject went out and the sending side is shut down: wait for the
+	 * peer to close (reading and dropping what it still sends) so the reject
+	 * is not lost to a TCP reset, at most HOST_LINGER_MS */
+	bool lingering;
+	uint32_t linger_ms;
 	/* diagnostics: the bytes send() accepted, until a frame is complete */
 	struct wire_buf sent_copy;
 };
@@ -235,7 +242,9 @@ static void conn_drop(int index) {
 		remote_players -= hc->nslots;
 		playing_conns--;
 	}
-	printf("[net_host] %s disconnected (%s)\n", hc->peer, nsock_last_error());
+	const char* why = net_conn_fail_reason(&hc->c);
+	printf("[net_host] %s disconnected (%s)\n", hc->peer,
+		   why[0] ? why : nsock_last_error());
 	net_conn_close(&hc->c);
 	wire_free(&hc->sent_copy);
 	free(hc);
@@ -260,8 +269,14 @@ static struct host_conn* conn_accept(int fd, const char* peer) {
 	}
 	net_conn_init(&hc->c, fd, host_now());
 	wire_init(&hc->sent_copy);
+#ifndef PLATFORM_DS
+	/* diagnostics: re-parse every sent chunk frame. Too much memory and CPU
+	 * (a copy of the stream, inflating each chunk again) for the DSi. */
 	hc->c.on_sent = chk_on_sent;
 	hc->c.on_sent_ctx = hc;
+#else
+	(void)chk_on_sent;
+#endif
 	hc->id = next_conn_id++;
 	hc->state = CONN_HANDSHAKE;
 	hc->accepted_ms = host_now();
@@ -587,8 +602,19 @@ static void* host_thread_main(void* arg) {
 		for(int i = 0; i < conn_count; i++) {
 			struct host_conn* hc = conns[i];
 			bool alive = net_conn_pump(&hc->c, now);
-			if(alive && hc->close_after_flush && !net_conn_want_write(&hc->c))
-				alive = false;
+			if(alive && hc->close_after_flush && !net_conn_want_write(&hc->c)) {
+				/* close() with unread input sends a reset, and a reset can
+				 * make the peer drop the reject it has not read yet */
+				if(!hc->lingering) {
+					nsock_shutdown_write(hc->c.fd);
+					hc->c.keepalive = false; /* nothing may be sent any more */
+					hc->lingering = true;
+					hc->linger_ms = now;
+				}
+				hc->c.in_pos = hc->c.in.len; /* drop what it still sends */
+				if(now - hc->linger_ms > HOST_LINGER_MS)
+					alive = false;
+			}
 			if(alive && !hc->close_after_flush)
 				alive = conn_frames(hc);
 			if(alive && hc->state == CONN_HANDSHAKE
@@ -766,7 +792,8 @@ bool net_host_start(uint16_t port, const char* world_name) {
 	host_active = true;
 	svout_set_remote(net_host_enqueue);
 	/* TLS handshakes need well over the Wii's default 8 KB of stack */
-	thread_create_stack(&host_thread, host_thread_main, NULL, 8, NET_THREAD_STACK);
+	thread_create_stack(&host_thread, host_thread_main, NULL, NET_THREAD_PRIO(8),
+						NET_THREAD_STACK);
 	printf("[net_host] hosting '%s' on port %u\n", host_world, port);
 	return true;
 }

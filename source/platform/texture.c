@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -32,6 +32,7 @@
 #include "../game/game_state.h"
 #include "../graphics/gui_util.h"
 #include "../graphics/font_fallback.h"
+#include "../graphics/texture_atlas.h"
 #include "../lodepng/lodepng.h"
 #include "texture.h"
 #include "gfx.h"
@@ -73,6 +74,7 @@ struct tex_gfx texture_sun;
 struct tex_gfx texture_moon;
 struct tex_gfx texture_shadow;
 struct tex_gfx texture_water;
+struct tex_gfx texture_lava;
 
 struct tex_gfx texture_mob_char;
 
@@ -274,7 +276,10 @@ void tex_init() {
 	tex_gfx_load_file(&texture_moon, "terrain/moon.png", TEX_FMT_RGB16, false);
 	tex_gfx_load_file(&texture_shadow, "misc/shadow.png", TEX_FMT_IA4, false);
 	tex_gfx_load_file(&texture_water, "misc/water.png", TEX_FMT_RGBA16, false);
+	tex_gfx_load_file(&texture_lava, "misc/lava.png", TEX_FMT_RGBA16, false);
+
 	tex_gfx_wrap_mode(&texture_water, true);
+	tex_gfx_wrap_mode(&texture_lava, true);
 
 	tex_gfx_load_file(&texture_armor_chain1, "armor/chain_1.png",
 					  TEX_FMT_RGBA16, false);
@@ -308,12 +313,14 @@ void tex_init() {
 
 
 
+
 	size_t fog_size = 128;
 	uint8_t* fog = malloc(fog_size * fog_size * 4);
 	if(fog) {
 		gen_texture_fog(fog, fog_size);
 		tex_gfx_load(&texture_fog, fog, fog_size, fog_size, TEX_FMT_I8, true);
 	}
+
 }
 
 uint8_t* tex_read(const char* filename, size_t* width, size_t* height) {
@@ -367,4 +374,8 @@ bool tex_gfx_load_file(struct tex_gfx* tex, const char* filename,
  * functions live in headless_stubs.c */
 #if defined(PLATFORM_PC) && !defined(CAVEX_HEADLESS)
 #include "pc/texture.c"
+#endif
+
+#ifdef PLATFORM_DS
+#include "ds/texture.c"
 #endif

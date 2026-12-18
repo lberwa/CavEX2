@@ -1,22 +1,23 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "../network/server_local.h"
 #include "blocks.h"
 
 static enum block_material getMaterial(struct block_info* this) {
@@ -60,6 +61,46 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 	return 1;
 }
 
+static void onRandomTick(struct server_local* s, struct block_info* this) {
+	const int y = 0;
+	bool water = false;
+	int8_t meta = this->block->metadata;
+
+	for(int z = -4; z <= 4; z++) {
+		for(int x = -4; x <= 4; x++) 
+		{
+			struct block_data w;
+			if((x != 0 || y != 0 || z != 0)
+			   && server_world_get_block(AWORLD(s), this->x + x,
+										 this->y + y, this->z + z, &w)
+			   && (w.type == BLOCK_WATER_STILL || w.type == BLOCK_WATER_FLOW)) 
+			{
+				water = true;
+				goto go;
+			}
+		}
+	}
+	go:
+
+	if (water) {
+		meta = 7;
+	} else {
+		meta--;
+	}
+	if (meta < 1) {
+		server_world_set_block(s, this->x, this->y, this->z,
+			(struct block_data) { .type = BLOCK_DIRT, .metadata = 0, });
+		return;
+	}
+
+	// if needs update
+	if (meta != this->block->metadata) {
+		// update metadata
+		server_world_set_block(s, this->x, this->y, this->z,
+                        (struct block_data) { .type = BLOCK_FARMLAND, .metadata = meta });
+	}
+}
+
 struct block block_farmland = {
 	.name = "Farmland",
 	.getSideMask = getSideMask,
@@ -67,7 +108,7 @@ struct block block_farmland = {
 	.getMaterial = getMaterial,
 	.getTextureIndex = getTextureIndex,
 	.getDroppedItem = getDroppedItem,
-	.onRandomTick = NULL,
+	.onRandomTick = onRandomTick,
 	.onRightClick = NULL,
 	.transparent = false,
 	.renderBlock = render_block_farmland,

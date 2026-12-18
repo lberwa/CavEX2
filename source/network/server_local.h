@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef SERVER_LOCAL
@@ -43,9 +43,20 @@
  * bringt getrennt nichts. Der PC hat kein solches Limit -> dort der urspr. Wert. */
 #ifdef PLATFORM_WII
 #define MAX_VIEW_DISTANCE 7 // in chunks, obere Grenze (Wii-RAM)
+#elif defined(PLATFORM_DS)
+/* DSi: about 12 MiB heap for everything; each column costs ~80 KiB on the
+ * server plus ~10 KiB per 16^3 section on the client and the meshes */
+#define MAX_VIEW_DISTANCE 3
 #else
 #define MAX_VIEW_DISTANCE 15 // in chunks, obere Grenze (PC)
 #endif
+
+/* Squared chunk distance up to which columns are loaded for view distance
+ * vd. A radius of vd + 1/2 (vd * vd + vd) gives a rounder circle, but at the
+ * DS view distance 3 that is 37 instead of 29 columns on the server and the
+ * client, which left the DSi with 40-300 KiB of free heap and crashed it in
+ * allocations (light updates, new chunks). */
+#define VIEW_RADIUS2(vd) ((vd) * (vd))
 /* Untere Grenze der Sichtweite. vd=1 (nur der eigene + 4 Nachbar-Chunks) ist ein
  * kaputter Grenzfall: der Spieler ueberrennt beim Laufen das Nachladen sofort und
  * das Spiel stuerzt still ins HBC. Bei 1 ist ohnehin nur ~16 Bloecke Sicht, also
@@ -60,7 +71,11 @@
  * der MEM2-Speicher aus. 96 lässt komfortablen Puffer und ist die einzige
  * ZUVERLÄSSIGE Grenze (Speicher-Messungen lügen bei Fragmentierung). */
 #ifndef SERVER_CHUNK_HARD_CAP
+#ifdef PLATFORM_DS
+#define SERVER_CHUNK_HARD_CAP 40 /* DSi: ~3.2 MiB of server columns */
+#else
 #define SERVER_CHUNK_HARD_CAP 96
+#endif
 #endif
 
 /* Dynamisch reduzierte Sichtweite (Wii-RAM-Schutz). Startet bei
@@ -101,6 +116,8 @@ void cdbg_flush(void);
  * so it never fills past ~50% load. Without dedup the buffer overflows with
  * duplicate wakes during recession and real cells get dropped (never dry up). */
 #define FLUID_HASH_SIZE 16384
+/* Lava takes part in only every Nth fluid round -> flows N times slower. */
+#define LAVA_FLOW_SLOWDOWN 4
 
 struct complex_block_pos {
 	int x, y, z;
@@ -186,6 +203,7 @@ struct server_player {
 	double x, y, z;
 	float rx, ry;
 	enum world_dim dimension;
+	bool sneak;
 	bool has_pos;
 	bool finished_loading;
 	struct inventory inventory;
@@ -199,6 +217,9 @@ struct server_player {
 	bool sprinting;
 	bool flying;
 	int oxygen;
+	/* oxygen last sent with CRPC_PLAYER_SET_OXYGEN */
+	int16_t oxygen_sent;
+	bool oxygen_sent_valid;
 	int spawn_x, spawn_y, spawn_z;
 	float vel_y, old_vel_y;
 	float fall_distance;
@@ -298,6 +319,9 @@ struct server_local {
 	bool suppress_block_particles;
 	struct server_world worlds[2]; /* [0]=Overworld, [1]=Nether */
 	bool world_initialized;
+	/* game mode of the world when it was loaded: new remote players start
+	 * in it (not in whatever the host player switched to since) */
+	bool world_creative;
 	/* set for a freshly created world: snap the spawn/player onto solid ground
 	 * once the spawn area has been generated */
 	bool find_spawn;
@@ -445,10 +469,10 @@ void server_local_queue_fluid_change(struct server_local* s, w_coord_t x,
 									 struct block_data blk);
 /* apply all queued fluid changes and reset the buffer */
 void server_local_flush_fluid_changes(struct server_local* s);
-/* wake a water cell so it re-evaluates its flow on the next fluid round */
+/* wake a water/lava cell so it re-evaluates its flow on the next fluid round */
 void server_local_schedule_fluid(struct server_local* s, w_coord_t x,
 								 w_coord_t y, w_coord_t z);
-/* process one round of scheduled water flow updates */
+/* process one round of scheduled water/lava flow updates */
 void server_local_tick_fluids(struct server_local* s);
 extern bool place_block;
 #endif

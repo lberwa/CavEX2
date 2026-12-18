@@ -1,20 +1,20 @@
 /*
     Copyright (c) 2023 ByteBit/xtreme8000
 
-    This file is part of CavEX.
+    This file is part of CavEX2.
 
-    CavEX is free software: you can redistribute it and/or modify
+    CavEX2 is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
     the Free Software Foundation, either version 3 of the License, or
     (at your option) any later version.
 
-    CavEX is distributed in the hope that it will be useful,
+    CavEX2 is distributed in the hope that it will be useful,
     but WITHOUT ANY WARRANTY; without even the implied warranty of
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
     GNU General Public License for more details.
 
     You should have received a copy of the GNU General Public License
-    along with CavEX. If not, see <http://www.gnu.org/licenses/>.
+    along with CavEX2. If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -298,8 +298,16 @@ static bool mob_block_is_solid(struct entity* e, int x, int y, int z) {
      * instead, while the navigation adapter later represents every such
      * collidable block as a full cube. */
     if(blocks[block.type]->getBoundingBox) {
-        struct block_data neighbours[SIDE_MAX];
-        for(int side = 0; side < SIDE_MAX; side++) {
+        /* Only fences, panes, iron bars and doors shape their box after the
+         * neighbours. For every other block the six extra world lookups are
+         * skipped (they made up most of a navmesh tile build, which samples
+         * ~16000 cells); those get plain air neighbours. */
+        bool needs_neighbours = block.type == BLOCK_FENCE
+            || block.type == BLOCK_NETHER_BRICK_FENCE
+            || block.type == BLOCK_GLASS_PANE || block.type == BLOCK_IRON_BARS
+            || block.type == BLOCK_DOOR_WOOD || block.type == BLOCK_DOOR_IRON;
+        struct block_data neighbours[SIDE_MAX] = {0};
+        for(int side = 0; side < SIDE_MAX && needs_neighbours; side++) {
             int ox, oy, oz;
             blocks_side_offset((enum side)side, &ox, &oy, &oz);
             if(!entity_get_block(e, x + ox, y + oy, z + oz,
@@ -775,7 +783,11 @@ static bool client_tick_creeper(struct entity* e) {
     if (e->health <= 0 && e->data.monster.fuse > 0) {
         vec3 interp;
         glm_vec3_lerp(e->pos_old, e->pos, 1.0f, interp);
+#ifdef SPLITSCREEN
         particle_spawn_dim = gstate.player_dims[gstate_active_player()];
+#else
+        particle_spawn_dim = gstate.player_dims;
+#endif
         particle_generate_explosion_smoke(interp, 1.0f);
     }
 

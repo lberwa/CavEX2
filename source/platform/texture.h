@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef TEXTURE_H
@@ -47,10 +47,44 @@ struct tex_gfx {
 #ifdef PLATFORM_PC
 	GLuint id;
 #endif
+#ifdef PLATFORM_DS
+	int name;        /* non-zero while the texture is in VRAM */
+	int ds_width;    /* size of the VRAM copy (power of two, <= 256) */
+	int ds_height;
+	/* RAM copy, uploaded to VRAM on demand (see platform/ds/texture.c):
+	 * ds_comp = 4x4 compressed (texel words, block index halfwords,
+	 * palette), else ds_texels = direct 16 bit texels as a fallback */
+	uint8_t* ds_comp;
+	uint32_t ds_comp_palette; /* palette entries in ds_comp */
+	uint16_t* ds_texels;
+	uint32_t ds_vram;      /* texture VRAM offset while resident */
+	uint32_t ds_vram_pal;  /* palette VRAM offset while resident */
+	uint32_t ds_param;     /* TEXIMAGE_PARAM while resident */
+	uint32_t ds_last_used; /* frame stamp of the last bind (LRU eviction) */
+	bool ds_repeat;        /* wrap mode */
+	bool ds_registered;    /* listed in the DS texture cache */
+#endif
 	size_t width, height;
 	enum tex_format fmt;
 	uint8_t* data;
 };
+
+#ifdef PLATFORM_DS
+/* Sets tex as the texture of the following polygons (NULL: none),
+ * uploading it from its RAM copy first if needed (platform/ds/texture.c). */
+void tex_ds_bind(struct tex_gfx* tex);
+void tex_ds_next_frame(void);
+/* Block tiles (platform/ds/texture.c): every tile of the block atlas is also
+ * a texture of its own that repeats, so a quad can span several blocks.
+ * tex_ds_block_tile: texture parameter (TEXIMAGE_PARAM) of the tile at an
+ * atlas pixel position and the atlas position of its top left texel; false
+ * if there are no tiles or the position is outside of them.
+ * tex_ds_tiles_palette: the palette base (PLTT_BASE) all tiles share. */
+bool tex_ds_tiles_ready(void);
+bool tex_ds_block_tile(uint16_t atlas_x, uint16_t atlas_y, uint32_t* param,
+					   uint16_t* origin_x, uint16_t* origin_y);
+uint32_t tex_ds_tiles_palette(void);
+#endif
 
 extern struct tex_gfx texture_fog;
 	extern struct tex_gfx texture_terrain;
@@ -86,6 +120,7 @@ extern struct tex_gfx texture_sun;
 extern struct tex_gfx texture_moon;
 extern struct tex_gfx texture_shadow;
 extern struct tex_gfx texture_water;
+extern struct tex_gfx texture_lava;
 
 extern struct tex_gfx texture_mob_char;
 

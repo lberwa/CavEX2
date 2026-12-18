@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef ENTITY_H
@@ -27,6 +27,7 @@
 
 #include "../cglm/cglm.h"
 #include "../item/items.h"
+
 
 struct camera;
 
@@ -54,6 +55,9 @@ struct server_local;
 
 struct AABB;
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 #define HURT_FLASH_TICKS 10
 /* Death: the mob keeps existing for DEATH_TOTAL_TICKS, tipping over sideways
@@ -86,6 +90,7 @@ struct entity {
 	vec2 orient;
 	vec2 orient_old;
 	bool on_ground;
+	bool sneak;
 
 	vec3 network_pos;
 	/* client: >0 while another player drives this vehicle; the entity then
@@ -127,6 +132,7 @@ struct entity {
 			float step_bob_next;
 			bool was_in_water;
 			int water_splash_cooldown;
+			int oxygen; // set by the server via CRPC_PLAYER_SET_OXYGEN
 #ifdef SPLITSCREEN
 			uint8_t player_index;
 #endif

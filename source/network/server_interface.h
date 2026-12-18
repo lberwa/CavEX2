@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef SERVER_INTERFACE_H
@@ -67,17 +67,11 @@ enum server_rpc_type {
 	SRPC_PLAYER_LEAVE, /* remote player in slot player_id disconnected */
 };
 
-#ifdef SPLITSCREEN
 #define RPC_PLAYER_ID(pid) .player_id = (uint8_t)(pid),
-#else
-#define RPC_PLAYER_ID(pid)
-#endif
 
 struct server_rpc {
 	enum server_rpc_type type;
-#ifdef SPLITSCREEN
 	uint8_t player_id;
-#endif
 	union {
 		struct {
 			double x, y, z;
@@ -85,6 +79,7 @@ struct server_rpc {
 			float vel_y;
 			bool sprinting;
 			bool flying;
+			bool sneak;
 		} player_pos;
 		struct {
 			// Server-authoritative boat control, sent each tick by the riding

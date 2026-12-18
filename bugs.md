@@ -216,21 +216,27 @@
 
 * may load ogg files insead of pcm/wav 
 
-* if player 2 goes into the nether portal he can't go out of the loading screen while player 1 doesn't go to the nether portal too ??
-
-* if you go throw the portal, and you wait 5 sekonds you go again to the world                                                     ??
-
 * shadow bugs on the wii
 
-* the farmland should become to water-farmland if is water in the near
+* ~~the farmland should become to water-farmland if is water in the near~~
 
 * ~~creeper spawn on day~~
 
-* you can't break stairs with an ax faster
+* ~~you can't break stairs with an ax faster~~
 
-* tools can't take damage
+* ~~tools can't take damage~~
 
-* TNT can't light other TNT
+* ~~TNT and flint and steel can't light other TNT~~
+
+* ~~the blows don't burst, if you are in a false watertype~~
+
+* no eat simulation
+
+* you don't really sleep in a bed
+
+* stair visibility and placement bug
+
+
 
 * all player saves to level.dat
 

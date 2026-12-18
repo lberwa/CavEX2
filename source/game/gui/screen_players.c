@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <stdio.h>
@@ -87,9 +87,18 @@ static void screen_splayeranzahl_update(struct screen* s, float dt) {
 }
 
 // Render-Funktion: Zeigt die Optionen an
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, the buttons on the bottom one */
+static void screen_spieleranzahl_auswählen_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
+
 static void screen_spieleranzahl_auswählen_render2D(struct screen* s, int width, int height) {
     gutil_bg();  // Hintergrund zeichnen
+	#ifndef PLATFORM_DS
 	gutil_bg_panorama();
+#endif
 
 	/* shrink the layout if the viewport is too small */
 	int vw, vh;
@@ -141,6 +150,10 @@ struct screen spieleranzahl_auswählen = {
     .reset = screen_splayeranzahl_reset,
     .update = screen_splayeranzahl_update,
     .render2D = screen_spieleranzahl_auswählen_render2D,
-    .render3D = NULL,
+    #ifdef PLATFORM_DS
+	.render3D = screen_spieleranzahl_auswählen_render3D,
+#else
+	.render3D = NULL,
+#endif
     .render_world = false,
 };

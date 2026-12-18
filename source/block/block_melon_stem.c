@@ -1,5 +1,20 @@
 /*
-	Copyright (c) 2026
+	Copyright (c) 2022 ByteBit/xtreme8000
+
+	This file is part of CavEX2.
+
+	CavEX2 is free software: you can redistribute it and/or modify
+	it under the terms of the GNU General Public License as published by
+	the Free Software Foundation, either version 3 of the License, or
+	(at your option) any later version.
+
+	CavEX2 is distributed in the hope that it will be useful,
+	but WITHOUT ANY WARRANTY; without even the implied warranty of
+	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+	GNU General Public License for more details.
+
+	You should have received a copy of the GNU General Public License
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <stdlib.h>
@@ -142,6 +157,8 @@ static void onRandomTick(struct server_local* s, struct block_info* this) {
 	if(!stem_has_support(s, this)) {
 		server_world_set_block(s, this->x, this->y, this->z,
 							   (struct block_data) {.type = BLOCK_AIR});
+		// drop the item
+		server_local_spawn_block_drops(s, this);
 		return;
 	}
 	if(!server_world_get_block(AWORLD(s), this->x, this->y + 1, this->z, &above))
@@ -195,6 +212,7 @@ static void onNeighbourBlockChange(struct server_local* s, struct block_info* in
 
 	server_world_set_block(s, info->x, info->y, info->z,
 						   (struct block_data) {.type = BLOCK_AIR});
+	server_local_spawn_block_drops(s, info);
 }
 
 struct block block_melon_stem = {

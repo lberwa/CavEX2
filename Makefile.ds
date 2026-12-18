@@ -1,0 +1,145 @@
+#---------------------------------------------------------------------------------
+# Nintendo DS build (devkitARM + libnds/calico).
+# Called from the main Makefile via "make ds"; can also be run directly:
+#   make -f Makefile.ds
+# Object files go to build-ds/, the result is cavex2.nds / cavex2.elf.
+#---------------------------------------------------------------------------------
+.SUFFIXES:
+.SECONDARY:
+
+ifeq ($(strip $(DEVKITARM)),)
+$(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
+endif
+
+include $(DEVKITARM)/ds_rules
+
+#---------------------------------------------------------------------------------
+# TARGET   name of the output (.elf/.nds)
+# BUILD    directory for object files and intermediate files
+# SOURCES  directories containing source code
+# INCLUDES directories containing extra header files
+#---------------------------------------------------------------------------------
+TARGET		:=	cavex2
+BUILD		:=	build-ds
+SOURCES		:=	source source/block source/entity source/graphics source/network \
+				source/game source/game/gui source/platform source/item source/item/items \
+				source/cNBT source/parson source/qrcodegen source/cubiomes source/sound \
+				source/recastnavigation/Recast/Source \
+				source/recastnavigation/Detour/Source
+DATA		:=
+INCLUDES	:=	source \
+				source/recastnavigation/Recast/Include \
+				source/recastnavigation/Detour/Include
+
+GAME_TITLE	:=	CavEX2
+GAME_SUBTITLE1	:=	Alpha 0.3.0_f3
+
+#---------------------------------------------------------------------------------
+# code generation options
+#---------------------------------------------------------------------------------
+ARCH		:=	-march=armv5te -mtune=arm946e-s -mthumb
+
+# -Ofast: -O3 plus fast math, which pays off with software floating point on
+# the ARM9. -fno-finite-math-only keeps isfinite()/isnan() working (camera.c,
+# parson).
+CFLAGS		:=	-g -Wall -Wextra -Wno-unused-parameter -Ofast -fno-finite-math-only \
+				-ffunction-sections -fdata-sections \
+				$(ARCH) -std=gnu99 -DARM9 -DPLATFORM_DS -DCAVEX_NO_PYTHON
+# Measurement builds: AUTOTEST=1 starts straight into a new world,
+# AUTOTEST=2 loads saves/Glacier (no input needed)
+ifneq ($(AUTOTEST),)
+CFLAGS		+=	-DCAVEX_DS_AUTOTEST=$(AUTOTEST)
+endif
+# Test builds: NO_TILES=1 draws chunks from the block atlas (no tiles, no
+# face merging), NO_MERGE=1 keeps the tiles but does not merge faces
+ifeq ($(NO_TILES),1)
+CFLAGS		+=	-DCAVEX_DS_NO_TILES
+endif
+ifeq ($(NO_MERGE),1)
+CFLAGS		+=	-DCAVEX_DS_NO_MERGE
+endif
+
+CFLAGS		+=	$(INCLUDE)
+CXXFLAGS	:=	$(filter-out -std=gnu99,$(CFLAGS)) -fno-rtti -fno-exceptions
+ASFLAGS		:=	-g $(ARCH)
+LDFLAGS		=	-specs=ds_arm9.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) \
+				-Wl,--gc-sections
+
+# mbedTLS 4.0.0 for the ARM9 (same version as the Wii), built from
+# ds_network/mbedtls by ds_network/build_mbedtls.sh; dswifi for the sockets
+DS_MBEDTLS	:=	$(CURDIR)/ds_network/install
+LIBS		:=	-lmbedtls -lmbedx509 -lmbedcrypto -ldswifi9 -lnds9 -lfat -lm -lz
+LIBDIRS		:=	$(LIBNDS) $(PORTLIBS) $(DS_MBEDTLS)
+
+#---------------------------------------------------------------------------------
+ifneq ($(BUILD),$(notdir $(CURDIR)))
+#---------------------------------------------------------------------------------
+
+export OUTPUT	:=	$(CURDIR)/$(TARGET)
+export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
+					$(foreach dir,$(DATA),$(CURDIR)/$(dir))
+export DEPSDIR	:=	$(CURDIR)/$(BUILD)
+
+CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
+CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
+SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
+BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
+
+# use CXX for linking C++ projects, CC for standard C
+ifeq ($(strip $(CPPFILES)),)
+	export LD	:=	$(CC)
+else
+	export LD	:=	$(CXX)
+endif
+
+export OFILES	:=	$(addsuffix .o,$(BINFILES)) \
+					$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
+
+export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
+					$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
+					-I$(CURDIR)/$(BUILD)
+
+export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
+
+.PHONY: $(BUILD) clean
+
+#---------------------------------------------------------------------------------
+$(BUILD): $(DS_MBEDTLS)/lib/libmbedtls.a
+	@[ -d $@ ] || mkdir -p $@
+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile.ds
+
+$(DS_MBEDTLS)/lib/libmbedtls.a:
+	@echo building mbedTLS for the DS ...
+	@sh $(CURDIR)/ds_network/build_mbedtls.sh
+
+#---------------------------------------------------------------------------------
+clean:
+	@echo clean ...
+	@rm -fr $(BUILD) $(TARGET).elf $(TARGET).nds
+
+#---------------------------------------------------------------------------------
+else
+#---------------------------------------------------------------------------------
+
+$(OUTPUT).nds	:	$(OUTPUT).elf
+$(OUTPUT).elf	:	$(OFILES)
+
+# Hot paths are compiled as ARM code instead of Thumb: on the ARM9 the
+# 32 bit instructions run noticeably faster in tight loops (more registers,
+# conditional execution, fewer instructions). Everything else stays Thumb to
+# keep the binary small. The objects depend on this makefile so a change of
+# the list rebuilds them.
+ARM_OBJECTS	:=	chunk_mesher.o render_block.o face_occlusion.o lighting.o \
+				aabb.o entity.o world.o displaylist.o gfx.o
+$(ARM_OBJECTS)	:	CFLAGS += -marm
+$(ARM_OBJECTS)	:	$(firstword $(MAKEFILE_LIST))
+
+%.bin.o	:	%.bin
+	@echo $(notdir $<)
+	$(bin2o)
+
+-include $(DEPSDIR)/*.d
+
+#---------------------------------------------------------------------------------
+endif
+#---------------------------------------------------------------------------------

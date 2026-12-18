@@ -1,32 +1,29 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
 #include <math.h>
-#ifdef PLATFORM_PC
+
 #include "particle.h"
-#endif
+
 #include "game/game_state.h"
 #include "graphics/render_block.h"
-#ifdef PLATFORM_WII
-#include "particle.h"
-#endif
 #include "platform/gfx.h"
 #include "graphics/texture_atlas.h"
 #include "platform/texture.h"
@@ -35,7 +32,14 @@
 #define PARTICLES_AREA 8
 #define PARTICLES_VOLUME 64
 
-#ifdef PLATFORM_WII
+/* DS(i): the particle array gets its memory once at start and never grows.
+ * Growing it with the heap full made M*LIB abort() (it treats a failed
+ * realloc as fatal). */
+#ifdef PLATFORM_DS
+#define PARTICLES_MAX 256
+#endif
+
+#if defined(PLATFORM_WII) || defined(PLATFORM_DS)
 ARRAY_DEF(array_particle, struct particle, M_POD_OPLIST)
 #endif
 
@@ -69,6 +73,9 @@ static const uint8_t redstone_colors[16][3] = {
 
 void particle_init() {
 	array_particle_init(particles);
+#ifdef PARTICLES_MAX
+	array_particle_reserve(particles, PARTICLES_MAX);
+#endif
 }
 
 void particle_set_camera(vec3 p) {
@@ -95,6 +102,11 @@ void particle_add(vec3 pos,
     if (glm_vec3_distance2(pos, s_cameraPos) > SPAWN_CULL_RADIUS2) {
         return;
     }
+
+#ifdef PARTICLES_MAX
+    if (array_particle_size(particles) >= PARTICLES_MAX)
+        return;
+#endif
 
     struct particle *p = array_particle_push_new(particles);
     if (!p) return;

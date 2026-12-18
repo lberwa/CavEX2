@@ -21,7 +21,7 @@
 #define NET_SOCKET_H
 
 /* Thin POSIX socket layer, identical on PC and Wii (libogc provides BSD
- * sockets once net_init() has run). Prefix nsock_ because libogc already
+ * sockets once net_init() has run) and the DS (dswifi, once net_ds_ready()). Prefix nsock_ because libogc already
  * defines net_send/net_recv/net_close/... in network.h.
  *
  * All sockets returned here are non-blocking, except that nsock_connect()
@@ -75,6 +75,11 @@ int nsock_udp_recv(int fd, void* data, size_t len, char* from,
 				   size_t from_size);
 
 void nsock_close(int fd);
+/* no more sending: the peer reads everything sent so far, then end of
+ * stream (FIN); receiving still works */
+void nsock_shutdown_write(int fd);
+/* number of sockets open right now (diagnostics) */
+int nsock_open_count(void);
 
 /* what the last failed open/connect call was and why, e.g.
  * "socket() failed (19: No such device)" -- for status lines in the UI */

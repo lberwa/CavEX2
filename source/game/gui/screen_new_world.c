@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2026 lberwa
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <errno.h>
@@ -291,6 +291,17 @@ static void new_world_generate(void) {
 	screen_set(&screen_generate_world);
 }
 
+#ifdef CAVEX_DS_AUTOTEST
+/* Test builds only (make -f Makefile.ds AUTOTEST=1): skips the menus and
+ * creates a world with a fixed seed, so the world generation and meshing can
+ * be measured without input. */
+void screen_new_world_autotest(void) {
+	snprintf(world_name, sizeof(world_name), "autotest");
+	snprintf(world_seed_str, sizeof(world_seed_str), "12345");
+	new_world_generate();
+}
+#endif
+
 void screen_new_world_reset(struct screen* s, int width, int height) {
 	(void)s;
 	(void)width;
@@ -333,6 +344,13 @@ void screen_new_world_update(struct screen* s, float dt) {
 		}
 	}
 }
+
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, this screen on the bottom one */
+static void screen_new_world_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
 
 void screen_new_world_render2d(struct screen* s, int width, int height) {
 	(void)s;
@@ -379,6 +397,10 @@ struct screen screen_new_world = {
 	.reset = screen_new_world_reset,
 	.update = screen_new_world_update,
 	.render2D = screen_new_world_render2d,
+#ifdef PLATFORM_DS
+	.render3D = screen_new_world_render3D,
+#else
 	.render3D = NULL,
+#endif
 	.render_world = false,
 };

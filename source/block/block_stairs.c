@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <math.h>
@@ -186,7 +186,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	blk_info.block = &blk;
 
 	if(entity_local_player_block_collide(
-(vec3) {s->players[player_id]->x, s->players[player_id]->y, s->players[player_id]->z}, &blk_info))
+			(vec3) {s->players[player_id]->x, s->players[player_id]->y, s->players[player_id]->z}, &blk_info))
 		return false;
 
 	server_world_set_block(s, where->x, where->y, where->z, blk);
@@ -235,9 +235,9 @@ struct block block_wooden_stairs = {
 	.flammable = true,
 	.place_ignore = false,
 	.digging.hardness = 3000,
-	.digging.tool = TOOL_TYPE_ANY,
+	.digging.tool = TOOL_TYPE_AXE,
 	.digging.min = TOOL_TIER_ANY,
-	.digging.best = TOOL_TIER_ANY,
+	.digging.best = TOOL_TIER_MAX,
 	.block_item = {
 		.has_damage = false,
 		.max_stack = 64,

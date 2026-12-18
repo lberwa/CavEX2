@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -256,24 +256,25 @@ void camera_physics(struct camera* c, float dt) {
 	c->ry = glm_clamp(c->ry, glm_rad(0.5F), GLM_PI - glm_rad(0.5F));
 }
 
-void camera_update(struct camera* c, bool in_water) {
+void camera_update(struct camera* c, bool in_water_or_lava) {
 	assert(c);
 
-	camera_update_viewport(c, in_water,
+	camera_update_viewport(c, in_water_or_lava,
 						   (float)gfx_width() / (float)gfx_height());
 }
 
-void camera_update_viewport(struct camera* c, bool in_water, float aspect) {
+void camera_update_viewport(struct camera* c, bool in_water_or_lava, float aspect) {
 	assert(c);
 
+	// zoom if in water or lava
 	glm_perspective(glm_rad(gstate.config.fov)
-						* (in_water ? 6.0F / 7.0F : 1.0F),
+						* (in_water_or_lava ? 6.0F / 7.0F : 1.0F),
 					aspect, 0.075F, gstate.config.render_distance,
 					c->projection);
 
 	vec3 _fwd = {sinf(c->rx) * sinf(c->ry), cosf(c->ry),
 	             cosf(c->rx) * sinf(c->ry)};
-	glm_lookat((vec3) {c->x, c->y, c->z},
+	glm_lookat((vec3) {c->x, c->y /*- (gstate.local_player && gstate.local_player->sneak ? 10.0F : 0.0F)*/, c->z},
 			   (vec3) {c->x + _fwd[0], c->y + _fwd[1], c->z + _fwd[2]},
 			   (vec3) {0, 1, 0}, c->view);
 	/* View-Bob als View-Space-Post-Transform: T_bob * V.

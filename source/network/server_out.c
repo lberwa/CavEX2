@@ -54,6 +54,7 @@ enum svout_route svout_route_of(const struct client_rpc* call) {
 		case CRPC_FURNACE_STATE:
 		case CRPC_PLAYER_SET_HEALTH:
 		case CRPC_PLAYER_SET_FOOD:
+		case CRPC_PLAYER_SET_OXYGEN:
 		case CRPC_SPAWN_POINT:
 		case CRPC_WORLD_LOADED:
 		case CRPC_GAMEMODE:
@@ -93,12 +94,7 @@ enum svout_route svout_route_of(const struct client_rpc* call) {
 }
 
 static uint16_t svout_target(const struct client_rpc* call) {
-#ifdef SPLITSCREEN
 	return call->player_id;
-#else
-	(void)call;
-	return 0;
-#endif
 }
 
 static bool svout_deliver(struct client_rpc* call, bool block) {

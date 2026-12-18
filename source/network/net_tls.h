@@ -44,6 +44,21 @@
 /* stack for every thread that uses TLS: one handshake alone needs about
  * 8.5 KB (measured on the PC), and libogc's default stack is only 8 KB */
 #define NET_THREAD_STACK (64 * 1024)
+/* Priority of the network threads (thread_create, libogc scale: higher =
+ * more important). The DS has no time slicing: below the world server and
+ * the chunk mesher they did not run at all while chunks were coming in, the
+ * peer saw 15 s of silence and dropped the connection. They sleep in
+ * nsock_wait(), so above those they cost little. */
+#ifdef PLATFORM_DS
+#define NET_THREAD_PRIO(other) 110
+/* the lobby thread computes TLS handshakes for seconds: above the chunk
+ * mesher (keeps its connection alive while chunks load) but below the
+ * world server, which must keep ticking meanwhile */
+#define NET_LOBBY_THREAD_PRIO 80
+#else
+#define NET_THREAD_PRIO(other) (other)
+#define NET_LOBBY_THREAD_PRIO 10
+#endif
 
 struct net_tls;
 struct net_tls_server;

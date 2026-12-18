@@ -37,6 +37,9 @@
 #include "../../sound/sound.h"
 #include "../game_state.h"
 #include "screen.h"
+#ifdef PLATFORM_DS
+#include "../../platform/net_ds.h"
+#endif
 
 #define NWORLDS_VISIBLE 5
 #define NWORLDS_BACK (-1)
@@ -131,7 +134,11 @@ static void nworlds_try_browse(void) {
 	if(!gstate.network) {
 		/* Wii: net_init() still running in the background (or no Wi-Fi) */
 		browsing = false;
+#ifdef PLATFORM_DS
+		snprintf(status, sizeof(status), "%s", net_ds_status());
+#else
 		snprintf(status, sizeof(status), "Waiting for network ...");
+#endif
 		return;
 	}
 	browsing = net_lan_browse_start();

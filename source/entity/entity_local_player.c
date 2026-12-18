@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "../block/blocks_data.h"
@@ -37,7 +37,9 @@
 #include "../item/inventory.h"
 #include "entity.h"
 
-#define EYE_HEIGHT 1.62F
+#define SNEAK_HEIGHT 0.30F
+#define EYE_HEIGHT (1.62F - (e->sneak ? SNEAK_HEIGHT : 0.0F))
+#define EYE_HEIGHT2 (1.62F - (gstate.local_player->sneak ? SNEAK_HEIGHT : 0.0F))
 #define PLAYER_HITBOX_WIDTH 0.6F
 #define PLAYER_HITBOX_HEIGHT 1.8F
 #define PLAYER_MODEL_Y_OFFSET 1.125F
@@ -98,6 +100,27 @@ static size_t getBoundingBox(const struct entity* e, struct AABB* out) {
 	               e->pos[1] + PLAYER_HITBOX_HEIGHT / 2.0F - EYE_HEIGHT,
 				   e->pos[2]);
 	return 1;
+}
+
+// Maximum ledge height a sneaking player may still step down from.
+#define SNEAK_EDGE_DROP 0.6F
+#define SNEAK_EDGE_STEP 0.05F
+
+// True if the hitbox (relative to the eye position), moved horizontally by
+// (dx, dz), still has something solid within SNEAK_EDGE_DROP below it.
+static bool sneak_has_floor(struct entity* e, struct AABB* bbox, float dx,
+                            float dz) {
+	struct AABB probe = *bbox;
+	aabb_translate(&probe, e->pos[0] + dx, e->pos[1] - SNEAK_EDGE_DROP,
+	               e->pos[2] + dz);
+	return entity_aabb_intersection(e, &probe);
+}
+
+// Move a velocity component one step towards zero.
+static float sneak_shrink(float v) {
+	if(fabsf(v) <= SNEAK_EDGE_STEP)
+		return 0.0F;
+	return v > 0.0F ? v - SNEAK_EDGE_STEP : v + SNEAK_EDGE_STEP;
 }
 
 static bool trapdoor_step_ignore_valid;
@@ -210,7 +233,11 @@ static void entity_render(struct entity* e, mat4 view, float td) {
 	float arm_angle = foot_angle;
 	if(player_index >= 0 && player_index < 4) {
 		const struct held_anim* anim
+#ifdef SPLITSCREEN
 			= &gstate.held_item_animations[player_index];
+#else
+			= &gstate.held_item_animations;
+#endif
 		float punch_lerp
 			= time_diff_s(anim->punch.start, time_get()) / 0.4F;
 		if(punch_lerp >= 0.0F && punch_lerp < 1.0F) {
@@ -456,6 +483,8 @@ static bool entity_tick(struct entity* e) {
 	bool jumping = false;
 
 	bool sneaking = false;
+	bool flying = e->data.local_player.flying;
+
 	if(e->data.local_player.capture_input) {
 		if(input_held(IB_FORWARD, player_index))  forward++;
 		if(input_held(IB_BACKWARD, player_index)) forward--;
@@ -463,6 +492,24 @@ static bool entity_tick(struct entity* e) {
 		if(input_held(IB_LEFT, player_index))     strafe--;
 		jumping = input_held(IB_JUMP, player_index);
 		sneaking = input_held(IB_SNEAK, player_index);
+
+		bool was_sneaking = e->sneak;
+		if (!gstate.settings.sneaking_held) { // config says press ones, instead held shift
+			if (input_pressed(IB_SNEAK, player_index) && !flying)
+				e->sneak = !e->sneak;
+		} else {
+			e->sneak = sneaking;
+		}
+
+		if (flying)
+			e->sneak = false;
+
+		// e->pos is the eye position and EYE_HEIGHT depends on e->sneak.
+		// Shift the eye by the height difference so the feet (and hitbox)
+		// stay in place; otherwise standing up pushes the hitbox 0.3 blocks
+		// into the floor and the collision code can no longer move it.
+		if (e->sneak != was_sneaking)
+			e->pos[1] += e->sneak ? -SNEAK_HEIGHT : SNEAK_HEIGHT;
 
 		bool forward_held = forward > 0;
 		bool forward_edge = forward_held
@@ -520,7 +567,7 @@ static bool entity_tick(struct entity* e) {
 			e->vel[2] += 0.5F * powf(0.6F / slipperiness, 3.0F) * dy;
 		} else {
 #endif
-			float movement_accel = e->data.local_player.sprinting ? 0.15F : 0.1F;
+			float movement_accel = sneaking ? 0.03F : (e->data.local_player.sprinting ? 0.15F : 0.1F);
 			e->vel[0] += movement_accel * powf(0.6F / slipperiness, 3.0F) * dx;
 			e->vel[2] += movement_accel * powf(0.6F / slipperiness, 3.0F) * dy;
 #ifdef FAST_MOVING
@@ -531,8 +578,6 @@ static bool entity_tick(struct entity* e) {
 
 	if(e->data.local_player.jump_ticks > 0)
 		e->data.local_player.jump_ticks--;
-
-	bool flying = e->data.local_player.flying;
 
 	if(flying) {
 		if(jumping)
@@ -564,6 +609,23 @@ static bool entity_tick(struct entity* e) {
 	aabb_translate(&tmp2, e->pos[0], e->pos[1] + unstuck_move, e->pos[2]);
 	if(entity_aabb_intersection(e, &tmp1) && !entity_aabb_intersection(e, &tmp2)) {
 		e->pos[1] += unstuck_move;
+	}
+
+	// Sneaking keeps the player from walking off ledges: shrink the
+	// horizontal velocity until the moved hitbox still has a floor within
+	// step height below it.
+	if(e->sneak && e->on_ground && !flying) {
+		float* vx = &e->vel[0];
+		float* vz = &e->vel[2];
+		while(*vx != 0.0F && !sneak_has_floor(e, &bbox, *vx, 0.0F))
+			*vx = sneak_shrink(*vx);
+		while(*vz != 0.0F && !sneak_has_floor(e, &bbox, 0.0F, *vz))
+			*vz = sneak_shrink(*vz);
+		while(*vx != 0.0F && *vz != 0.0F
+		      && !sneak_has_floor(e, &bbox, *vx, *vz)) {
+			*vx = sneak_shrink(*vx);
+			*vz = sneak_shrink(*vz);
+		}
 	}
 
 	vec3 new_pos, new_vel;
@@ -703,17 +765,6 @@ static bool entity_tick(struct entity* e) {
 			e->vel[1] = 0.3F;
 	}
 
-	// update client-side oxygen bar
-#ifdef SPLITSCREEN
-	if(in_water)
-		gstate.oxygen_arr[player_index]--;
-	else
-		gstate.oxygen_arr[player_index] = MAX_OXYGEN;
-#else
-	if(gstate.in_water) gstate.oxygen--;
-	else gstate.oxygen = MAX_OXYGEN;
-#endif
-
 	vec3 movement_delta;
 	entity_get_delta(e, movement_delta);
 	float walk_speed = sqrtf(movement_delta[0] * movement_delta[0]
@@ -786,7 +837,7 @@ bool entity_local_player_block_collide(vec3 pos, struct block_info* blk_info) {
 	aabb_setsize_centered(&bbox, PLAYER_HITBOX_WIDTH, PLAYER_HITBOX_HEIGHT,
 	                      PLAYER_HITBOX_WIDTH);
 	aabb_translate(&bbox, pos[0],
-	               PLAYER_HITBOX_HEIGHT / 2.0F - EYE_HEIGHT + pos[1], pos[2]);
+	               PLAYER_HITBOX_HEIGHT / 2.0F - EYE_HEIGHT2 + pos[1], pos[2]);
 
 	return entity_block_aabb_test(&bbox, blk_info);
 }
@@ -832,4 +883,5 @@ bool entity_local_player_block_collide(vec3 pos, struct block_info* blk_info) {
 		e->data.local_player.step_bob_next = 0.0f;
 		e->data.local_player.was_in_water = false;
 		e->data.local_player.water_splash_cooldown = 0;
+		e->data.local_player.oxygen = MAX_OXYGEN;
 	}

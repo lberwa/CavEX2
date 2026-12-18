@@ -1,8 +1,8 @@
 /*
-	CPython, direkt in CavEX gelinkt (ein Binary, kein Overlay).
+	CPython, direkt in CavEX2 gelinkt (ein Binary, kein Overlay).
 
 	- cavex_run_python_file(path): startet CPython, reicht mode_ptr/fb_ptr aus
-	  CavEX' Grafik durch und fuehrt die Skriptdatei aus (z.B. ./init.py).
+	  CavEX2' Grafik durch und fuehrt die Skriptdatei aus (z.B. ./init.py).
 	  Wird vom "Server"-Menuepunkt aufgerufen.
 	- cavex_python_selftest(): optionaler Selbsttest (nur wenn RUN_PY_SELFTEST).
 
@@ -166,7 +166,6 @@ static void set_main_global(const char *name, PyObject *value /* stolen */) {
 
    Voraussetzung: die Stdlib (runpy + Abhaengigkeiten) muss unter den
    Py_Init_Custom-Pfaden liegen (usb:/python bzw. sd:/python). */
-extern void sdlog(const char *msg);
 extern volatile bool g_python_running; /* Trace-Thread darf waehrenddessen kein FAT anfassen */
 
 static void run_python_file(const char *path, const char *arg) {

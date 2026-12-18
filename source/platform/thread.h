@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef THREAD_H
@@ -59,6 +59,30 @@ struct thread_channel {
 
 struct thread_mutex {
 	mutex_t native;
+};
+#endif
+
+#ifdef PLATFORM_DS
+#include <calico/system/thread.h>
+#include <calico/system/mailbox.h>
+#include <calico/system/mutex.h>
+
+/* calico keeps the scheduler state inside Thread, so a struct thread must not
+ * move while the thread is running. */
+struct thread {
+	Thread native;
+	void* stack;               /* malloc'd, freed in thread_join */
+	void* (*entry)(void* arg); /* calico expects int (*)(void*) -> wrapped */
+	void* arg;
+};
+
+struct thread_channel {
+	Mailbox native;
+	u32* slots;                /* message storage, malloc'd in tchannel_init */
+};
+
+struct thread_mutex {
+	Mutex native;
 };
 #endif
 

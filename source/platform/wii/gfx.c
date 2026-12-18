@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -277,7 +277,6 @@ void gfx_setup() {
    wird die GX-Pipeline auf CavEX' FIFO zurueckgesetzt und neu konfiguriert
    (wie in gfx_setup, aber OHNE VIDEO_Init/Framebuffer-Alloc/MQ/tex_init --
    die sind einmalig und bleiben gueltig). */
-extern void sdlog(const char *msg);
 
 void gfx_wii_restore(void) {
 	/* Frame-Pipeline auf definierten Zustand zuruecksetzen. Nach Pythons

@@ -36,6 +36,21 @@ bool platform_mac_address(uint8_t mac[6]) {
 }
 #endif
 
+#ifdef PLATFORM_DS
+#include <calico/nds/env.h>
+
+/* the Wi-Fi manager on the ARM7 copies the MAC address of the console here
+ * once the wireless hardware is initialised */
+bool platform_mac_address(uint8_t mac[6]) {
+	bool zero = true;
+	for(int i = 0; i < 6; i++) {
+		mac[i] = g_envExtraInfo->wlmgr_macaddr[i];
+		zero &= mac[i] == 0;
+	}
+	return !zero;
+}
+#endif
+
 #ifdef PLATFORM_PC
 #ifdef __linux__
 #include <dirent.h>

@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "../../network/server_local.h"
@@ -55,8 +55,11 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
         .torch_light = bd.torch_light,
     });
 
-    // Swap the actually-held hotbar slot back to an empty bucket
 	const uint8_t pid = s->active_player_id;
+	// Creative mode: the bucket never runs empty
+	if (s->players[pid]->creative) return false;
+
+    // Swap the actually-held hotbar slot back to an empty bucket
     struct inventory* inv = &s->players[pid]->inventory;
     const size_t hotbar_rel = inventory_get_hotbar(inv);           // 0..8
     const size_t slot_abs   = INVENTORY_SLOT_HOTBAR + hotbar_rel;  // absolute index (e.g. 36..44)

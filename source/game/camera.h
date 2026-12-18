@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef CAMERA_H
@@ -51,8 +51,8 @@ void camera_ray_pick(struct world* w, float gx0, float gy0, float gz0,
 					 float gx1, float gy1, float gz1,
 					 struct camera_ray_result* res, bool allow_water_target);
 void camera_physics(struct camera* c, float dt);
-void camera_update(struct camera* c, bool in_water);
-void camera_update_viewport(struct camera* c, bool in_water, float aspect);
+void camera_update(struct camera* c, bool in_water_or_lava);
+void camera_update_viewport(struct camera* c, bool in_water_or_lava, float aspect);
 void camera_attach(struct camera* c, struct entity* e, float tick_delta,
 				   float dt);
 void camera_get_ray(const struct camera *c, vec3 origin, vec3 dir);

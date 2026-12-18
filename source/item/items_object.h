@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "items.h"
@@ -40,7 +40,7 @@ static struct item item_iron_sword = {
 static struct item item_iron_shovel = {
 	.name = "Iron Shovel",
 	.has_damage = true,
-	.max_damage = 251,
+	.max_damage = 165,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -58,7 +58,7 @@ static struct item item_iron_shovel = {
 static struct item item_iron_pickaxe = {
 	.name = "Iron Pickaxe",
 	.has_damage = true,
-	.max_damage = 251,
+	.max_damage = 165,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -94,7 +94,7 @@ static struct item item_iron_axe = {
 static struct item item_iron_hoe = {
 	.name = "Iron Hoe",
 	.has_damage = true,
-	.max_damage = 251,
+	.max_damage = 165,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -130,7 +130,7 @@ static struct item item_wood_sword = {
 static struct item item_wood_shovel = {
 	.name = "Wooden Shovel",
 	.has_damage = true,
-	.max_damage = 60,
+	.max_damage = 55,
 	.max_stack = 1,
 	.fuel = 2,
 	.renderItem = render_item_flat,
@@ -148,7 +148,7 @@ static struct item item_wood_shovel = {
 static struct item item_wood_pickaxe = {
 	.name = "Wooden Pickaxe",
 	.has_damage = true,
-	.max_damage = 60,
+	.max_damage = 55,
 	.max_stack = 1,
 	.fuel = 2,
 	.renderItem = render_item_flat,
@@ -184,7 +184,7 @@ static struct item item_wood_axe = {
 static struct item item_wood_hoe = {
 	.name = "Wooden Hoe",
 	.has_damage = true,
-	.max_damage = 60,
+	.max_damage = 55,
 	.max_stack = 1,
 	.fuel = 2,
 	.renderItem = render_item_flat,
@@ -220,7 +220,7 @@ static struct item item_stone_sword = {
 static struct item item_stone_shovel = {
 	.name = "Stone Shovel",
 	.has_damage = true,
-	.max_damage = 132,
+	.max_damage = 165,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -238,7 +238,7 @@ static struct item item_stone_shovel = {
 static struct item item_stone_pickaxe = {
 	.name = "Stone Pickaxe",
 	.has_damage = true,
-	.max_damage = 132,
+	.max_damage = 165,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -274,7 +274,7 @@ static struct item item_stone_axe = {
 static struct item item_stone_hoe = {
 	.name = "Stone Hoe",
 	.has_damage = true,
-	.max_damage = 132,
+	.max_damage = 165,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -310,7 +310,7 @@ static struct item item_diamond_sword = {
 static struct item item_diamond_shovel = {
 	.name = "Diamond Shovel",
 	.has_damage = true,
-	.max_damage = 1562,
+	.max_damage = 363,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -328,7 +328,7 @@ static struct item item_diamond_shovel = {
 static struct item item_diamond_pickaxe = {
 	.name = "Diamond Pickaxe",
 	.has_damage = true,
-	.max_damage = 1562,
+	.max_damage = 363,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -364,7 +364,7 @@ static struct item item_diamond_axe = {
 static struct item item_diamond_hoe = {
 	.name = "Diamond Hoe",
 	.has_damage = true,
-	.max_damage = 1562,
+	.max_damage = 363,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -400,7 +400,7 @@ static struct item item_gold_sword = {
 static struct item item_gold_shovel = {
 	.name = "Gold Shovel",
 	.has_damage = true,
-	.max_damage = 33,
+	.max_damage = 77,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -418,7 +418,7 @@ static struct item item_gold_shovel = {
 static struct item item_gold_pickaxe = {
 	.name = "Gold Pickaxe",
 	.has_damage = true,
-	.max_damage = 33,
+	.max_damage = 77,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,
@@ -454,7 +454,7 @@ static struct item item_gold_axe = {
 static struct item item_gold_hoe = {
 	.name = "Gold Hoe",
 	.has_damage = true,
-	.max_damage = 33,
+	.max_damage = 77,
 	.max_stack = 1,
 	.fuel = 0,
 	.renderItem = render_item_flat,

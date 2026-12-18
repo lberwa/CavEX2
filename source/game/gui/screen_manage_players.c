@@ -80,7 +80,7 @@ static struct screen* back_screen;
 static int page;
 static int requested = ARG_NONE;
 static char selected[LOBBY_ID_LEN + 1]; /* the player of the menu */
-static char message[96];
+static char message[160];
 
 /* keyboard target for renaming; non-empty selected + this flag = back from
  * the keyboard */
@@ -130,6 +130,13 @@ static void show_message(const char* text) {
 	state = PL_MESSAGE;
 }
 
+/* the lobby refused or is unreachable: say why (lobby_client_status) */
+static void show_lobby_error(void) {
+	snprintf(message, sizeof(message), "No connection to the lobby: %s",
+			 lobby_client_status());
+	state = PL_MESSAGE;
+}
+
 static void saves_dir(char* out, size_t size) {
 	snprintf(out, size, "%s",
 			 config_read_string(&gstate.config_user, "paths.worlds", "saves"));
@@ -164,7 +171,7 @@ static void start_job(enum pl_job j) {
 /* send the CREATE for the current sync player */
 static void sync_send(void) {
 	if(!lobby_client_player_create(job_account, job_id, job_name)) {
-		show_message("No connection to the lobby");
+		show_lobby_error();
 		job = JOB_NONE;
 		return;
 	}
@@ -333,7 +340,7 @@ static void after_rename(void) {
 		snprintf(job_name, sizeof(job_name), "%s", new_name);
 		start_job(JOB_RENAME);
 	} else {
-		show_message("No connection to the lobby");
+		show_lobby_error();
 	}
 }
 
@@ -355,7 +362,7 @@ static void do_action(int r) {
 							 &screen_manage_players);
 	} else if(r == ARG_SYNC) {
 		if(!online()) {
-			show_message("No connection to the lobby");
+			show_lobby_error();
 		} else if(lobby_client_accounts()->count == 0) {
 			show_message("No account linked - see Settings, Online accounts");
 		} else {
@@ -367,7 +374,7 @@ static void do_action(int r) {
 		}
 	} else if(r == ARG_DECOUPLE) {
 		if(!online()) {
-			show_message("No connection to the lobby");
+			show_lobby_error();
 		} else if(lobby_client_player_decouple(p->id)) {
 			snprintf(job_id, sizeof(job_id), "%s", p->id);
 			snprintf(job_name, sizeof(job_name), "%s", p->name);
@@ -389,7 +396,7 @@ static void do_action(int r) {
 			snprintf(job_id, sizeof(job_id), "%s", p->id);
 			start_job(JOB_DELETE);
 		} else {
-			show_message("No connection to the lobby");
+			show_lobby_error();
 		}
 	}
 }
@@ -438,7 +445,7 @@ static void screen_manage_players_update(struct screen* s, float dt) {
 									   new_player_done);
 			} else if(r == ARG_SYNC_ALL) {
 				if(!online()) {
-					show_message("No connection to the lobby");
+					show_lobby_error();
 				} else if(lobby_client_accounts()->count == 0) {
 					show_message(
 						"No account linked - see Settings, Online accounts");

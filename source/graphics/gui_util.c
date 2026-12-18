@@ -1,26 +1,27 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
 
+#include "../platform/debug_log.h"
 #include "../platform/gfx.h"
 #include "gui_util.h"
 #include "gfx_settings.h"
@@ -235,7 +236,48 @@ static void gutil_bg_cube_face(int tex_id, const float* vertices) {
 	};
 
 	gfx_bind_texture(&texture_bg[tex_id]);
+#ifdef PLATFORM_DS
+	/* The side faces reach behind the camera. The DS geometry engine drops
+	 * such a large polygon that crosses the near plane completely, so only
+	 * the front face of the panorama showed. Split into 4x4 quads: the parts
+	 * behind the camera are dropped, the visible ones drawn. */
+	enum { N = 4 };
+	float v[N * N * 4 * 3];
+	float tc[N * N * 4 * 2];
+	uint8_t col[N * N * 4 * 4];
+	memset(col, 0xFF, sizeof(col));
+	int q = 0;
+	for(int j = 0; j < N; j++) {
+		for(int i = 0; i < N; i++) {
+			/* corners in the order of the face: (0,0) (1,0) (1,1) (0,1) */
+			const float uv[4][2] = {
+				{(float)i / N, (float)j / N},
+				{(float)(i + 1) / N, (float)j / N},
+				{(float)(i + 1) / N, (float)(j + 1) / N},
+				{(float)i / N, (float)(j + 1) / N},
+			};
+			for(int c = 0; c < 4; c++) {
+				float u = uv[c][0], w = uv[c][1];
+				for(int a = 0; a < 3; a++) {
+					/* bilinear over the face corners */
+					float top = vertices[0 * 3 + a] * (1 - u)
+						+ vertices[1 * 3 + a] * u;
+					float bottom = vertices[3 * 3 + a] * (1 - u)
+						+ vertices[2 * 3 + a] * u;
+					v[(q * 4 + c) * 3 + a] = top * (1 - w) + bottom * w;
+				}
+				tc[(q * 4 + c) * 2 + 0] = u;
+				tc[(q * 4 + c) * 2 + 1] = w;
+			}
+			q++;
+		}
+	}
+	(void)colors;
+	(void)texcoords;
+	gfx_draw_quads_flt(N * N * 4, v, col, tc);
+#else
 	gfx_draw_quads_flt(4, vertices, colors, texcoords);
+#endif
 }
 
 static void gutil_bg_panorama_cubemap() {
@@ -373,6 +415,21 @@ int gutil_text_col(int col) {
 		return gutil_text_collor;
 	}
 }
+
+#ifdef PLATFORM_DS
+/* Debug overlay text goes to the status rows of the bottom screen console
+ * instead of being drawn: each glyph would be a 3D quad, and the overlay
+ * alone took a third of the DS polygon budget (2048 per frame). */
+void gutil_text_redirect_begin(bool first) {
+	(void)first;
+	gfx_ds_gui_hash_pause(true);
+}
+
+void gutil_text_redirect_end(bool last) {
+	(void)last;
+	gfx_ds_gui_hash_pause(false);
+}
+#endif
 
 void gutil_text(int x, int y, const char* str, int scale, bool shadow) {
 	gfx_bind_texture_virtual(&texture_font);
@@ -574,6 +631,21 @@ static bool button_click;
  * "pressed") must not also hit a button of the new menu at that spot */
 static bool swallow_click;
 static int button_player;
+#ifdef PLATFORM_DS
+/* Touch buttons: a button lights up while the stylus is on it and fires
+ * when the stylus is lifted on the same button it was put down on (like a
+ * button on a touch screen, not a pointer that clicks on touch). */
+static bool touch_down, touch_released;
+static float touch_start_x, touch_start_y;
+
+static bool gutil_touch_hit(int x, int y, int width, int height) {
+	return touch_released && touch_start_x >= x && touch_start_x < x + width
+		&& touch_start_y >= y && touch_start_y < y + height && ptr_x >= x
+		&& ptr_x < x + width && ptr_y >= y && ptr_y < y + height;
+}
+#else
+#define gutil_touch_hit(x, y, width, height) false
+#endif
 
 void gutil_button_reset(int player, bool ptr_avail, float px, float py) {
 	button_player = player;
@@ -583,6 +655,18 @@ void gutil_button_reset(int player, bool ptr_avail, float px, float py) {
 
 	button_click = input_pressed(IB_GUI_CLICK, player) && !swallow_click;
 	swallow_click = false;
+#ifdef PLATFORM_DS
+	/* the touch screen fires on release (gutil_touch_hit), the click of
+	 * gui_click while touching is for the item slots of the inventories */
+	touch_released = !ptr_avail && touch_down;
+	if(ptr_avail && !touch_down) {
+		touch_start_x = px;
+		touch_start_y = py;
+	}
+	touch_down = ptr_avail;
+	if(ptr_avail || touch_released)
+		button_click = false;
+#endif
 
 	ptr_available = ptr_avail;
 	if (ptr_available) {
@@ -622,7 +706,8 @@ void gutil_button(int x, int y, int width, int height,
 
 	buttons[enable_buttons].choosen = dpad_active ? selected : hover;
 
-	if (button_click && buttons[enable_buttons].choosen) {
+	if ((button_click && buttons[enable_buttons].choosen)
+		|| gutil_touch_hit(x, y, width, height)) {
 		func(arg);
 	}
 
@@ -773,7 +858,8 @@ void gutil_button_toggle(int x, int y, bool enable, void (*func)(int),
 
 	buttons[enable_buttons].choosen = dpad_active ? selected : hover;
 
-	if (button_click && buttons[enable_buttons].choosen) {
+	if ((button_click && buttons[enable_buttons].choosen)
+		|| gutil_touch_hit(x, y, toggle_width, toggle_height)) {
 		func(arg);
 	}
 

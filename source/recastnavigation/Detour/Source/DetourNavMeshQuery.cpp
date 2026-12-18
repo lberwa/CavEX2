@@ -183,9 +183,19 @@ dtStatus dtNavMeshQuery::init(const dtNavMesh* nav, const int maxNodes)
 			dtFree(m_nodePool);
 			m_nodePool = 0;
 		}
-		m_nodePool = new (dtAlloc(sizeof(dtNodePool), DT_ALLOC_PERM)) dtNodePool(maxNodes, dtNextPow2(maxNodes/4));
-		if (!m_nodePool)
+		// CavEX2: check the allocation before constructing into it and
+		// report a pool that ran out of memory itself.
+		void* mem = dtAlloc(sizeof(dtNodePool), DT_ALLOC_PERM);
+		if (!mem)
 			return DT_FAILURE | DT_OUT_OF_MEMORY;
+		m_nodePool = new (mem) dtNodePool(maxNodes, dtNextPow2(maxNodes/4));
+		if (!m_nodePool->isValid())
+		{
+			m_nodePool->~dtNodePool();
+			dtFree(m_nodePool);
+			m_nodePool = 0;
+			return DT_FAILURE | DT_OUT_OF_MEMORY;
+		}
 	}
 	else
 	{
@@ -194,9 +204,17 @@ dtStatus dtNavMeshQuery::init(const dtNavMesh* nav, const int maxNodes)
 	
 	if (!m_tinyNodePool)
 	{
-		m_tinyNodePool = new (dtAlloc(sizeof(dtNodePool), DT_ALLOC_PERM)) dtNodePool(64, 32);
-		if (!m_tinyNodePool)
+		void* mem = dtAlloc(sizeof(dtNodePool), DT_ALLOC_PERM);
+		if (!mem)
 			return DT_FAILURE | DT_OUT_OF_MEMORY;
+		m_tinyNodePool = new (mem) dtNodePool(64, 32);
+		if (!m_tinyNodePool->isValid())
+		{
+			m_tinyNodePool->~dtNodePool();
+			dtFree(m_tinyNodePool);
+			m_tinyNodePool = 0;
+			return DT_FAILURE | DT_OUT_OF_MEMORY;
+		}
 	}
 	else
 	{
@@ -211,9 +229,17 @@ dtStatus dtNavMeshQuery::init(const dtNavMesh* nav, const int maxNodes)
 			dtFree(m_openList);
 			m_openList = 0;
 		}
-		m_openList = new (dtAlloc(sizeof(dtNodeQueue), DT_ALLOC_PERM)) dtNodeQueue(maxNodes);
-		if (!m_openList)
+		void* mem = dtAlloc(sizeof(dtNodeQueue), DT_ALLOC_PERM);
+		if (!mem)
 			return DT_FAILURE | DT_OUT_OF_MEMORY;
+		m_openList = new (mem) dtNodeQueue(maxNodes);
+		if (!m_openList->isValid())
+		{
+			m_openList->~dtNodeQueue();
+			dtFree(m_openList);
+			m_openList = 0;
+			return DT_FAILURE | DT_OUT_OF_MEMORY;
+		}
 	}
 	else
 	{

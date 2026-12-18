@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -58,9 +58,14 @@ static void config_make_parent_dirs(const char* path) {
 static void config_write_frozen(const char* filename) {
 #ifdef PLATFORM_WII
 	const char* content = FROZEN_CONFIG_WII;
-#else
+#endif
+#ifdef PLATFORM_PC
 	const char* content = FROZEN_CONFIG_PC;
 #endif
+#ifdef PLATFORM_DS
+	const char* content = FROZEN_CONFIG_DS;
+#endif
+
 	config_make_parent_dirs(filename);
 	FILE* f = fopen(filename, "wb");
 	if(f) {
@@ -169,6 +174,11 @@ void settings_init() {
 #ifdef PLATFORM_WII
 	gstate.settings.chunk_build_per_tick = 1000;
 	gstate.settings.chunk_build_budget_ms = 60;
+#elif defined(PLATFORM_DS)
+	/* the DSi CPU is shared with rendering and meshing: keep most of the
+	 * tick for the game logic */
+	gstate.settings.chunk_build_per_tick = 1000;
+	gstate.settings.chunk_build_budget_ms = 15;
 #else
 	gstate.settings.chunk_build_per_tick = 1000;
 	gstate.settings.chunk_build_budget_ms = 40;
@@ -179,7 +189,12 @@ void settings_init() {
 	/* Standard: maximale (hardware-sichere) Sichtweite. Der Spieler kann sie im
 	 * Spielmenue kleiner stellen -> weniger RAM-Druck, beide Splitscreen-Spieler
 	 * passen zuverlaessig in die Chunk-Grenze. */
+#ifdef PLATFORM_DS
+	/* DSi: 5x5 columns fit the memory, see MAX_VIEW_DISTANCE */
+	gstate.settings.view_distance = 2;
+#else
 	gstate.settings.view_distance = 3;
+#endif
 	gstate.settings.render_scale_pct = 100; /* Standard: Minimum-Auflösung (802×480) */
 	gstate.settings.view_bob = true;
 	gstate.settings.max_volume  = 2.0f;
@@ -189,6 +204,7 @@ void settings_init() {
 	gstate.settings.creative_all_items = false;
 	snprintf(gstate.settings.lobby_server, sizeof(gstate.settings.lobby_server),
 			 "%s:%d", LOBBY_DEFAULT_HOST, LOBBY_DEFAULT_PORT);
+	gstate.settings.sneaking_held = true;
 
 	if(gstate.config_user.root) {
 		JSON_Object* root = json_object(gstate.config_user.root);

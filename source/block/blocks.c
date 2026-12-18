@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -67,14 +67,14 @@ static bool block_place_collides_with_player(struct server_local* s,
 	BLOCK_PLACE_PRINTF("[PLACE_PLAYER] count=%d target=(%d,%d,%d)\n",
 	                  player_count, blk_info->x, blk_info->y, blk_info->z);
 	for(int i = 0; i < player_count; i++) {
-		if(!s->players[i]->has_pos || !s->players[i]->finished_loading) {
+		if(!s->players[i]->has_pos || !s->players[i]->finished_loading)
+		{
 			BLOCK_PLACE_PRINTF(
 				"[PLACE_PLAYER] skip player=%d has_pos=%d loaded=%d target=(%d,%d,%d)\n",
 				i, s->players[i]->has_pos, s->players[i]->finished_loading,
 				blk_info->x, blk_info->y, blk_info->z);
 			continue;
 		}
-
 		double player_x = s->players[i]->x;
 		double player_y = s->players[i]->y;
 		double player_z = s->players[i]->z;
@@ -143,7 +143,8 @@ static bool block_place_collides_with_player(struct server_local* s,
 		if(!collision && s->placement_player_pos_valid
 		   && (fabs(player_x - s->players[i]->x) > 0.001
 		       || fabs(player_y - s->players[i]->y) > 0.001
-		       || fabs(player_z - s->players[i]->z) > 0.001)) {
+		       || fabs(player_z - s->players[i]->z) > 0.001))
+		{
 			float current_probe_y = s->players[i]->y;
 			bool current_collision = entity_local_player_block_collide(
 				(vec3) {s->players[i]->x, current_probe_y, s->players[i]->z},

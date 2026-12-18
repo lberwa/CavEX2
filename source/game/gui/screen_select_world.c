@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <stdio.h>
@@ -343,6 +343,13 @@ static void screen_sworld_update(struct screen* s, float dt) {
 	}
 }
 
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, this screen on the bottom one */
+static void screen_sworld_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
+
 static void screen_sworld_render2D(struct screen* s, int width, int height) {
 	sworld_layout(height);
 
@@ -424,6 +431,10 @@ struct screen screen_select_world = {
 	.reset = screen_sworld_reset,
 	.update = screen_sworld_update,
 	.render2D = screen_sworld_render2D,
+#ifdef PLATFORM_DS
+	.render3D = screen_sworld_render3D,
+#else
 	.render3D = NULL,
+#endif
 	.render_world = false,
 };

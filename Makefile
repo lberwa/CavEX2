@@ -246,7 +246,7 @@ export LIBPATHS += $(PY_LIBDIRS)
 
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
 .PHONY: $(BUILD) clean
-.PHONY: wii pc pc-clean win win-clean win-run mac mac-clean mac-run uninstall
+.PHONY: wii ds ds-clean pc pc-clean win win-clean win-run mac mac-clean mac-run uninstall
 
 #---------------------------------------------------------------------------------
 pc:
@@ -296,7 +296,7 @@ win:
 
 win-run: win
 	@command -v wine >/dev/null 2>&1 || { echo "Missing: wine"; exit 1; }
-	@cd $(WIN_BUILD) && wine ./cavex.exe
+	@cd $(WIN_BUILD) && wine ./cavex2.exe
 
 win-clean:
 	@echo "cleaning ..."
@@ -336,13 +336,13 @@ mac:
 	@cd $(MAC_BUILD) && env TMPDIR="$(CURDIR)/$(MAC_BUILD)/tmp" $(MAKE) -j$(nropt)
 
 mac-run: mac
-	@cd $(MAC_BUILD) && ./cavex
+	@cd $(MAC_BUILD) && ./cavex2
 
 mac-clean:
 	@echo "cleaning ..."
 	@rm -rf $(MAC_BUILD)
 
-# Builds only the game client (cavex); "make pc" builds the server, lobby and
+# Builds only the game client (cavex2); "make pc" builds the server, lobby and
 # tests as well.
 pc-just-make:
 	@[ -d $(PC_BUILD) ] || mkdir -p $(PC_BUILD)
@@ -354,7 +354,7 @@ pc-just-make:
 	@cp $(CURDIR)/2CMakeLists.txt $(PC_BUILD)/CMakeLists.txt
 
 	@cd $(PC_BUILD) && unset CC CXX CPPFLAGS CFLAGS CXXFLAGS LDFLAGS && TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" cmake -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF .
-	@cd $(PC_BUILD) && env TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" $(MAKE) -j$(nropt) cavex
+	@cd $(PC_BUILD) && env TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" $(MAKE) -j$(nropt) cavex2
 
 config:
 	@jq --arg home "$(HOME_PATH)" \
@@ -366,16 +366,17 @@ install_desktop:
 	@mkdir -p "$(INSTALL_HOME)/.local/share/applications"
 	@printf '%s\n' \
 		'[Desktop Entry]' \
-		'Name=Cavex' \
+		'Name=Cavex2' \
 		'Version=$(VERSION)' \
 		'Comment=Your favourite block game' \
-		'Exec=/usr/local/bin/cavex' \
+		'Exec=/usr/local/bin/cavex2' \
 		'Icon=$(HOME_PATH)/icon.png' \
 		'Terminal=false' \
 		'Type=Application' \
 		'Categories=Game;' \
 		'StartupNotify=true' \
-		> "$(INSTALL_HOME)/.local/share/applications/cavex.desktop"
+		> "$(INSTALL_HOME)/.local/share/applications/cavex2.desktop"
+	@rm -f "$(INSTALL_HOME)/.local/share/applications/cavex.desktop"
 
 
 pc-install: pc install_desktop
@@ -391,9 +392,9 @@ pc-install: pc install_desktop
 	@cp -r $(CAVEX_DIR)/assets "$(HOME_PATH)/"
 	@cp -r $(CAVEX_DIR)/saves "$(HOME_PATH)/"
 	@cp     $(CAVEX_DIR)/init.py "$(HOME_PATH)/init.py"
-	@cp     $(PC_BUILD)/cavex "$(INSTALL_ROOT)/cavex"
-	@chmod +x "$(INSTALL_ROOT)/cavex"
-	@ln -sfn "$(INSTALL_ROOT)/cavex" /usr/local/bin/cavex
+	@cp     $(PC_BUILD)/cavex2 "$(INSTALL_ROOT)/cavex2"
+	@chmod +x "$(INSTALL_ROOT)/cavex2"
+	@ln -sfn "$(INSTALL_ROOT)/cavex2" /usr/local/bin/cavex2
 	@cp     $(MAKEFILE_DIR)/pc-icon.png $(HOME_PATH)/icon.png
 	@chown -R "$(INSTALL_USER)" "$(HOME_PATH)"
 
@@ -407,9 +408,10 @@ uninstall:
 		echo ""; \
 		exit 1; \
 	fi
-	@rm -f /usr/local/bin/cavex
-	@rm -f "$(INSTALL_ROOT)/cavex"
+	@rm -f /usr/local/bin/cavex2
+	@rm -f "$(INSTALL_ROOT)/cavex2"
 	@rmdir "$(INSTALL_ROOT)" 2>/dev/null || true
+	@rm -f "$(INSTALL_HOME)/.local/share/applications/cavex2.desktop"
 	@rm -f "$(INSTALL_HOME)/.local/share/applications/cavex.desktop"
 	@echo "uninstallation complete; user data in $(HOME_PATH) was kept."
 
@@ -420,6 +422,14 @@ pc-clean:
 	
 wii: $(BUILD) #server-client
 
+# Nintendo DS: separate toolchain (devkitARM), so it lives in Makefile.ds and
+# builds into build-ds/.  Variables exported for the Wii build (CC, LD,
+# OFILES, VPATH, ...) are redefined there and do not leak into the DS build.
+ds:
+	@$(MAKE) --no-print-directory -f $(CURDIR)/Makefile.ds
+
+ds-clean:
+	@$(MAKE) --no-print-directory -f $(CURDIR)/Makefile.ds clean
 
 #---------------------------------------------------------------------------------
 $(BUILD):
@@ -427,8 +437,6 @@ $(BUILD):
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 	cp build/boot.dol boot.dol
 	cp build/boot.elf boot.elf
-#	cp boot.dol ready_wii/
-#	cp boot.elf ready_wii/
 
 #---------------------------------------------------------------------------------
 clean:

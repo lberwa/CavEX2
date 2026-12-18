@@ -28,6 +28,11 @@
 #include "../../graphics/gui_util.h"
 #include "../../network/identity.h"
 #include "../../network/lobby_client.h"
+#include "../../network/net_socket.h"
+#ifdef PLATFORM_DS
+#include "../../platform/debug_log.h"
+#include "../../platform/net_ds.h"
+#endif
 #include "../../platform/gfx.h"
 #include "../../platform/input.h"
 #include "../../platform/texture.h"
@@ -142,6 +147,20 @@ static void screen_friends_render2D(struct screen* s, int width, int height) {
 	gutil_text_fit(vw / 2, 14, title, 24, vw - 20);
 	const char* info = line_set ? line : lobby_client_status();
 	gutil_text_fit(vw / 2, 46, info, 14, vw - 20);
+#ifdef PLATFORM_DS
+	{
+		/* diagnostics for the DSi: free heap and open sockets */
+		unsigned free_kib = 0, total_kib = 0;
+		debug_log_heap_free(&free_kib, &total_kib);
+		char diag[80];
+		snprintf(diag, sizeof(diag), "%s, heap %u KiB, %d sockets",
+				 net_ds_status_short(), free_kib, nsock_open_count());
+		gutil_text_fit(vw / 2, vh - 16, diag, 14, vw - 20);
+		char ipdiag[64];
+		net_ds_ip_diag(ipdiag, sizeof(ipdiag));
+		gutil_text_fit(vw / 2, vh - 32, ipdiag, 14, vw - 20);
+	}
+#endif
 
 	int x0 = (vw - 440) / 2, bh = 34, pitch = 40;
 	bool has_player = identity_local_is_account(for_slot);

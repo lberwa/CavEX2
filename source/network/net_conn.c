@@ -37,6 +37,7 @@ void net_conn_init(struct net_conn* c, int fd, uint32_t now_ms) {
 	c->last_recv_ms = now_ms;
 	c->last_ping_ms = now_ms;
 	c->closed = fd < 0;
+	c->fail_reason = NULL;
 	c->keepalive = true;
 	c->tls = NULL;
 	c->on_sent = NULL;
@@ -75,6 +76,10 @@ const char* net_conn_tls_error(const struct net_conn* c) {
 	return c->tls ? net_tls_error(c->tls) : "";
 }
 
+const char* net_conn_fail_reason(const struct net_conn* c) {
+	return c->fail_reason ? c->fail_reason : "";
+}
+
 /* the socket, or the TLS session on it */
 static int conn_recv(struct net_conn* c, void* data, size_t len) {
 	return c->tls ? net_tls_recv(c->tls, data, len)
@@ -104,6 +109,7 @@ bool net_conn_pump(struct net_conn* c, uint32_t now_ms) {
 	while(c->in.len - c->in_pos < NET_CONN_MAX_INPUT) {
 		uint8_t* dst = wire_reserve(&c->in, NET_CONN_READ_CHUNK);
 		if(!dst) {
+			c->fail_reason = "out of memory (receive buffer)";
 			net_conn_fail(c);
 			return false;
 		}
@@ -144,6 +150,12 @@ bool net_conn_pump(struct net_conn* c, uint32_t now_ms) {
 
 	if(c->out.oom || c->out.len - c->out_pos > NET_CONN_MAX_PENDING
 	   || now_ms - c->last_recv_ms > NET_CONN_TIMEOUT_MS) {
+		if(c->out.oom)
+			c->fail_reason = "out of memory (send buffer)";
+		else if(c->out.len - c->out_pos > NET_CONN_MAX_PENDING)
+			c->fail_reason = "the other side does not keep up";
+		else
+			c->fail_reason = "no data from the other side for 15 s";
 		net_conn_fail(c);
 		return false;
 	}

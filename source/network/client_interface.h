@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef CLIENT_INTERFACE_H
@@ -66,6 +66,7 @@ enum client_rpc_type {
 	CRPC_PLAYER_MOVE,  /* position/look of another player */
 	CRPC_PLAYER_EQUIP, /* held item and armor of another player */
 	CRPC_VEHICLE_STATE, /* boat/minecart driven by another player */
+	CRPC_PLAYER_SET_OXYGEN, /* server-side air supply for the bubble HUD */
 };
 
 /* entity ids of players (other players are shown as remote-player entities);
@@ -88,17 +89,11 @@ enum sound_event_kind {
 	SOUND_EVENT_BLOCK_STEP,
 };
 
-#ifdef SPLITSCREEN
 #define CRPC_PLAYER_ID(pid) .player_id = (uint8_t)(pid),
-#else
-#define CRPC_PLAYER_ID(pid)
-#endif
 
 struct client_rpc {
 	enum client_rpc_type type;
-#ifdef SPLITSCREEN
 	uint8_t player_id;
-#endif
 	union {
 		struct {
 			w_coord_t x, y, z;
@@ -127,6 +122,7 @@ struct client_rpc {
 			vec2 rotation;
 			enum world_dim dimension;
 			bool teleport; /* true nur bei Dimensions-Wechsel */
+			bool sneak;
 		} player_pos;
 		uint64_t time_set;
 		struct {
@@ -210,6 +206,9 @@ struct client_rpc {
 			uint8_t food;
 			float saturation;
 		} player_set_food;
+		struct {
+			int16_t oxygen;
+		} player_set_oxygen;
 		struct {
 			bool creative;
 		} gamemode;

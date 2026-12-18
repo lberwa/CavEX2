@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "entity.h"
@@ -274,7 +274,11 @@ void entity_shadow(struct entity* e, struct AABB* a, mat4 view) {
 bool entity_block_aabb_test(struct AABB* entity, struct block_info* blk_info) {
 	assert(entity && blk_info);
 
+	// Air and unregistered block ids have no block struct and never collide.
 	struct block* b = blocks[blk_info->block->type];
+	if(!b || !b->getBoundingBox)
+		return false;
+
 	size_t count = b->getBoundingBox(blk_info, true, NULL);
 
 	if(count > 0) {
@@ -729,7 +733,6 @@ void entity_get_delta(struct entity* e, vec3 out_delta) {
 float entity_get_horizontal_speed(vec3 delta) {
     return sqrtf(delta[0]*delta[0] + delta[2]*delta[2]);
 }
-
 
 void entity_blend_body_to_head(float* body_yaw, float head_yaw, float factor) {
     float diff = head_yaw - *body_yaw;

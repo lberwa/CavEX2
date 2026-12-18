@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022-2026 ByteBit/xtreme8000, lberwa
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <stdio.h>
@@ -277,10 +277,15 @@ static void screen_gsettings_render2D(struct screen* s, int width, int height) {
 		case GAMEMODE:
 		{
 			bool creative_mode[] = {
+#ifdef SPLITSCREEN
 				gstate.local_players[0]
 				&& gstate.local_players[0]->data.local_player.creative,
 				gstate.local_players[1]
 				&& gstate.local_players[1]->data.local_player.creative,
+#else
+				gstate.local_player
+				&& gstate.local_player->data.local_player.creative,
+#endif
 			};
 
 			ROW_LABEL(0, "Creative mode");

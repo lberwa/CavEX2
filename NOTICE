@@ -1,7 +1,7 @@
 NOTICE — Third-Party Code and Attributions
 ===========================================
 
-CavEX as a whole is distributed under the GNU General Public License
+CavEX2 as a whole is distributed under the GNU General Public License
 version 3 (see the LICENSE file). It incorporates code from third parties
 whose original copyright notices and licenses are preserved in the
 respective source files and summarized here, as required by those licenses
@@ -26,7 +26,7 @@ Team Twiizers / fail0verflow:
     Original license: GNU General Public License, version 2 or (at your
     option) any later version.
 
-    These portions have been relicensed to GPLv3 within CavEX, as
+    These portions have been relicensed to GPLv3 within CavEX2, as
     explicitly permitted by the upstream "or later" clause.
 
 ELF ABI header:
@@ -43,7 +43,7 @@ Assembly macros:
     Copyright (C) 2004-2009 Michael Wiedenbauer (shagkur),
     Dave Murphy (WinterMute).
     License: zlib-style / modified BSD (retained verbatim in the file
-    header). The CavEX modifications are under GPLv3, which is compatible.
+    header). The CavEX2 modifications are under GPLv3, which is compatible.
 
 libogc references:
 
@@ -79,4 +79,4 @@ source/third_party/) governed by its own license terms; refer to the
 headers within those files.
 
 All of the above licenses are compatible with the GNU General Public
-License version 3, under which the combined work CavEX is distributed.
+License version 3, under which the combined work CavEX2 is distributed.

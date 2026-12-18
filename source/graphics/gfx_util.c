@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <assert.h>
@@ -24,6 +24,37 @@
 #include "../game/game_state.h"
 #include "../platform/gfx.h"
 #include "gfx_util.h"
+
+/* Star count: the DS(i) has no FPU and only 256x192 pixels. */
+#ifdef PLATFORM_DS
+#define STAR_COUNT 200
+#else
+#define STAR_COUNT 1000
+#endif
+
+/* Star directions on a sphere of radius 90, computed once. A private
+ * generator keeps the sky identical every frame without reseeding the global
+ * rand() state (the old code called srand(42) every frame). */
+static vec3 star_positions[STAR_COUNT];
+static bool star_positions_ready = false;
+
+static void gutil_init_stars(void) {
+	uint32_t seed = 42;
+	const float radius = 90.0f;
+
+	for(int i = 0; i < STAR_COUNT; i++) {
+		seed = seed * 1103515245u + 12345u;
+		float theta = glm_rad((float)((seed >> 16) % 360));
+		seed = seed * 1103515245u + 12345u;
+		float phi = glm_rad((float)((seed >> 16) % 180));
+
+		star_positions[i][0] = cosf(theta) * sinf(phi) * radius;
+		star_positions[i][1] = cosf(phi) * radius;
+		star_positions[i][2] = sinf(theta) * sinf(phi) * radius;
+	}
+
+	star_positions_ready = true;
+}
 
 static void gutil_render_stars(mat4 view_matrix, float time) {
 	float fade = 0.0f;
@@ -44,71 +75,58 @@ static void gutil_render_stars(mat4 view_matrix, float time) {
 	if (star_alpha == 0)
 		return;
 
+	if(!star_positions_ready)
+		gutil_init_stars();
+
+	/* all stars are drawn with a single call */
+	static float vertices[STAR_COUNT * 12];
+	static float texcoords[STAR_COUNT * 8];
+	static uint8_t colors[STAR_COUNT * 16];
+
+	const uint8_t star_r = 180;
+	const uint8_t star_g = 190;
+	const uint8_t star_b = 255;
+
+	/* billboard axes from the view matrix, same for every star */
+	vec3 right = {view_matrix[0][0], view_matrix[1][0], view_matrix[2][0]};
+	vec3 up = {view_matrix[0][1], view_matrix[1][1], view_matrix[2][1]};
+	glm_vec3_scale(right, scale, right);
+	glm_vec3_scale(up, scale, up);
+
+	for(int i = 0; i < STAR_COUNT; i++) {
+		float* pos = star_positions[i];
+		float* v = vertices + i * 12;
+
+		/* top-left, top-right, bottom-right, bottom-left */
+		for(int k = 0; k < 3; k++) {
+			v[0 + k] = pos[k] - right[k] + up[k];
+			v[3 + k] = pos[k] + right[k] + up[k];
+			v[6 + k] = pos[k] + right[k] - up[k];
+			v[9 + k] = pos[k] - right[k] - up[k];
+		}
+
+		float* t = texcoords + i * 8;
+		t[0] = 0.0f; t[1] = 0.0f;
+		t[2] = 1.0f; t[3] = 0.0f;
+		t[4] = 1.0f; t[5] = 1.0f;
+		t[6] = 0.0f; t[7] = 1.0f;
+
+		uint8_t* c = colors + i * 16;
+		for(int k = 0; k < 4; k++) {
+			c[k * 4 + 0] = star_r;
+			c[k * 4 + 1] = star_g;
+			c[k * 4 + 2] = star_b;
+			c[k * 4 + 3] = star_alpha;
+		}
+	}
+
 	gfx_texture(false);
 	gfx_lighting(false);
 	gfx_blending(MODE_BLEND2);
 	gfx_alpha_test(false);
 	gfx_cull_func(MODE_NONE);
 
-	srand(42);
-
-	uint8_t star_r = 180;
-	uint8_t star_g = 190;
-	uint8_t star_b = 255;
-
-	for (int i = 0; i < 1000; i++) {
-	    float theta = glm_rad(rand() % 360);
-	    float phi = glm_rad(rand() % 180);
-	    float radius = 90.0f;
-
-	    float x = cosf(theta) * sinf(phi) * radius;
-	    float y = cosf(phi) * radius;
-	    float z = sinf(theta) * sinf(phi) * radius;
-
-	    vec3 pos = {x, y, z};
-
-	    // billboard-quads zoals bij particles
-	    float vertices[12];
-	    float texcoords[8] = {
-	        0.0f, 0.0f,
-	        1.0f, 0.0f,
-	        1.0f, 1.0f,
-	        0.0f, 1.0f
-	    };
-	    uint8_t colors[16] = {
-	        star_r, star_g, star_b, star_alpha,
-	        star_r, star_g, star_b, star_alpha,
-	        star_r, star_g, star_b, star_alpha,
-	        star_r, star_g, star_b, star_alpha
-	    };
-
-	    vec3 right = {
-	        view_matrix[0][0],
-	        view_matrix[1][0],
-	        view_matrix[2][0]
-	    };
-	    vec3 up = {
-	        view_matrix[0][1],
-	        view_matrix[1][1],
-	        view_matrix[2][1]
-	    };
-
-	    glm_vec3_scale(right, scale, right);
-	    glm_vec3_scale(up, scale, up);
-
-	    vec3 v0, v1, v2, v3;
-	    glm_vec3_sub(pos, right, v0); glm_vec3_add(v0, up, v0); // top-left
-	    glm_vec3_add(pos, right, v1); glm_vec3_add(v1, up, v1); // top-right
-	    glm_vec3_add(pos, right, v2); glm_vec3_sub(v2, up, v2); // bottom-right
-	    glm_vec3_sub(pos, right, v3); glm_vec3_sub(v3, up, v3); // bottom-left
-
-	    memcpy(vertices +  0, v0, sizeof(vec3));
-	    memcpy(vertices +  3, v1, sizeof(vec3));
-	    memcpy(vertices +  6, v2, sizeof(vec3));
-	    memcpy(vertices +  9, v3, sizeof(vec3));
-
-	    gfx_draw_quads_flt(4, vertices, colors, texcoords);
-	}
+	gfx_draw_quads_flt(STAR_COUNT * 4, vertices, colors, texcoords);
 
 	gfx_alpha_test(true);
 	gfx_blending(MODE_OFF);

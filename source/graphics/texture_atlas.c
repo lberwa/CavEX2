@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <stddef.h>
@@ -31,10 +31,6 @@
 #include "../platform/texture.h"
 #include "texture_atlas.h"
 
-/* Diagnose-SD-Log fuer den Texture-Atlas-Crash (per -DTEX_ATLAS_SDLOG). Schreibt
-   synchron nach sd:/texatlaslog.txt (fopen/fclose je Zeile -> jede geloggte Zeile
-   ist garantiert auf der Karte, bevor die naechste Operation crashen kann). Die
-   letzte Zeile der Datei zeigt damit die Entry, bei der es gestorben ist. */
 #if defined(PLATFORM_WII) && defined(TEX_ATLAS_SDLOG)
 #include <stdarg.h>
 static void tex_atlas_log(const char* fmt, ...) {
@@ -323,8 +319,17 @@ void* tex_atlas_compute(dict_atlas_src_t atlas, uint16_t* atlas_dst,
 	return output;
 #else
 	uint16_t tile_size = width / 16;
+#ifdef PLATFORM_DS
+	/* DS: no texture filtering, so the anti-bleed borders are not needed.
+	 * Without them 16x16 tiles fit into the source size (256x256), the largest
+	 * texture the DS backend keeps unscaled. With borders the atlas grows to
+	 * 512 and gets halved, which shifts the tiles off the texel grid. */
+	uint16_t border_scale = 0;
+	uint16_t padding = 0;
+#else
 	uint16_t border_scale = width / 256;
 	uint16_t padding = 3 * border_scale;
+#endif
 	uint16_t output_size = width;
 	uint16_t atlas_count = (uint16_t)dict_atlas_src_size(atlas);
 	uint16_t atlas_axis = atlas_axis_capacity(output_size, tile_size,

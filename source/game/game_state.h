@@ -1,28 +1,28 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef GAME_STATE_H
 #define GAME_STATE_H
 
-#ifndef SPLITSCREEN
-#define SPLITSCREEN 2
-#endif
+//#ifndef SPLITSCREEN
+//#define SPLITSCREEN 2
+//#endif
 
 // #define FAST_MOVING
 
@@ -79,6 +79,7 @@ struct game_state {
 		 * name is kept for display */
 		char profile_id[4][17];
 		char profile_name[4][17];
+		bool sneaking_held;
 	} settings;
 	sig_atomic_t quit;
 	struct random_gen rand_src;
@@ -150,8 +151,8 @@ struct game_state {
 	int portal_ticks_display[4];
 	int spawn_x, spawn_z;
 	bool in_water;
+	bool in_lava;
 	bool paused;
-	int oxygen;
 #ifdef SPLITSCREEN
 	int active_player;
 	struct camera cameras[4];
@@ -160,10 +161,11 @@ struct game_state {
 	struct digging diggings[4];
 	struct held_anim held_item_animations[4];
 	bool in_water_arr[4];
-	int oxygen_arr[4];
 	/* Dimension, in der sich jeder Spieler aktuell befindet. */
 	enum world_dim player_dims[4];
 #else
+	enum world_dim player_dims;
+	struct held_anim held_item_animations;
 #endif
 };
 
@@ -201,7 +203,6 @@ static inline void splitscreen_load_player(int idx) {
 	gstate.digging = gstate.diggings[idx];
 	gstate.held_item_animation = gstate.held_item_animations[idx];
 	gstate.in_water = gstate.in_water_arr[idx];
-	gstate.oxygen = gstate.oxygen_arr[idx];
 }
 
 static inline void splitscreen_store_player(int idx) {
@@ -210,7 +211,6 @@ static inline void splitscreen_store_player(int idx) {
 	gstate.diggings[idx] = gstate.digging;
 	gstate.held_item_animations[idx] = gstate.held_item_animation;
 	gstate.in_water_arr[idx] = gstate.in_water;
-	gstate.oxygen_arr[idx] = gstate.oxygen;
 }
 
 static inline void gstate_set_capture_input_all(bool enable) {
@@ -230,6 +230,15 @@ static inline void gstate_set_capture_input_player(int player, bool enable) {
 #else
 static inline struct window_container** gstate_windows(void) {
 	return gstate.windows;
+}
+
+static inline struct world* gstate_player_world(int p) {
+	return (gstate.player_dims == WORLD_DIM_NETHER)
+	       ? &gstate.world_nether : &gstate.world;
+}
+
+static inline int splitscreen_player_count(void) {
+	return 1;
 }
 
 static inline int gstate_active_player(void) {

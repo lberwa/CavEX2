@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef GUI_UTIL_H
@@ -105,5 +105,19 @@ float gutil_fit_begin(int width, int height, int design_w, int design_h,
 /* Convert a pointer position from viewport space into the fitted layout space. */
 void gutil_fit_pointer(float* x, float* y);
 void gutil_fit_end(int width, int height);
+
+/* DS: GUI drawn between begin and end (the debug overlay) changes all the
+ * time and does not count as a change of the bottom screen (see
+ * gfx_ds_gui_hash_pause); the bottom screen redraws it once per second.
+ * No-ops elsewhere. */
+#ifdef PLATFORM_DS
+void gutil_text_redirect_begin(bool first);
+void gutil_text_redirect_end(bool last);
+#define GUTIL_TEXT_REDIRECT_BEGIN(first) gutil_text_redirect_begin(first)
+#define GUTIL_TEXT_REDIRECT_END(last) gutil_text_redirect_end(last)
+#else
+#define GUTIL_TEXT_REDIRECT_BEGIN(first) ((void)0)
+#define GUTIL_TEXT_REDIRECT_END(last) ((void)0)
+#endif
 
 #endif

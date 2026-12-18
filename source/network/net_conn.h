@@ -49,6 +49,9 @@ struct net_conn {
 	uint32_t last_recv_ms;
 	uint32_t last_ping_ms;
 	bool closed;
+	/* why net_conn_pump closed it when the socket reported no error (timeout,
+	 * backlog, out of memory); NULL otherwise */
+	const char* fail_reason;
 	/* false: never inject PING frames (raw relay streams: the bytes belong
 	 * to the two game endpoints, which keep the stream alive themselves) */
 	bool keepalive;
@@ -66,6 +69,8 @@ void net_conn_init(struct net_conn* c, int fd, uint32_t now_ms);
 void net_conn_close(struct net_conn* c);
 /* why the TLS session failed, "" if it did not (or there is none) */
 const char* net_conn_tls_error(const struct net_conn* c);
+/* why the connection was closed without a socket error, "" if not */
+const char* net_conn_fail_reason(const struct net_conn* c);
 
 /* Reads everything available and sends as much queued data as possible.
  * Also sends a PING when idle. Returns false once the connection is closed

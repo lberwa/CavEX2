@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <stddef.h>
@@ -33,6 +33,7 @@
 #endif
 
 #include "../../block/blocks.h"
+#include "../../platform/debug_log.h"
 #include "../../graphics/gfx_util.h"
 #include "../../graphics/gfx_settings.h"
 #include "../../graphics/gui_util.h"
@@ -60,6 +61,32 @@
 static bool quick_preset_active[4];
 static bool quick_preset_save[4];
 static unsigned quick_preset_row[4];
+
+/* Switches the hotbar from slot to next_slot (held item animation, digging
+ * restart, server notification). */
+static void ingame_select_hotbar(size_t slot, size_t next_slot,
+								 bool old_item_exists) {
+	inventory_set_hotbar(
+		windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
+	bool new_item_exists = inventory_get_hotbar_item(
+		windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
+
+	if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
+		   >= 0.15F
+	   && (old_item_exists || new_item_exists)) {
+		gstate.held_item_animation.switch_item.start = time_get();
+		gstate.held_item_animation.switch_item.old_slot = slot;
+	}
+
+	if(gstate.digging.active)
+		gstate.digging.start = time_get();
+
+	svin_rpc_try_send(&(struct server_rpc) {
+		RPC_PLAYER_ID(gstate_active_player())
+		.type = SRPC_HOTBAR_SLOT,
+		.payload.hotbar_slot.slot = next_slot,
+	});
+}
 
 static void quick_preset_begin(int player, bool save) {
 	if(player < 0 || player >= 4)
@@ -127,7 +154,36 @@ static bool digging_partner(struct block_data block, w_coord_t x, w_coord_t y,
 	return false;
 }
 
+static void screen_ingame_render3D_scene(struct screen* s, mat4 view);
+
 void screen_ingame_render3D(struct screen* s, mat4 view) {
+	screen_ingame_render3D_scene(s, view);
+#ifdef PLATFORM_DS
+	/* The crosshair belongs to the top screen with the world (render2D goes
+	 * to the bottom one), not to the inventories reusing this function. The
+	 * 1 texel wide lines of the crosshair texture get lost when gui_2.png is
+	 * scaled down, and the DS cannot invert the colours behind it: a
+	 * translucent white plus from two bars, one screen pixel (two GUI units)
+	 * thick. */
+	if(s == &screen_ingame) {
+		int len = 10 * GFX_GUI_SCALE;
+		int thick = 2;
+		int mx = gfx_width() / 2;
+		int my = gfx_height() / 2;
+		gfx_mode_gui();
+		gfx_blending(MODE_BLEND);
+		gfx_texture(false);
+		gutil_texquad_col(mx - len / 2, my - thick / 2, 0, 0, 0, 0, len, thick,
+						  255, 255, 255, 200);
+		gutil_texquad_col(mx - thick / 2, my - len / 2, 0, 0, 0, 0, thick, len,
+						  255, 255, 255, 200);
+		gfx_texture(true);
+		gfx_blending(MODE_OFF);
+	}
+#endif
+}
+
+static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 	if(!active_inventory_window())
 		return;
 	
@@ -573,7 +629,11 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 					gstate.camera_hit.y + oy, gstate.camera_hit.z + oz);
 			}
 
-			particle_spawn_dim = gstate.player_dims[gstate_active_player()];
+			particle_spawn_dim = gstate.player_dims
+#ifdef SPLITSCREEN
+			[gstate_active_player()]
+#endif
+			;
 			particle_generate_side(
 				&(struct block_info) {.block = &blk,
 									  .neighbours = neighbours,
@@ -593,56 +653,44 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 #ifdef PLATFORM_PC
 	mouse_wheel = input_mouse_wheel_delta();
 #endif
-	if(input_pressed(IB_SCROLL_LEFT, gstate_active_player()) || mouse_wheel < 0) {
-		size_t next_slot = (slot == 0) ? INVENTORY_SIZE_HOTBAR - 1 : slot - 1;
-		inventory_set_hotbar(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
-		bool new_item_exists = inventory_get_hotbar_item(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
-
-		if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
-			   >= 0.15F
-		   && (old_item_exists || new_item_exists)) {
-			gstate.held_item_animation.switch_item.start = time_get();
-			gstate.held_item_animation.switch_item.old_slot = slot;
-		}
-
-		if(gstate.digging.active)
-			gstate.digging.start = time_get();
-
-		svin_rpc_try_send(&(struct server_rpc) {
-			RPC_PLAYER_ID(gstate_active_player())
-			.type = SRPC_HOTBAR_SLOT,
-			.payload.hotbar_slot.slot = next_slot,
-		});
-	}
+	if(input_pressed(IB_SCROLL_LEFT, gstate_active_player()) || mouse_wheel < 0)
+		ingame_select_hotbar(slot,
+							 (slot == 0) ? INVENTORY_SIZE_HOTBAR - 1 : slot - 1,
+							 old_item_exists);
 
 	if(input_pressed(IB_SCROLL_RIGHT, gstate_active_player()) || mouse_wheel > 0) {
 #ifdef FAST_MOVING
 		gstate.fast_moving = gstate.fast_moving ? false : true;
 #endif
-		size_t next_slot = (slot == INVENTORY_SIZE_HOTBAR - 1) ? 0 : slot + 1;
-		inventory_set_hotbar(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
-		bool new_item_exists = inventory_get_hotbar_item(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
-
-		if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
-			   >= 0.15F
-		   && (old_item_exists || new_item_exists)) {
-			gstate.held_item_animation.switch_item.start = time_get();
-			gstate.held_item_animation.switch_item.old_slot = slot;
-		}
-
-		if(gstate.digging.active)
-			gstate.digging.start = time_get();
-
-		svin_rpc_try_send(&(struct server_rpc) {
-			RPC_PLAYER_ID(gstate_active_player())
-			.type = SRPC_HOTBAR_SLOT,
-			.payload.hotbar_slot.slot = next_slot,
-		});
+		ingame_select_hotbar(slot,
+							 (slot == INVENTORY_SIZE_HOTBAR - 1) ? 0 : slot + 1,
+							 old_item_exists);
 	}
+
+#ifdef PLATFORM_DS
+	/* touch screen: the GUI is on the bottom screen. A drag that starts
+	 * above the hotbar turns the camera, a tap on a hotbar slot selects it
+	 * (same layout as the hotbar in screen_ingame_render2D) */
+	{
+		int hud_gap = (GFX_GUI_SCALE * 16) * 8 / 5;
+		int hx = (gfx_width() - 182 * GFX_GUI_SCALE) / 2;
+		int hy = gfx_height() - hud_gap - 22 * GFX_GUI_SCALE;
+		bool ingame = screen_get_player(gstate_active_player())
+			== &screen_ingame;
+		input_ds_set_camera_area(ingame ? hy : 0);
+		int tx, ty;
+		if(ingame && input_ds_tap(&tx, &ty) && tx >= hx && tx < hx + 182 * GFX_GUI_SCALE
+		   && ty >= hy && ty < hy + 22 * GFX_GUI_SCALE) {
+			int k = (tx - hx - GFX_GUI_SCALE) / (20 * GFX_GUI_SCALE);
+			if(k < 0)
+				k = 0;
+			if(k > INVENTORY_SIZE_HOTBAR - 1)
+				k = INVENTORY_SIZE_HOTBAR - 1;
+			if((size_t)k != slot)
+				ingame_select_hotbar(slot, (size_t)k, old_item_exists);
+		}
+	}
+#endif
 
 	if(input_pressed(IB_INVENTORY, gstate_active_player()))
 		screen_set_player(gstate_active_player(),
@@ -775,6 +823,8 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	
    if (gstate.settings.debug) 
    {
+	/* DS: the overlay text goes to the bottom screen console */
+	GUTIL_TEXT_REDIRECT_BEGIN(true);
 	snprintf(str, sizeof(str),
 	         GAME_NAME " Alpha %i.%i.%i_f%i (impl. B1.7.3)",
 	         VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, VERSION_FORK);
@@ -785,7 +835,30 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         gstate.stats.fps, gstate.stats.dt * 1000.0F);
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 1, str, GFX_GUI_SCALE * 8, true);
 
+#ifdef PLATFORM_DS
+	/* gui: frames drawn for the bottom screen per second (main.c) */
+	extern unsigned ds_gui_frames_per_s;
+	/* sync: swap waits timed out / polygons counted at the start of a world
+	 * frame / world draws skipped in one frame (gfx_ds_sync_stats) */
+	unsigned sync_to, sync_start, sync_skip;
+	gfx_ds_sync_stats(&sync_to, &sync_start, &sync_skip);
+	snprintf(str, sizeof(str), "%zu chunks, gui %u/s, sync %u/%u/%u",
+			 gstate.stats.chunks_rendered, ds_gui_frames_per_s, sync_to,
+			 sync_start, sync_skip);
+	{
+		/* first skipped draw of that frame: polygons, vertices, vertices
+		 * asked for, GUI reserve; polygons when the chunks started */
+		char dstr[64];
+		unsigned d[5];
+		gfx_ds_sync_detail(d);
+		snprintf(dstr, sizeof(dstr), "skip p%u v%u q%u r%u c%u", d[0], d[1],
+				 d[2], d[3], d[4]);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 13, dstr,
+				   GFX_GUI_SCALE * 8, true);
+	}
+#else
 	snprintf(str, sizeof(str), "%zu chunks", gstate.stats.chunks_rendered);
+#endif
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 2, str, GFX_GUI_SCALE * 8, true);
 
 	snprintf(str, sizeof(str), "(%0.1f, %0.1f, %0.1f) (%0.1f, %0.1f)",
@@ -954,6 +1027,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 16, str,
 				   GFX_GUI_SCALE * 8, true);
 	}
+	GUTIL_TEXT_REDIRECT_END(false);
    }
 
 	int icon_offset = GFX_GUI_SCALE * 16;
@@ -1040,15 +1114,27 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		deferred = !splitscreen_enabled();
 #endif
 #endif
+#ifdef PLATFORM_DS
+		/* on the top screen: drawn by screen_ingame_render3D */
+		(void)deferred;
+		if(false) {
+#else
 		if(deferred) {
+#endif
 			/* drawn on top of the composited image so the colour inversion
 			 * sees the 3D scene behind it (separate GUI FBO otherwise) */
 			gfx_crosshair(&texture_gui2, cx, cy, 0, 229, 16, 16, cs, cs);
 		} else {
+#ifndef PLATFORM_DS
 			gfx_blending(MODE_INVERT);
 			gfx_bind_texture(&texture_gui2);
 			gutil_texquad(cx, cy, 0, 229, 16, 16, cs, cs);
 			gfx_blending(MODE_OFF);
+#else
+			(void)cx;
+			(void)cy;
+			(void)cs;
+#endif
 		}
 	}
 
@@ -1082,58 +1168,98 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		int heart_start_x = (width - 182 * GFX_GUI_SCALE) / 2;
 		int heart_spacing = 8 * GFX_GUI_SCALE;
 		int heart_x_base = heart_start_x;
+		int heart_y = height - hud_gap - (22 + 10) * GFX_GUI_SCALE;
+		/* Right-aligned rows (food, bubbles) start at the right edge of the
+		 * hotbar and grow to the left; icons are 9 png pixels wide. */
+		int right_x_base = heart_start_x + 182 * GFX_GUI_SCALE
+			- 9 * GFX_GUI_SCALE;
 
+		/* Hearts: health is shown in half hearts (HEALTH_PER_HEART / 2 each).
+		 * Rounded up, so a living player always keeps at least half a heart.
+		 * Full heart at (52,229), half heart at (61,229) in gui_2.png. */
 		if(!hud_creative) {
 		for(int k = 0; k < MAX_PLAYER_HEALTH / HEALTH_PER_HEART; k++) {
-			gutil_texquad(
-				heart_x_base + k * heart_spacing,
-				height - hud_gap
-					- (22 + 10) * GFX_GUI_SCALE,
+			gutil_texquad(heart_x_base + k * heart_spacing, heart_y,
 				16, 229, 9, 9, 9 * GFX_GUI_SCALE, 9 * GFX_GUI_SCALE);
 		}
-		if(gstate.local_player) {
-			for(int k = 0; k < (gstate.local_player->health / HEALTH_PER_HEART);
-				k++) {
-				gutil_texquad(
-					heart_x_base + k * heart_spacing,
-					height - hud_gap
-						- (22 + 10) * GFX_GUI_SCALE,
-					52, 229, 9, 9, 9 * GFX_GUI_SCALE, 9 * GFX_GUI_SCALE);
+		if(gstate.local_player && gstate.local_player->health > 0) {
+			const int half = HEALTH_PER_HEART / 2;
+			int halves = (gstate.local_player->health + half - 1) / half;
+			for(int k = 0; k * 2 < halves; k++) {
+				bool full = (k + 1) * 2 <= halves;
+				gutil_texquad(heart_x_base + k * heart_spacing, heart_y,
+					full ? 52 : 61, 229, 9, 9,
+					9 * GFX_GUI_SCALE, 9 * GFX_GUI_SCALE);
 			}
 		}
 		}
 
-		/* Hunger bar: ten two-point icons above the hearts.  The empty slot
-		 * background is at (34,219), full food at (17,219), and half food at
-		 * (26,220) in gui2.png. */
+		/* Hunger bar: ten two-point icons on the same row as the hearts,
+		 * filled from the right. The empty slot background is at (34,219),
+		 * full food at (17,219), and half food at (26,220) in gui_2.png. */
 		if(!hud_creative && gstate.local_player) {
 			int food = gstate.local_player->food;
-			int food_y = height - hud_gap
-				- (22 + 10) * GFX_GUI_SCALE - 10 * GFX_GUI_SCALE;
 			for(int k = 0; k < MAX_PLAYER_FOOD / 2; k++) {
-				int food_x = heart_x_base + k * heart_spacing;
-				gutil_texquad(food_x, food_y, 34, 219, 10, 10,
+				int food_x = right_x_base - k * heart_spacing;
+				gutil_texquad(food_x, heart_y, 34, 219, 10, 10,
 					10 * GFX_GUI_SCALE, 10 * GFX_GUI_SCALE);
 				if(food >= (k + 1) * 2) {
-					gutil_texquad(food_x + GFX_GUI_SCALE, food_y,
+					gutil_texquad(food_x + GFX_GUI_SCALE, heart_y,
 						17, 219, 8, 10,
 						8 * GFX_GUI_SCALE, 10 * GFX_GUI_SCALE);
 				} else if(food == k * 2 + 1) {
-					gutil_texquad(food_x + GFX_GUI_SCALE,
-						food_y + GFX_GUI_SCALE, 26, 220, 7, 8,
+					gutil_texquad(food_x + 2 * GFX_GUI_SCALE,
+						heart_y + GFX_GUI_SCALE, 26, 220, 7, 8,
 						7 * GFX_GUI_SCALE, 8 * GFX_GUI_SCALE);
 				}
 			}
 		}
 
-		if(!hud_creative && gstate.in_water && gstate.oxygen >= OXYGEN_THRESHOLD) {
-			int oxy_x_base = heart_x_base;
-			for(int k = 0; k < ((gstate.oxygen - OXYGEN_THRESHOLD) / 32); k++) {
-				gutil_texquad(
-					oxy_x_base + k * heart_spacing,
-					height - hud_gap - (GFX_GUI_SCALE * 4) * 8 / 5
-						- (22 + 10) * GFX_GUI_SCALE,
-					17, 249, 9, 9, 9 * GFX_GUI_SCALE, 9 * GFX_GUI_SCALE);
+		/* Air bubbles: right side, one row above the food, filled from the
+		 * right. Bubble icon at (16,247), popping bubble right next to it at
+		 * (25,247) in gui_2.png. When a bubble disappears, the popping icon is
+		 * shown in its slot for BUBBLE_POP_MS. This is pure display state of
+		 * the client, kept per split-screen player. */
+		{
+			enum { BUBBLE_POP_MS = 250 };
+			static int last_bubbles[4] = {-1, -1, -1, -1};
+			static int pop_slot[4] = {-1, -1, -1, -1};
+			static ptime_t pop_start[4];
+
+			int ap = gstate_active_player();
+			if(ap < 0 || ap >= 4)
+				ap = 0;
+
+			int oxygen = gstate.local_player
+				? gstate.local_player->data.local_player.oxygen : MAX_OXYGEN;
+			bool show = !hud_creative && gstate.in_water;
+			int bubbles = (show && oxygen >= OXYGEN_THRESHOLD)
+				? (oxygen - OXYGEN_THRESHOLD) / 32 : 0;
+
+			if(!show) {
+				last_bubbles[ap] = -1;
+				pop_slot[ap] = -1;
+			} else {
+				if(last_bubbles[ap] >= 0 && bubbles < last_bubbles[ap]) {
+					pop_slot[ap] = bubbles;
+					pop_start[ap] = time_get();
+				}
+				last_bubbles[ap] = bubbles;
+			}
+
+			if(pop_slot[ap] >= 0
+			   && time_diff_ms(pop_start[ap], time_get()) > BUBBLE_POP_MS)
+				pop_slot[ap] = -1;
+
+			int bubble_y = heart_y - 10 * GFX_GUI_SCALE;
+			for(int k = 0; k < bubbles; k++) {
+				gutil_texquad(right_x_base - k * heart_spacing, bubble_y,
+					16, 247, 9, 9, 9 * GFX_GUI_SCALE, 9 * GFX_GUI_SCALE);
+			}
+			if(show && pop_slot[ap] >= bubbles) {
+				gutil_texquad(right_x_base - pop_slot[ap] * heart_spacing,
+					bubble_y, 25, 247, 9, 9,
+					9 * GFX_GUI_SCALE, 9 * GFX_GUI_SCALE);
 			}
 		}
 
@@ -1165,6 +1291,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	if(gstate.settings.debug) {
 		int sc = GFX_GUI_SCALE;
 		char gstr[96];
+		GUTIL_TEXT_REDIRECT_BEGIN(false);
 		if(server_stats.gen.active) {
 			snprintf(gstr, sizeof(gstr), "gen %d%% (%d, %d) %.1f c/s built %lu",
 					 server_stats.gen.percent, server_stats.gen.chunk_x,
@@ -1207,6 +1334,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 			gutil_texquad_col(bx, by, 0, 0, 0, 0, fill, bh, 128, 255, 128,
 							  255);
 		gfx_texture(true);
+		GUTIL_TEXT_REDIRECT_END(true);
 	}
 
 #ifdef PLATFORM_WII
@@ -1264,6 +1392,44 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		if(fill2 > 0)
 			gutil_texquad_col(bar_x, by2, 0,0,0,0, fill2, bar_h, 0,0xCC,0,220);
 		gfx_texture(true);
+	}
+#endif
+#ifdef PLATFORM_DS
+	{
+		GUTIL_TEXT_REDIRECT_BEGIN(false);
+		/* free heap memory: free list plus the part of the heap that was never
+		 * handed out (the DSi has 16 MiB main RAM, about 12 MiB of it heap) */
+		unsigned free_kib, total_kib;
+		debug_log_heap_free(&free_kib, &total_kib);
+		int pct = total_kib ? (int)((unsigned long long)free_kib * 100 / total_kib) : 0;
+		if(pct > 100)
+			pct = 100;
+
+		int sc = GFX_GUI_SCALE;
+		int bar_w = 80 * sc;
+		int bar_h = 4 * sc;
+		int bar_x = width - bar_w - 4 * sc;
+		int bar_y = gstate.settings.debug
+			? 4 * sc + (8 * sc + 1) * 2 + 8 * sc + 6 * sc
+			: 4 * sc;
+
+		int fill = bar_w * pct / 100;
+		/* little free = red, a lot free = green */
+		uint8_t r = pct < 50 ? 0xFF : 0x00;
+		uint8_t g = pct < 25 ? 0x30 : (pct < 50 ? 0xAA : 0xCC);
+		char s[24];
+		snprintf(s, sizeof(s), "FREI %u.%uMB", free_kib / 1024,
+				 (free_kib % 1024) * 10 / 1024);
+		int tw = gutil_font_width(s, 8 * sc);
+		gutil_text(width - tw - 4 * sc, bar_y + bar_h + sc, s, 8 * sc, true);
+		gfx_texture(false);
+		gutil_texquad_col(bar_x - 1, bar_y - 1, 0, 0, 0, 0, bar_w + 2,
+						  bar_h + 2, 0, 0, 0, 180);
+		if(fill > 0)
+			gutil_texquad_col(bar_x, bar_y, 0, 0, 0, 0, fill, bar_h, r, g, 0,
+							  220);
+		gfx_texture(true);
+		GUTIL_TEXT_REDIRECT_END(true);
 	}
 #endif
 }

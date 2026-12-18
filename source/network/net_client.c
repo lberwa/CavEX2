@@ -34,6 +34,9 @@
 #include "protocol.h"
 #include "server_interface.h"
 #include "server_out.h"
+#ifdef PLATFORM_DS
+#include "../platform/net_ds.h"
+#endif
 
 #define CLIENT_OUT_QUEUE 1024
 #define CLIENT_CONNECT_TIMEOUT_MS 10000u
@@ -326,9 +329,15 @@ static void* client_thread_main(void* arg) {
 				set_error(net_conn_tls_error(&c));
 			if(!error_text[0]) {
 				char msg[96];
+				const char* why = net_conn_fail_reason(&c);
 				snprintf(msg, sizeof(msg), "Connection lost: %s",
-						 nsock_last_error());
+						 why[0] ? why : nsock_last_error());
 				set_error(msg);
+#ifdef PLATFORM_DS
+				/* seen on the DSi: the network stack stops passing packets
+				 * (the host then reports 15 s of silence) -> fresh Wi-Fi */
+				net_ds_reconnect();
+#endif
 			}
 			break;
 		}
@@ -410,7 +419,8 @@ static bool client_start(const char* host, uint16_t port, int num_local,
 	state = NETC_CONNECTING;
 	client_run = true;
 	/* TLS handshakes need well over the Wii's default 8 KB of stack */
-	thread_create_stack(&client_thread, client_thread_main, NULL, 8, NET_THREAD_STACK);
+	thread_create_stack(&client_thread, client_thread_main, NULL,
+						NET_THREAD_PRIO(8), NET_THREAD_STACK);
 	return true;
 }
 

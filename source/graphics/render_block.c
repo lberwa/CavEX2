@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <math.h>
@@ -2844,6 +2844,21 @@ size_t render_block_fluid(struct displaylist* d, struct block_info* this,
 		uint16_t height = (this->block->metadata & 0x8) ?
 			BLK_LEN :
 			(8 - this->block->metadata) * 14 * 2;
+
+		/* A source block fills its whole cell when the same liquid or a solid
+		 * block is above it; otherwise a gap stays visible under the block. */
+		if(this->block->metadata == 0 && this->neighbours) {
+			uint8_t above = this->neighbours[SIDE_TOP].type;
+			bool self_water = this->block->type == BLOCK_WATER_STILL
+				|| this->block->type == BLOCK_WATER_FLOW;
+			bool same_liquid = self_water
+				? (above == BLOCK_WATER_STILL || above == BLOCK_WATER_FLOW)
+				: (above == BLOCK_LAVA_STILL || above == BLOCK_LAVA_FLOW);
+			bool solid = blocks[above] && !blocks[above]->transparent
+				&& !blocks[above]->can_see_through;
+			if(same_liquid || solid)
+				height = BLK_LEN;
+		}
 		/* Liquids sample the animated anim.png (fixed tile layout). Offsets are
 		 * computed explicitly here so no global state is shared with the render
 		 * thread (that race made atlas textures flicker). */
@@ -5331,6 +5346,344 @@ size_t render_block_full(struct displaylist* d, struct block_info* this,
 			blocks[this->block->type]->luminance, true, 0, false, 0, side,
 			vertex_light);
 	return 1;
+}
+
+/* Copy of render_block_side_adv_v2 whose texture coordinates span tex_w
+ * texels along the width and tex_h along the height instead of at most one
+ * tile (16): a quad over several blocks repeats the texture once per block.
+ * Only meaningful with repeating block tiles (the DS, see chunk_mesher.c). */
+static inline void render_block_strip_side(
+	struct displaylist* d, int16_t x, int16_t y, int16_t z, uint16_t width,
+	uint16_t height, int16_t inset_bottom, int16_t inset_top, uint16_t tex_x,
+	uint16_t tex_y, bool tex_flip_h, int tex_rotate, bool shade_sides,
+	enum side side, const uint8_t* vertex_light, uint8_t luminance,
+	uint16_t tex_w, uint16_t tex_h) {
+	const uint16_t tex_coords[2][4][2] = {
+		{
+			{tex_x, tex_y},
+			{tex_x + tex_w, tex_y},
+			{tex_x + tex_w, tex_y + tex_h},
+			{tex_x, tex_y + tex_h},
+		},
+		{
+			{tex_x + tex_w, tex_y},
+			{tex_x, tex_y},
+			{tex_x, tex_y + tex_h},
+			{tex_x + tex_w, tex_y + tex_h},
+		},
+	};
+
+	switch(side) {
+		case SIDE_LEFT: { // x minus
+			displaylist_pos(d, x + inset_bottom, y, z);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[8], level_table_1,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 3) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 3) % 4][1]);
+			displaylist_pos(d, x + inset_top, y + height, z);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[9], level_table_1,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 0) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 0) % 4][1]);
+			displaylist_pos(d, x + inset_top, y + height, z + width);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[10], level_table_1,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 1) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 1) % 4][1]);
+			displaylist_pos(d, x + inset_bottom, y, z + width);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[11], level_table_1,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 2) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 2) % 4][1]);
+		} break;
+		case SIDE_RIGHT: { // x positive
+			displaylist_pos(d, x - inset_bottom, y, z);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[12], level_table_1,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 2) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 2) % 4][1]);
+			displaylist_pos(d, x - inset_bottom, y, z + width);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[15], level_table_1,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 3) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 3) % 4][1]);
+			displaylist_pos(d, x - inset_top, y + height, z + width);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[14], level_table_1,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 0) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 0) % 4][1]);
+			displaylist_pos(d, x - inset_top, y + height, z);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[13], level_table_1,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 1) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 1) % 4][1]);
+		} break;
+		case SIDE_TOP: { // y positive
+			displaylist_pos(d, x, y, z);
+			displaylist_color(
+				d, DIM_LIGHT(vertex_light[4], NULL, false, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 0) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 0) % 4][1]);
+			displaylist_pos(d, x + width, y, z);
+			displaylist_color(
+				d, DIM_LIGHT(vertex_light[5], NULL, false, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 1) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 1) % 4][1]);
+			displaylist_pos(d, x + width, y, z + height);
+			displaylist_color(
+				d, DIM_LIGHT(vertex_light[6], NULL, false, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 2) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 2) % 4][1]);
+			displaylist_pos(d, x, y, z + height);
+			displaylist_color(
+				d, DIM_LIGHT(vertex_light[7], NULL, false, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 3) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 3) % 4][1]);
+		} break;
+		case SIDE_BOTTOM: { // y negative
+			displaylist_pos(d, x, y + inset_bottom, z);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[0], level_table_0,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 3) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 3) % 4][1]);
+			displaylist_pos(d, x, y + inset_top, z + height);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[3], level_table_0,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 0) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 0) % 4][1]);
+			displaylist_pos(d, x + width, y + inset_top, z + height);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[2], level_table_0,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 1) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 1) % 4][1]);
+			displaylist_pos(d, x + width, y + inset_bottom, z);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[1], level_table_0,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 2) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 2) % 4][1]);
+		} break;
+		case SIDE_FRONT: { // z minus
+			displaylist_pos(d, x, y, z + inset_bottom);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[16], level_table_2,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 2) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 2) % 4][1]);
+			displaylist_pos(d, x + width, y, z + inset_bottom);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[17], level_table_2,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 3) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 3) % 4][1]);
+			displaylist_pos(d, x + width, y + height, z + inset_top);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[18], level_table_2,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 0) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 0) % 4][1]);
+			displaylist_pos(d, x, y + height, z + inset_top);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[19], level_table_2,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 1) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 1) % 4][1]);
+		} break;
+		case SIDE_BACK: { // z positive
+			displaylist_pos(d, x, y, z - inset_bottom);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[20], level_table_2,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 3) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 3) % 4][1]);
+			displaylist_pos(d, x, y + height, z - inset_top);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[23], level_table_2,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 0) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 0) % 4][1]);
+			displaylist_pos(d, x + width, y + height, z - inset_top);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[22], level_table_2,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 1) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 1) % 4][1]);
+			displaylist_pos(d, x + width, y, z - inset_bottom);
+			displaylist_color(d,
+							  DIM_LIGHT(vertex_light[21], level_table_2,
+										shade_sides, luminance));
+			displaylist_texcoord(
+				d, tex_coords[tex_flip_h][(tex_rotate + 2) % 4][0],
+				tex_coords[tex_flip_h][(tex_rotate + 2) % 4][1]);
+		} break;
+		default: break;
+	}
+}
+
+/* One quad for a rectangle of equal faces of render_block_full blocks:
+ * w x h faces starting at the chunk position bx, by, bz. The width runs
+ * along x for top, bottom, front and back, along z for left and right; the
+ * height along z for top and bottom, along y for the others. tex and
+ * luminance as render_block_full would look them up. With 1 x 1 exactly
+ * the quad render_block_full makes. */
+void render_block_full_rect(struct displaylist* d, int bx, int by, int bz,
+							enum side side, int w, int h, uint16_t tex,
+							uint8_t luminance, const uint8_t* vertex_light) {
+	uint16_t tex_x = TEX_OFFSET(TEXTURE_X(tex));
+	uint16_t tex_y = TEX_OFFSET(TEXTURE_Y(tex));
+	int16_t x = (int16_t)(bx * BLK_LEN);
+	int16_t y = (int16_t)(by * BLK_LEN);
+	int16_t z = (int16_t)(bz * BLK_LEN);
+
+	switch(side) {
+		case SIDE_TOP: y += BLK_LEN; break;
+		case SIDE_BACK: z += BLK_LEN; break;
+		case SIDE_RIGHT: x += BLK_LEN; break;
+		default: break;
+	}
+
+	/* A merged quad meets the smaller quads around it in T-junctions: their
+	 * corners lie on its edges, and the DS rounds the two edges a little
+	 * differently, leaving pixel gaps the sky shows through. Grow it by a
+	 * 1/128 block in its plane so it covers them. */
+	/* no overlap: grid aligned neighbours must share their corners exactly */
+	int16_t grow = 0;
+	switch(side) {
+		case SIDE_TOP:
+		case SIDE_BOTTOM: x -= grow; z -= grow; break;
+		case SIDE_FRONT:
+		case SIDE_BACK: x -= grow; y -= grow; break;
+		default: z -= grow; y -= grow; break;
+	}
+	render_block_strip_side(d, x, y, z, (uint16_t)(w * BLK_LEN + 2 * grow),
+							(uint16_t)(h * BLK_LEN + 2 * grow), 0, 0, tex_x,
+							tex_y, false, 0, true, side, vertex_light,
+							luminance, (uint16_t)(16 * w), (uint16_t)(16 * h));
+}
+
+/* One quad in the plane of full cube faces: side and plane p as
+ * render_block_full_rect (p is the block coordinate along the side's
+ * normal), the corners as (u, v) in 1/16 blocks relative to the chunk,
+ * counterclockwise in (u, v) like (0,0) (1,0) (1,1) (0,1). u runs along x
+ * for top, bottom, front and back, along z for left and right; v along z
+ * for top and bottom, along y for the others. Texture coordinates continue
+ * the block texture across the plane exactly as single faces place it, so
+ * the quads may cut the plane anywhere on the block grid. A corner may be
+ * repeated (a triangle). */
+void render_block_full_poly(struct displaylist* d, enum side side, int p,
+							const int16_t (*uv)[2], uint16_t tex,
+							uint8_t luminance, uint8_t light) {
+	uint16_t tex_x = TEX_OFFSET(TEXTURE_X(tex));
+	uint16_t tex_y = TEX_OFFSET(TEXTURE_Y(tex));
+	uint8_t color;
+	int16_t plane;
+	bool reverse, flip_s;
+
+	switch(side) {
+		case SIDE_TOP:
+			color = DIM_LIGHT(light, NULL, false, luminance);
+			plane = (int16_t)((p + 1) * BLK_LEN);
+			reverse = false;
+			flip_s = false;
+			break;
+		case SIDE_BOTTOM:
+			color = DIM_LIGHT(light, level_table_0, true, luminance);
+			plane = (int16_t)(p * BLK_LEN);
+			reverse = true;
+			flip_s = false;
+			break;
+		case SIDE_LEFT:
+			color = DIM_LIGHT(light, level_table_1, true, luminance);
+			plane = (int16_t)(p * BLK_LEN);
+			reverse = true;
+			flip_s = false;
+			break;
+		case SIDE_RIGHT:
+			color = DIM_LIGHT(light, level_table_1, true, luminance);
+			plane = (int16_t)((p + 1) * BLK_LEN);
+			reverse = false;
+			flip_s = true;
+			break;
+		case SIDE_FRONT:
+			color = DIM_LIGHT(light, level_table_2, true, luminance);
+			plane = (int16_t)(p * BLK_LEN);
+			reverse = false;
+			flip_s = true;
+			break;
+		default: /* SIDE_BACK */
+			color = DIM_LIGHT(light, level_table_2, true, luminance);
+			plane = (int16_t)((p + 1) * BLK_LEN);
+			reverse = true;
+			flip_s = false;
+			break;
+	}
+
+	/* texture position of each corner, the top texture runs along +v, all
+	 * others along -v (upwards on the walls) */
+	int s[4], tc[4];
+	int s_min = 0x7FFF, t_min = 0x7FFF;
+	for(int k = 0; k < 4; k++) {
+		s[k] = flip_s ? -uv[k][0] : uv[k][0];
+		tc[k] = side == SIDE_TOP ? uv[k][1] : -uv[k][1];
+		if(s[k] < s_min)
+			s_min = s[k];
+		if(tc[k] < t_min)
+			t_min = tc[k];
+	}
+	/* the texture repeats every 16 texels: start the quad in the tile at
+	 * tex_x, tex_y (the DS picks the tile from the smallest coordinates) */
+	int s_base = s_min - (((s_min % 16) + 16) % 16);
+	int t_base = t_min - (((t_min % 16) + 16) % 16);
+
+	for(int n = 0; n < 4; n++) {
+		int k = reverse ? (4 - n) % 4 : n;
+		int16_t a = (int16_t)(uv[k][0] * (BLK_LEN / 16));
+		int16_t b = (int16_t)(uv[k][1] * (BLK_LEN / 16));
+		switch(side) {
+			case SIDE_TOP:
+			case SIDE_BOTTOM: displaylist_pos(d, a, plane, b); break;
+			case SIDE_FRONT:
+			case SIDE_BACK: displaylist_pos(d, a, b, plane); break;
+			default: displaylist_pos(d, plane, b, a); break;
+		}
+		displaylist_color(d, color);
+		displaylist_texcoord(d, (uint16_t)(tex_x + s[k] - s_base),
+							 (uint16_t)(tex_y + tc[k] - t_base));
+	}
 }
 
 size_t render_block_chest(struct displaylist* d, struct block_info* this,

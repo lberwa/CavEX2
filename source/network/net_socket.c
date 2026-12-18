@@ -29,7 +29,14 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
+#if defined(PLATFORM_WII) || defined(PLATFORM_PC)
+	#include <poll.h>
+#endif
+#ifdef PLATFORM_DS
+	#include <sys/ioctl.h>
+	#include "../platform/thread.h"
+	#include "../platform/time.h"
+#endif
 #pragma GCC diagnostic pop
 #include <errno.h>
 #include <fcntl.h>
@@ -60,6 +67,29 @@
 #define NSOCK_O_NONBLOCK O_NONBLOCK
 #endif
 
+/* sockets currently open (diagnostics: a leak shows as a growing count) */
+static volatile int open_sockets = 0;
+
+int nsock_open_count(void) {
+	return open_sockets;
+}
+
+static int nsock_opened(int fd) {
+	if(fd >= 0)
+		open_sockets++;
+	return fd;
+}
+
+/* dswifi (DS) sockets are no file descriptors: close() does not reach them */
+static void nsock_close_fd(int fd) {
+#ifdef PLATFORM_DS
+	closesocket(fd);
+#else
+	close(fd);
+#endif
+	open_sockets--;
+}
+
 /* description of the last failure, for the UI */
 static char last_error[96] = "";
 
@@ -72,7 +102,7 @@ static void nsock_error(const char* what, int code) {
 static int nsock_fail(int fd, const char* what) {
 	nsock_error(what, errno);
 	if(fd >= 0)
-		close(fd);
+		nsock_close_fd(fd);
 	return NSOCK_INVALID;
 }
 
@@ -81,6 +111,15 @@ const char* nsock_last_error(void) {
 }
 
 static bool nsock_set_nonblocking(int fd) {
+#ifdef PLATFORM_DS
+	/* dswifi has no fcntl() for sockets */
+	int one = 1;
+	if(ioctl(fd, FIONBIO, &one) < 0) {
+		nsock_error("ioctl(FIONBIO)", errno);
+		return false;
+	}
+	return true;
+#else
 	int flags = fcntl(fd, F_GETFL, 0);
 	if(flags < 0)
 		flags = 0;
@@ -91,11 +130,16 @@ static bool nsock_set_nonblocking(int fd) {
 		return false;
 	}
 	return true;
+#endif
 }
 
 static void nsock_set_nodelay(int fd) {
+#ifdef TCP_NODELAY /* not in dswifi (DS) */
 	int one = 1;
 	setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#else
+	(void)fd;
+#endif
 }
 
 static bool nsock_would_block(void) {
@@ -103,7 +147,7 @@ static bool nsock_would_block(void) {
 }
 
 int nsock_listen(uint16_t port) {
-	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	int fd = nsock_opened(socket(AF_INET, SOCK_STREAM, 0));
 	if(fd < 0)
 		return nsock_fail(NSOCK_INVALID, "socket()");
 
@@ -121,7 +165,7 @@ int nsock_listen(uint16_t port) {
 	if(listen(fd, 8) < 0)
 		return nsock_fail(fd, "listen()");
 	if(!nsock_set_nonblocking(fd)) {
-		close(fd);
+		nsock_close_fd(fd);
 		return NSOCK_INVALID;
 	}
 	return fd;
@@ -234,23 +278,55 @@ static ssize_t wii_send(int fd, const void* data, size_t len, int flags) {
 int nsock_accept(int listen_fd, char* peer, size_t peer_size) {
 	struct sockaddr_in addr;
 	socklen_t addr_len = sizeof(addr);
-	int fd = accept(listen_fd, (struct sockaddr*)&addr, &addr_len);
+	int fd = nsock_opened(accept(listen_fd, (struct sockaddr*)&addr, &addr_len));
 	if(fd < 0)
 		return NSOCK_INVALID;
 
 	if(!nsock_set_nonblocking(fd)) {
-		close(fd);
+		nsock_close_fd(fd);
 		return NSOCK_INVALID;
 	}
 	nsock_set_nodelay(fd);
 
 	if(peer && peer_size > 0) {
 		uint32_t ip = ntohl(addr.sin_addr.s_addr);
-		snprintf(peer, peer_size, "%u.%u.%u.%u:%u", (ip >> 24) & 0xFF,
-				 (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF,
-				 ntohs(addr.sin_port));
+		snprintf(peer, peer_size, "%u.%u.%u.%u:%u", (unsigned)(ip >> 24) & 0xFF,
+				 (unsigned)(ip >> 16) & 0xFF, (unsigned)(ip >> 8) & 0xFF,
+				 (unsigned)ip & 0xFF, (unsigned)ntohs(addr.sin_port));
 	}
 	return fd;
+}
+
+/* last successful name lookups: used when the DNS does not answer (the DS
+ * loses lookups after a while; the address of the lobby rarely changes) */
+#define NSOCK_DNS_CACHE 4
+static struct {
+	char name[64];
+	struct in_addr addr;
+} dns_cache[NSOCK_DNS_CACHE];
+static int dns_cache_next = 0;
+
+static void dns_cache_put(const char* name, struct in_addr addr) {
+	for(int i = 0; i < NSOCK_DNS_CACHE; i++) {
+		if(!strcmp(dns_cache[i].name, name)) {
+			dns_cache[i].addr = addr;
+			return;
+		}
+	}
+	snprintf(dns_cache[dns_cache_next].name, sizeof(dns_cache[0].name), "%s",
+			 name);
+	dns_cache[dns_cache_next].addr = addr;
+	dns_cache_next = (dns_cache_next + 1) % NSOCK_DNS_CACHE;
+}
+
+static bool dns_cache_get(const char* name, struct in_addr* addr) {
+	for(int i = 0; i < NSOCK_DNS_CACHE; i++) {
+		if(dns_cache[i].name[0] && !strcmp(dns_cache[i].name, name)) {
+			*addr = dns_cache[i].addr;
+			return true;
+		}
+	}
+	return false;
 }
 
 /* host (dotted IPv4 or name) and port -> address; false if unknown */
@@ -260,15 +336,26 @@ static bool nsock_resolve(const char* host, uint16_t port,
 	addr->sin_family = AF_INET;
 	addr->sin_port = htons(port);
 
-	/* getaddrinfo is not implemented in libogc -> inet_pton / gethostbyname */
+	/* getaddrinfo is not implemented in libogc -> inet_pton / gethostbyname;
+	 * dswifi (DS) has only inet_aton */
+#ifdef PLATFORM_DS
+	if(!inet_aton(host, &addr->sin_addr)) {
+#else
 	if(inet_pton(AF_INET, host, &addr->sin_addr) != 1) {
+#endif
 		struct hostent* he = gethostbyname(host);
 		if(!he || he->h_addrtype != AF_INET || !he->h_addr_list[0]) {
+			if(dns_cache_get(host, &addr->sin_addr)) {
+				printf("[net] DNS failed for %s, using the last address\n",
+					   host);
+				return true;
+			}
 			snprintf(last_error, sizeof(last_error), "unknown host '%.40s'",
 					 host);
 			return false;
 		}
 		memcpy(&addr->sin_addr, he->h_addr_list[0], sizeof(addr->sin_addr));
+		dns_cache_put(host, addr->sin_addr);
 	}
 	return true;
 }
@@ -278,14 +365,14 @@ int nsock_connect(const char* host, uint16_t port) {
 	if(!nsock_resolve(host, port, &addr))
 		return NSOCK_INVALID;
 
-	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	int fd = nsock_opened(socket(AF_INET, SOCK_STREAM, 0));
 	if(fd < 0)
 		return nsock_fail(NSOCK_INVALID, "socket()");
 
 	if(connect(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0)
 		return nsock_fail(fd, "connect()");
 	if(!nsock_set_nonblocking(fd)) {
-		close(fd);
+		nsock_close_fd(fd);
 		return NSOCK_INVALID;
 	}
 	nsock_set_nodelay(fd);
@@ -330,6 +417,35 @@ int nsock_peek(int fd, void* data, size_t len) {
 	return nsock_recv_flags(fd, data, len, MSG_PEEK);
 }
 
+#ifdef PLATFORM_DS
+/* dswifi declares neither poll() nor select(): look at the receive queues
+ * (FIONREAD) every millisecond. Whether a socket can take more data is not
+ * known: with data to send the caller's non-blocking send() finds out.
+ * Always sleeps at least 1 ms: the DS has no time slicing, and a network
+ * thread that returned at once (data it does not read yet, an ioctl error)
+ * would spin and starve every thread of lower priority, among them the
+ * Wi-Fi stack the main thread waits on. */
+bool nsock_wait(const int* fds, const bool* want_write, int count,
+				int timeout_ms) {
+	ptime_t start = time_get();
+	for(;;) {
+		thread_msleep(1);
+		for(int i = 0; i < count; i++) {
+			if(want_write && want_write[i])
+				return true;
+			/* dswifi 2.1.0: FIONREAD stores the count but then falls through
+			 * to "default" and always returns -1 (EINVAL) -> only the count
+			 * tells */
+			int pending = 0;
+			ioctl(fds[i], FIONREAD, &pending);
+			if(pending > 0)
+				return true;
+		}
+		if(time_diff_ms(start, time_get()) >= timeout_ms)
+			return true;
+	}
+}
+#else
 bool nsock_wait(const int* fds, const bool* want_write, int count,
 				int timeout_ms) {
 	struct pollfd stack_pfd[16];
@@ -351,9 +467,10 @@ bool nsock_wait(const int* fds, const bool* want_write, int count,
 		free(pfd);
 	return ok;
 }
+#endif
 
 int nsock_udp_open(uint16_t bind_port, bool broadcast) {
-	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	int fd = nsock_opened(socket(AF_INET, SOCK_DGRAM, 0));
 	if(fd < 0)
 		return nsock_fail(NSOCK_INVALID, "socket(UDP)");
 
@@ -373,7 +490,7 @@ int nsock_udp_open(uint16_t bind_port, bool broadcast) {
 	}
 
 	if(!nsock_set_nonblocking(fd)) {
-		close(fd);
+		nsock_close_fd(fd);
 		return NSOCK_INVALID;
 	}
 	return fd;
@@ -460,15 +577,21 @@ int nsock_udp_recv(int fd, void* data, size_t len, char* from,
 		return NSOCK_WOULD_BLOCK;
 	if(from && from_size > 0) {
 		uint32_t ip = ntohl(addr.sin_addr.s_addr);
-		snprintf(from, from_size, "%u.%u.%u.%u", (ip >> 24) & 0xFF,
-				 (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF);
+		snprintf(from, from_size, "%u.%u.%u.%u", (unsigned)(ip >> 24) & 0xFF,
+				 (unsigned)(ip >> 16) & 0xFF, (unsigned)(ip >> 8) & 0xFF,
+				 (unsigned)ip & 0xFF);
 	}
 	return (int)n;
+}
+
+void nsock_shutdown_write(int fd) {
+	if(fd >= 0)
+		shutdown(fd, SHUT_WR);
 }
 
 void nsock_close(int fd) {
 	if(fd >= 0) {
 		shutdown(fd, SHUT_RDWR);
-		close(fd);
+		nsock_close_fd(fd);
 	}
 }

@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef INPUT_H
@@ -74,6 +74,14 @@ bool input_held(enum input_button b, int player);
 bool input_joystick(float dt, float* x, float* y, int player);
 void input_pointer_enable(bool enable);
 bool input_pointer(float* x, float* y, float* angle, int player);
+#ifdef PLATFORM_DS
+/* touch screen (the GUI's bottom screen): only touches starting above GUI
+ * y max_y turn the camera */
+void input_ds_set_camera_area(int max_y);
+/* true once, in the frame a touch ends that did not move (a tap); its
+ * position in GUI coordinates */
+bool input_ds_tap(int* x, int* y);
+#endif
 int which_controller(int chan);
 
 bool rinput_pressed(enum input_button b, int player);

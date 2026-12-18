@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef SCREEN_H
@@ -72,6 +72,9 @@ bool world_new_on_disk(const char* name, const char* seed_str,
 /* status line shown on the next visit of the LAN world list */
 void screen_network_worlds_message(const char* msg);
 extern struct screen screen_new_world;
+#ifdef CAVEX_DS_AUTOTEST
+void screen_new_world_autotest(void);
+#endif
 extern struct screen screen_mainmenu;
 extern struct screen spieleranzahl_auswählen;
 extern struct screen screen_controllerauswahl;

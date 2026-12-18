@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "blocks.h"
@@ -89,6 +89,22 @@ static void onRandomTick(struct server_local* s, struct block_info* blk) {
     }
 }
 
+
+static bool crops_have_support(struct server_local* s, struct block_info* this) {
+	struct block_data below;
+	if(!server_world_get_block(AWORLD(s), this->x, this->y - 1, this->z, &below))
+		return false;
+	return below.type == BLOCK_FARMLAND;
+}
+
+static void onNeighbourBlockChange(struct server_local* s, struct block_info* info) {
+	if(crops_have_support(s, info)) return;
+
+	server_world_set_block(s, info->x, info->y, info->z,
+						   (struct block_data) {.type = BLOCK_AIR});
+	server_local_spawn_block_drops(s, info);
+}
+
 struct block block_crops = {
 	.name = "Crops",
 	.getSideMask = getSideMask,
@@ -98,6 +114,7 @@ struct block block_crops = {
 	.getDroppedItem = getDroppedItem,
 	.onRandomTick = onRandomTick,
 	.onRightClick = NULL,
+	.onNeighbourBlockChange = onNeighbourBlockChange,
 	.transparent = false,
 	.renderBlock = render_block_crops,
 	.renderBlockAlways = NULL,

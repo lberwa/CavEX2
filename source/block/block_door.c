@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2023 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 //todo: fix door logic, as it currently isn't opening nicely..
@@ -207,18 +207,18 @@ static void toggleDoor(struct server_local* s,
             .neighbours = NULL
         };
         if (entity_local_player_block_collide(
-(vec3){s->players[pid]->x, s->players[pid]->y, s->players[pid]->z}, &di))
+			(vec3){s->players[pid]->x, s->players[pid]->y, s->players[pid]->z}, &di))
         {
-double dx = s->players[pid]->x - (x + 0.5);
-double dz = s->players[pid]->z - (z + 0.5);
+			double dx = s->players[pid]->x - (x + 0.5);
+			double dz = s->players[pid]->z - (z + 0.5);
             if (fabs(dx) > fabs(dz)) {
                 // push out along X
                 double push = (dx > 0.0) ? +0.6 : -0.6;
-s->players[pid]->x = x + 0.5 + push;
+				s->players[pid]->x = x + 0.5 + push;
             } else {
                 // push out along Z
                 double push = (dz > 0.0) ? +0.6 : -0.6;
-s->players[pid]->z = z + 0.5 + push;
+				s->players[pid]->z = z + 0.5 + push;
             }
         }
     }

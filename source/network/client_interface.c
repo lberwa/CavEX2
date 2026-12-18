@@ -1,22 +1,23 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "../platform/debug_log.h"
 #ifdef PLATFORM_PC
 #include "../particle.h"
 #endif
@@ -50,7 +51,13 @@
 
 #define CHUNK_STREAM_LOG(...) ((void)0)
 
+/* calico-Mailboxen (DS) fassen max. 255 Eintraege; mit 256 blockiert das
+ * Vorbefuellen der Leer-Queue in *_init() beim 256. Senden endlos. */
+#ifdef PLATFORM_DS
+#define RPC_INBOX_SIZE 255
+#else
 #define RPC_INBOX_SIZE 256
+#endif
 static struct client_rpc rpc_msg[RPC_INBOX_SIZE];
 static struct thread_channel clin_inbox;
 static struct thread_channel clin_empty_msg;
@@ -370,6 +377,7 @@ void clin_process(struct client_rpc* call) {
 		}
 			break;
 		case CRPC_WORLD_LOADED:
+			DLOG("cli: world loaded");
 			gstate.world_loaded = true;
 			break;
 		case CRPC_PORTAL_LOADING:
@@ -444,7 +452,6 @@ void clin_process(struct client_rpc* call) {
 #ifdef SPLITSCREEN
 			gstate.local_player->data.local_player.player_index = 0;
 			gstate.local_players[0] = gstate.local_player;
-			gstate.oxygen_arr[0] = MAX_OXYGEN;
 			splitscreen_p2_spawned = false;
 
 			if(splitscreen_enabled()) {
@@ -463,7 +470,6 @@ void clin_process(struct client_rpc* call) {
 				gstate.local_players[1]->health = MAX_PLAYER_HEALTH;
 				gstate.local_players[1]->food = MAX_PLAYER_FOOD;
 				gstate.local_players[1]->saturation = MAX_PLAYER_FOOD;
-				gstate.oxygen_arr[1] = MAX_OXYGEN;
 			} else {
 				gstate.local_players[1] = NULL;
 			}
@@ -583,8 +589,11 @@ void clin_process(struct client_rpc* call) {
 			 * split-screen observers see the same motion as the placing player. */
 			if(call->payload.set_block.placement_id != 0
 			   && call->payload.set_block.placement_player_id < 4) {
-				struct held_anim* anim = &gstate.held_item_animations[
-					call->payload.set_block.placement_player_id];
+				struct held_anim* anim = &gstate.held_item_animations
+#ifdef SPLITSCREEN
+				[call->payload.set_block.placement_player_id]
+#endif
+				;
 				anim->punch.start = time_get();
 				anim->punch.place = true;
 			} else if(call->payload.set_block.placement_id != 0
@@ -713,7 +722,11 @@ void clin_process(struct client_rpc* call) {
 			uint16_t slot = call->payload.player_animation.player_id;
 			uint8_t li = clin_local_index(slot);
 			if(li != 0xFF) {
-				struct held_anim* anim = &gstate.held_item_animations[li];
+				struct held_anim* anim = &gstate.held_item_animations
+#ifdef SPLITSCREEN
+				[li]
+#endif
+				;
 				anim->punch.start = time_get();
 				anim->punch.place = false;
 			} else {
@@ -1048,6 +1061,18 @@ void clin_process(struct client_rpc* call) {
 			}
 		}
 		break;
+		case CRPC_PLAYER_SET_OXYGEN:
+		{
+#ifdef SPLITSCREEN
+			struct entity* lp = gstate.local_players[pid];
+#else
+			struct entity* lp = gstate.local_player;
+#endif
+			if(lp)
+				lp->data.local_player.oxygen
+					= call->payload.player_set_oxygen.oxygen;
+		}
+		break;
 		case CRPC_GAMEMODE:
 		{
 #ifdef SPLITSCREEN
@@ -1092,13 +1117,22 @@ void clin_chunk_buf_return(uint8_t* b) {
 }
 
 void clin_init() {
+#ifdef PLATFORM_DS
+	iprintf(" clin: chunk_pool\n");
+#endif
 	clin_chunk_pool_init();
 
+#ifdef PLATFORM_DS
+	iprintf(" clin: tchannels (%d)\n", RPC_INBOX_SIZE);
+#endif
 	tchannel_init(&clin_inbox, RPC_INBOX_SIZE);
 	tchannel_init(&clin_empty_msg, RPC_INBOX_SIZE);
 
 	for(int k = 0; k < RPC_INBOX_SIZE; k++)
 		tchannel_send(&clin_empty_msg, rpc_msg + k, true);
+#ifdef PLATFORM_DS
+	iprintf(" clin: msgs filled\n");
+#endif
 
 	last_pos_update = time_get();
 #ifdef SPLITSCREEN

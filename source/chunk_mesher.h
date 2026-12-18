@@ -1,20 +1,20 @@
 /*
 	Copyright (c) 2022 ByteBit/xtreme8000
 
-	This file is part of CavEX.
+	This file is part of CavEX2.
 
-	CavEX is free software: you can redistribute it and/or modify
+	CavEX2 is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
 	(at your option) any later version.
 
-	CavEX is distributed in the hope that it will be useful,
+	CavEX2 is distributed in the hope that it will be useful,
 	but WITHOUT ANY WARRANTY; without even the implied warranty of
 	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 	GNU General Public License for more details.
 
 	You should have received a copy of the GNU General Public License
-	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef CHUNK_MESHER_H
@@ -22,7 +22,14 @@
 
 #include <stdbool.h>
 
+#ifdef PLATFORM_DS
+/* A queued build takes about 0.2-0.3 s on the DSi: a short queue keeps the
+ * delay before a changed chunk is meshed low (and saves the RPC slots). With
+ * two, a chunk with a dug or placed block waits for one build at most. */
+#define CHUNK_MESHER_QLENGTH 2
+#else
 #define CHUNK_MESHER_QLENGTH 8
+#endif
 
 struct chunk;
 

@@ -31,6 +31,9 @@
 #include "net_host.h"
 #include "net_socket.h"
 #include "net_time.h"
+#ifdef PLATFORM_DS
+#include "../platform/net_ds.h"
+#endif
 #include "net_tls.h"
 #include "players.h"
 #include "protocol.h"
@@ -106,6 +109,10 @@ static volatile bool thread_run = false;
 static volatile bool thread_done = true;
 /* the thread sits in the blocking connect (cannot be joined quickly) */
 static volatile bool thread_connecting = false;
+/* what the lobby thread is doing while connecting, for the status line */
+static const char* volatile thread_step = NULL;
+static volatile uint32_t thread_step_ms = 0; /* since lobby_t0 */
+static ptime_t lobby_t0;
 static bool thread_started = false;
 
 /* copied before the thread starts (config / identity are not thread safe) */
@@ -409,11 +416,19 @@ static void* lobby_thread_main(void* arg) {
 	thread_connecting = true;
 	/* certificate dates are checked against the internet time; without it
 	 * TLS falls back to the device clock */
+	thread_step = "time";
 	if(!net_time_sync())
 		printf("[lobby] no internet time\n");
+	thread_step = "TCP";
+	thread_step_ms = (uint32_t)time_diff_ms(lobby_t0, time_get());
 	int fd = nsock_connect(t_host, t_port);
 	thread_connecting = false;
 	if(fd < 0) {
+#ifdef PLATFORM_DS
+		/* seen on the DSi: after a while DNS and TCP get no answer although
+		 * the Wi-Fi still reports a connection -> connect again */
+		net_ds_reconnect();
+#endif
 		char msg[96];
 		snprintf(msg, sizeof(msg), "Lobby unreachable: %s", nsock_last_error());
 		post_text(EV_FAILED, msg, false);
@@ -423,6 +438,7 @@ static void* lobby_thread_main(void* arg) {
 
 	struct net_conn c;
 	net_conn_init(&c, fd, T_NOW());
+	thread_step = "TLS";
 	c.tls = net_tls_client(fd, t_host);
 	if(!c.tls) {
 		post_text(EV_FAILED, net_tls_last_error(), false);
@@ -607,12 +623,14 @@ static void start_thread(void) {
 	drain_cmds();
 	reset_sent();
 	state = LOBBYC_CONNECTING;
+	thread_step = NULL;
 	snprintf(status, sizeof(status), "Connecting to the lobby ...");
 	thread_done = false;
 	thread_run = true;
 	thread_started = true;
 	/* TLS handshakes need well over the Wii's default 8 KB of stack */
-	thread_create_stack(&net_thread, lobby_thread_main, NULL, 10, NET_THREAD_STACK);
+	thread_create_stack(&net_thread, lobby_thread_main, NULL,
+						NET_LOBBY_THREAD_PRIO, NET_THREAD_STACK);
 }
 
 /* only call once thread_done is set (or to wait for it) */
@@ -788,6 +806,20 @@ static void sync_presence(void) {
 }
 
 void lobby_client_update(void) {
+#ifdef PLATFORM_DS
+	/* DNS or the TCP connect hang: the DSi's network stack stopped passing
+	 * packets although the Wi-Fi reports a connection -> connect again */
+	{
+		static uint32_t kicked_at = 0;
+		const char* step = thread_step;
+		uint32_t now_rel = (uint32_t)time_diff_ms(lobby_t0, time_get());
+		if(state == LOBBYC_CONNECTING && step && !strcmp(step, "TCP")
+		   && now_rel - thread_step_ms > 20000u && kicked_at != thread_step_ms) {
+			kicked_at = thread_step_ms;
+			net_ds_reconnect();
+		}
+	}
+#endif
 	uint32_t now = now_ms();
 	if(!accounts_loaded)
 		accounts_load();
@@ -826,8 +858,13 @@ void lobby_client_update(void) {
 	if(!want) {
 		if(!thread_started) {
 			state = LOBBYC_OFF;
+#ifdef PLATFORM_DS
+			snprintf(status, sizeof(status), "%s",
+					 server[0] ? net_ds_status() : "Online play is off");
+#else
 			snprintf(status, sizeof(status),
 					 server[0] ? "Waiting for network ..." : "Online play is off");
+#endif
 		}
 		return;
 	}
@@ -859,6 +896,13 @@ enum lobby_client_state lobby_client_state(void) {
 }
 
 const char* lobby_client_status(void) {
+	const char* step = thread_step;
+	if(state == LOBBYC_CONNECTING && step) {
+		static char with_step[sizeof(status) + 16];
+		snprintf(with_step, sizeof(with_step), "Connecting to the lobby (%s) ...",
+				 step);
+		return with_step;
+	}
 	return status;
 }
 
