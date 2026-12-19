@@ -1,0 +1,190 @@
+/*
+	Copyright (c) 2026 lberwa
+
+	This file is part of CavEX.
+
+	CavEX is free software: you can redistribute it and/or modify
+	it under the terms of the GNU General Public License as published by
+	the Free Software Foundation, either version 3 of the License, or
+	(at your option) any later version.
+
+	CavEX is distributed in the hope that it will be useful,
+	but WITHOUT ANY WARRANTY; without even the implied warranty of
+	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+	GNU General Public License for more details.
+
+	You should have received a copy of the GNU General Public License
+	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#define SKIN_MKDIR(path) _mkdir(path)
+#else
+#define SKIN_MKDIR(path) mkdir(path, 0755)
+#endif
+
+#include "../lodepng/lodepng.h"
+#include "../parson/parson.h"
+#include "skin.h"
+
+static char skin_dir[256] = "saves/skins";
+
+void skin_set_dir(const char* dir) {
+	snprintf(skin_dir, sizeof(skin_dir), "%s", dir ? dir : "");
+}
+
+uint8_t* skin_decode(const uint8_t* png, size_t len) {
+	if(!png || len == 0 || len > SKIN_PNG_MAX)
+		return NULL;
+	unsigned char* rgba = NULL;
+	unsigned w, h;
+	if(lodepng_decode32(&rgba, &w, &h, png, len)) {
+		free(rgba);
+		return NULL;
+	}
+	if(w != SKIN_W || h != SKIN_H) {
+		free(rgba);
+		return NULL;
+	}
+	return rgba;
+}
+
+bool skin_encode(const uint8_t* rgba, uint8_t** png, size_t* len) {
+	unsigned char* out = NULL;
+	size_t n = 0;
+	if(lodepng_encode32(&out, &n, rgba, SKIN_W, SKIN_H) || n > SKIN_PNG_MAX) {
+		free(out);
+		return false;
+	}
+	*png = out;
+	*len = n;
+	return true;
+}
+
+static bool valid_id(const char* id) {
+	if(!id || !*id || strlen(id) > 64)
+		return false;
+	for(const char* c = id; *c; c++) {
+		bool ok = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z')
+			|| (*c >= '0' && *c <= '9') || *c == '_' || *c == '-';
+		if(!ok)
+			return false;
+	}
+	return true;
+}
+
+static bool skin_path(const char* id, const char* ext, char* out,
+					  size_t size) {
+	if(!valid_id(id))
+		return false;
+	int n = snprintf(out, size, "%s/%s.%s", skin_dir, id, ext);
+	return n > 0 && (size_t)n < size;
+}
+
+bool skin_load_png(const char* player_id, uint8_t png[SKIN_PNG_MAX],
+				   size_t* len) {
+	char path[320];
+	if(!skin_path(player_id, "png", path, sizeof(path)))
+		return false;
+	FILE* f = fopen(path, "rb");
+	if(!f)
+		return false;
+	size_t n = fread(png, 1, SKIN_PNG_MAX, f);
+	/* one more byte available: the file is too large */
+	int extra = fgetc(f);
+	fclose(f);
+	if(n == 0 || extra != EOF)
+		return false;
+	*len = n;
+	return true;
+}
+
+/* creates every directory of skin_dir that is missing */
+static void make_dirs(void) {
+	char tmp[256];
+	snprintf(tmp, sizeof(tmp), "%s", skin_dir);
+	for(char* p = tmp + 1; *p; p++) {
+		if(*p == '/') {
+			*p = 0;
+			SKIN_MKDIR(tmp);
+			*p = '/';
+		}
+	}
+	SKIN_MKDIR(tmp);
+}
+
+static bool write_file(const char* path, const void* data, size_t len) {
+	FILE* f = fopen(path, "wb");
+	if(!f)
+		return false;
+	bool ok = fwrite(data, 1, len, f) == len;
+	ok = fclose(f) == 0 && ok;
+	return ok;
+}
+
+bool skin_save(const char* player_id, const uint8_t* rgba,
+			   const struct skin_recipe* r) {
+	char png_path[320], json_path[320];
+	if(!skin_path(player_id, "png", png_path, sizeof(png_path))
+	   || !skin_path(player_id, "json", json_path, sizeof(json_path)))
+		return false;
+
+	uint8_t* png;
+	size_t len;
+	if(!skin_encode(rgba, &png, &len))
+		return false;
+	make_dirs();
+	bool ok = write_file(png_path, png, len);
+	free(png);
+	if(!ok)
+		return false;
+
+	JSON_Value* root = json_value_init_object();
+	JSON_Value* parts = json_value_init_array();
+	JSON_Value* colors = json_value_init_array();
+	for(int c = 0; c < SKIN_CAT_COUNT; c++) {
+		json_array_append_number(json_array(parts), r->part[c]);
+		json_array_append_number(json_array(colors), r->color[c]);
+	}
+	json_object_set_value(json_object(root), "part", parts);
+	json_object_set_value(json_object(root), "color", colors);
+	ok = json_serialize_to_file(root, json_path) == JSONSuccess;
+	json_value_free(root);
+	return ok;
+}
+
+bool skin_load_recipe(const char* player_id, struct skin_recipe* r) {
+	char path[320];
+	if(!skin_path(player_id, "json", path, sizeof(path)))
+		return false;
+	JSON_Value* root = json_parse_file(path);
+	JSON_Array* parts = json_object_get_array(json_object(root), "part");
+	JSON_Array* colors = json_object_get_array(json_object(root), "color");
+	bool ok = parts && colors && json_array_get_count(parts) == SKIN_CAT_COUNT
+		&& json_array_get_count(colors) == SKIN_CAT_COUNT;
+	if(ok) {
+		for(int c = 0; c < SKIN_CAT_COUNT; c++) {
+			double p = json_array_get_number(parts, c);
+			double k = json_array_get_number(colors, c);
+			r->part[c] = (p >= 0 && p < 256) ? (uint8_t)p : 0;
+			r->color[c] = (k >= 0 && k < 256) ? (uint8_t)k : 0;
+		}
+	}
+	json_value_free(root);
+	return ok;
+}
+
+void skin_delete(const char* player_id) {
+	char path[320];
+	if(skin_path(player_id, "png", path, sizeof(path)))
+		remove(path);
+	if(skin_path(player_id, "json", path, sizeof(path)))
+		remove(path);
+}
