@@ -280,4 +280,7 @@ int main(void) {
 	return failures ? 1 : 0;
 }
 
+#else
+/* avoid an empty translation unit in the game build */
+typedef int test_skin_unused;
 #endif /* SKIN_TESTING */

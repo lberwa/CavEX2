@@ -55,7 +55,7 @@ enum { ACT_PART_PREV, ACT_PART_NEXT, ACT_COLOR_PREV, ACT_COLOR_NEXT };
 static struct screen* back_screen;
 static char player_id[65];
 static char title[64];
-static char message[96];
+static char message[300];
 static struct skin_recipe recipe;
 static struct tex_gfx preview;
 static bool preview_ok;

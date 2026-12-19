@@ -117,13 +117,13 @@ int skin_parts_load(const char* dir) {
 }
 
 int skin_parts_count(enum skin_cat c) {
-	if(c < 0 || c >= SKIN_CAT_COUNT)
+	if((unsigned)c >= SKIN_CAT_COUNT)
 		return 1;
 	return part_count[c] > 0 ? part_count[c] : 1;
 }
 
 int skin_palette_count(enum skin_cat c) {
-	if(c < 0 || c >= SKIN_CAT_COUNT)
+	if((unsigned)c >= SKIN_CAT_COUNT)
 		return 0;
 	return cats[c].palette_count;
 }
@@ -136,7 +136,7 @@ bool skin_palette_color(enum skin_cat c, int i, uint8_t rgb[3]) {
 }
 
 const char* skin_cat_name(enum skin_cat c) {
-	if(c < 0 || c >= SKIN_CAT_COUNT)
+	if((unsigned)c >= SKIN_CAT_COUNT)
 		return "";
 	return cats[c].label;
 }
