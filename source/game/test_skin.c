@@ -228,6 +228,15 @@ static void test_compose_deterministic(void) {
 	skin_parts_free();
 }
 
+static void test_palette_color(void) {
+	uint8_t rgb[3];
+	CHECK(skin_palette_color(SKIN_CAT_TOP, 0, rgb), "top colour 0");
+	CHECK(!skin_palette_color(SKIN_CAT_TOP, skin_palette_count(SKIN_CAT_TOP),
+							  rgb),
+		  "colour past the end");
+	CHECK(!skin_palette_color(SKIN_CAT_FACE, 0, rgb), "face has a colour");
+}
+
 static void test_parts_missing(void) {
 	CHECK(skin_parts_load("does_not_exist") == 0, "found parts");
 	struct skin_recipe r;
@@ -261,6 +270,7 @@ int main(void) {
 	test_compose_default();
 	test_compose_deterministic();
 	test_parts_missing();
+	test_palette_color();
 
 	remove(TEST_DIR "/abc.png");
 	remove(TEST_DIR "/abc.json");

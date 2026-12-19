@@ -128,6 +128,13 @@ int skin_palette_count(enum skin_cat c) {
 	return cats[c].palette_count;
 }
 
+bool skin_palette_color(enum skin_cat c, int i, uint8_t rgb[3]) {
+	if(i < 0 || i >= skin_palette_count(c))
+		return false;
+	memcpy(rgb, cats[c].palette[i], 3);
+	return true;
+}
+
 const char* skin_cat_name(enum skin_cat c) {
 	if(c < 0 || c >= SKIN_CAT_COUNT)
 		return "";

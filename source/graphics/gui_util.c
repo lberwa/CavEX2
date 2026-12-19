@@ -605,7 +605,7 @@ void gutil_license(int width, int height) {
 
 /* buttons per screen and size of the D-pad navigation grid; buttons beyond
  * b_size are ignored (never written past the array) */
-#define b_size 32
+#define b_size 48
 #define x_max  3
 #define y_max  12
 #define toggle_width 90

@@ -49,6 +49,9 @@ extern struct screen screen_profiles;
 extern struct screen screen_assign_players;
 extern struct screen screen_new_player;
 extern struct screen screen_manage_players;
+extern struct screen screen_skin_editor;
+void screen_skin_editor_open(const char* player_id, const char* player_name,
+							 struct screen* back);
 /* the players screen; Back returns to `back` */
 void screen_manage_players_open(struct screen* back);
 /* the same, moving every local player into the account at once */

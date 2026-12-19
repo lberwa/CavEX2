@@ -26,6 +26,7 @@
  * glasses have "none" as option 0 (their files start at 1). Parts are only
  * kept in RAM between skin_parts_load and skin_parts_free (~8 KiB each). */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "skin.h"
@@ -39,6 +40,8 @@ void skin_parts_free(void);
 int skin_parts_count(enum skin_cat c);
 /* colours of a category, 0 = the category is not coloured */
 int skin_palette_count(enum skin_cat c);
+/* colour i of a category's palette; false if there is none */
+bool skin_palette_color(enum skin_cat c, int i, uint8_t rgb[3]);
 /* UI label */
 const char* skin_cat_name(enum skin_cat c);
 
