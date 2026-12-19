@@ -49,7 +49,6 @@ static const rgb_t pal_cloth[SKIN_PALETTE_SIZE] = {
 };
 
 struct cat_info {
-	const char* file;  /* file name prefix */
 	const char* label; /* UI label */
 	bool has_none;	   /* option 0 = nothing */
 	const rgb_t* palette;
@@ -58,15 +57,15 @@ struct cat_info {
 
 #define PAL(p) p, (int)(sizeof(p) / sizeof(p[0]))
 static const struct cat_info cats[SKIN_CAT_COUNT] = {
-	[SKIN_CAT_SKIN] = {"skin", "Skin tone", false, PAL(pal_skin)},
-	[SKIN_CAT_FACE] = {"face", "Face", false, NULL, 0},
-	[SKIN_CAT_EYES] = {"eyes", "Eyes", false, PAL(pal_eyes)},
-	[SKIN_CAT_HAIR] = {"hair", "Hair", true, PAL(pal_hair)},
-	[SKIN_CAT_TOP] = {"top", "Top", false, PAL(pal_cloth)},
-	[SKIN_CAT_TROUSERS] = {"trousers", "Trousers", false, PAL(pal_cloth)},
-	[SKIN_CAT_SHOES] = {"shoes", "Shoes", false, PAL(pal_cloth)},
-	[SKIN_CAT_BEARD] = {"beard", "Beard", true, PAL(pal_hair)},
-	[SKIN_CAT_GLASSES] = {"glasses", "Glasses", true, NULL, 0},
+	[SKIN_CAT_SKIN] = {"Skin tone", false, PAL(pal_skin)},
+	[SKIN_CAT_FACE] = {"Face", false, NULL, 0},
+	[SKIN_CAT_EYES] = {"Eyes", false, PAL(pal_eyes)},
+	[SKIN_CAT_HAIR] = {"Hair", true, PAL(pal_hair)},
+	[SKIN_CAT_TOP] = {"Top", false, PAL(pal_cloth)},
+	[SKIN_CAT_TROUSERS] = {"Trousers", false, PAL(pal_cloth)},
+	[SKIN_CAT_SHOES] = {"Shoes", false, PAL(pal_cloth)},
+	[SKIN_CAT_BEARD] = {"Beard", true, PAL(pal_hair)},
+	[SKIN_CAT_GLASSES] = {"Glasses", true, NULL, 0},
 };
 
 /* compose order: later parts lie over earlier ones */
@@ -76,42 +75,53 @@ static const enum skin_cat order[SKIN_CAT_COUNT] = {
 	SKIN_CAT_HAIR,	SKIN_CAT_BEARD, SKIN_CAT_GLASSES,
 };
 
-/* parts[c][k]: option k of category c (NULL for "none") */
-static uint8_t* parts[SKIN_CAT_COUNT][SKIN_PARTS_MAX];
+/* the decoded template file; parts[c][k] points into it: option k of
+ * category c (NULL for "none") */
+static uint8_t* atlas;
+static const uint8_t* parts[SKIN_CAT_COUNT][SKIN_PARTS_MAX];
 static int part_count[SKIN_CAT_COUNT];
 
 void skin_parts_free(void) {
-	for(int c = 0; c < SKIN_CAT_COUNT; c++) {
-		for(int k = 0; k < SKIN_PARTS_MAX; k++) {
-			free(parts[c][k]);
-			parts[c][k] = NULL;
-		}
-		part_count[c] = 0;
-	}
+	free(atlas);
+	atlas = NULL;
+	memset(parts, 0, sizeof(parts));
+	memset(part_count, 0, sizeof(part_count));
 }
 
-int skin_parts_load(const char* dir) {
+static bool slot_empty(const uint8_t* slot) {
+	for(int k = 0; k < SKIN_PIXELS; k++)
+		if(slot[k * 4 + 3])
+			return false;
+	return true;
+}
+
+int skin_parts_load(const char* file) {
 	skin_parts_free();
-	int found = 0;
-	for(int c = 0; c < SKIN_CAT_COUNT; c++) {
+	unsigned char* img = NULL;
+	unsigned w, h;
+	if(lodepng_decode32_file(&img, &w, &h, file) || w != SKIN_W
+	   || h % SKIN_H) {
+		free(img);
+		return 0;
+	}
+	atlas = img;
+	/* the categories one after the other, each ended by an empty slot */
+	int slots = (int)(h / SKIN_H), slot = 0, found = 0;
+	for(int c = 0; c < SKIN_CAT_COUNT && slot < slots; c++) {
 		int k = cats[c].has_none ? 1 : 0;
-		for(; k < SKIN_PARTS_MAX; k++) {
-			char path[320];
-			snprintf(path, sizeof(path), "%s/%s_%d.png", dir, cats[c].file, k);
-			unsigned char* img = NULL;
-			unsigned w, h;
-			if(lodepng_decode32_file(&img, &w, &h, path)) {
-				free(img);
+		for(; slot < slots && k < SKIN_PARTS_MAX; slot++, k++) {
+			const uint8_t* p = atlas + (size_t)slot * SKIN_PIXELS * 4;
+			if(slot_empty(p))
 				break;
-			}
-			if(w != SKIN_W || h != SKIN_H) {
-				free(img);
-				break;
-			}
-			parts[c][k] = img;
+			parts[c][k] = p;
 			found++;
 		}
 		part_count[c] = k;
+		/* more parts than SKIN_PARTS_MAX are skipped */
+		while(slot < slots
+			  && !slot_empty(atlas + (size_t)slot * SKIN_PIXELS * 4))
+			slot++;
+		slot++; /* the separator */
 	}
 	return found;
 }

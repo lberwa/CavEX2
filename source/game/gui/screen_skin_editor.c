@@ -106,12 +106,12 @@ void screen_skin_editor_open(const char* id, const char* name,
 	snprintf(title, sizeof(title), "Skin: %s", name);
 	message[0] = 0;
 
-	char dir[256];
-	snprintf(dir, sizeof(dir), "%s/skin_parts",
+	char file[256];
+	snprintf(file, sizeof(file), "%s/skin_parts.png",
 			 config_read_string(&gstate.config_user, "paths.texturepack",
 								"assets"));
-	if(skin_parts_load(dir) == 0)
-		snprintf(message, sizeof(message), "No templates found in %s", dir);
+	if(skin_parts_load(file) == 0)
+		snprintf(message, sizeof(message), "No templates found in %s", file);
 	if(!skin_load_recipe(player_id, &recipe))
 		skin_recipe_default(&recipe);
 	yaw = 30.0F;

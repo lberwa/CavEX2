@@ -3,7 +3,7 @@
 #
 # This file is part of CavEX. CavEX is free software under the GNU General
 # Public License version 3 or later; see the LICENSE file.
-"""Generates the template parts of the skin builder (assets/skin_parts).
+"""Generates the template parts of the skin builder (assets/skin_parts.png).
 
 Every part is a 64x32 RGBA image in the classic skin layout (the layout of
 assets/mob/char.png). Pure grey pixels (R == G == B) of a colourable
@@ -11,11 +11,15 @@ category are tinted with the chosen palette colour by the game, so grey
 values only give the shading. Pixels that must keep their colour (eye
 whites, soles, ...) are written slightly off-grey.
 
-Usage: python3 gen_skin_parts.py <output dir>
+All parts are stacked in one 64 pixel wide file, one category after the
+other in the order of enum skin_cat (skin, face, eyes, hair, top, trousers,
+shoes, beard, glasses); a fully transparent 64x32 slot ends each category.
+"None" (hair, beard, glasses) is not stored.
+
+Usage: python3 gen_skin_parts.py <output file>
 All art is original and drawn here pixel by pixel.
 """
 
-import os
 import sys
 
 from PIL import Image
@@ -434,16 +438,21 @@ def main():
         print(__doc__)
         return 1
     out = sys.argv[1]
-    os.makedirs(out, exist_ok=True)
-    # categories with "none" as index 0 start their files at 1
-    sets = [("skin", skin_base(), 0), ("face", faces(), 0),
-            ("eyes", eyes(), 0), ("hair", hairs(), 1), ("top", tops(), 0),
-            ("trousers", trousers(), 0), ("shoes", shoes(), 0),
-            ("beard", beards(), 1), ("glasses", glasses(), 1)]
-    for name, parts, first in sets:
-        for n, p in enumerate(parts):
-            p.save(os.path.join(out, "%s_%d.png" % (name, n + first)))
+    # the order of enum skin_cat in source/game/skin.h
+    sets = [("skin", skin_base()), ("face", faces()), ("eyes", eyes()),
+            ("hair", hairs()), ("top", tops()), ("trousers", trousers()),
+            ("shoes", shoes()), ("beard", beards()), ("glasses", glasses())]
+    slots = []
+    for name, parts in sets:
+        slots += [p.img for p in parts]
+        slots.append(None)  # end of the category
         print("%s: %d" % (name, len(parts)))
+    slots.pop()  # nothing follows the last category
+    atlas = Image.new("RGBA", (W, H * len(slots)), (0, 0, 0, 0))
+    for i, img in enumerate(slots):
+        if img:
+            atlas.paste(img, (0, H * i))
+    atlas.save(out, optimize=True)
     return 0
 
 

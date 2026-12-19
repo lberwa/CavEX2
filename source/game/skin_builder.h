@@ -20,11 +20,13 @@
 #ifndef SKIN_BUILDER_H
 #define SKIN_BUILDER_H
 
-/* The skin builder's templates: part images <dir>/<category>_<n>.png (64x32,
- * skin layout) are laid over each other; grey pixels of colourable
- * categories are tinted with the chosen palette colour. Hair, beard and
- * glasses have "none" as option 0 (their files start at 1). Parts are only
- * kept in RAM between skin_parts_load and skin_parts_free (~8 KiB each). */
+/* The skin builder's templates: part images (64x32, skin layout) are laid
+ * over each other; grey pixels of colourable categories are tinted with the
+ * chosen palette colour. Hair, beard and glasses have "none" as option 0.
+ * All parts are in one file, 64 pixels wide: the categories in enum order,
+ * one part below the other, each category ended by a fully transparent
+ * 64x32 slot ("none" is not stored). The decoded file is only kept in RAM
+ * between skin_parts_load and skin_parts_free (8 KiB per slot). */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -33,8 +35,8 @@
 
 #define SKIN_PALETTE_SIZE 12
 
-/* returns the number of part images found */
-int skin_parts_load(const char* dir);
+/* returns the number of parts found (0: no or a bad file) */
+int skin_parts_load(const char* file);
 void skin_parts_free(void);
 /* options of a category (>= 1, includes "none" where allowed) */
 int skin_parts_count(enum skin_cat c);

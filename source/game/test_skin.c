@@ -207,13 +207,20 @@ static bool in_body(int x, int y) {
 	return x < 56;
 }
 
-#define PARTS_DIR "../assets/skin_parts"
+#define PARTS_DIR "../assets/skin_parts.png"
 
 static void test_parts_load(void) {
-	CHECK(skin_parts_load(PARTS_DIR) > 0, "no parts found");
-	CHECK(skin_parts_count(SKIN_CAT_HAIR) >= 2, "hair count %d",
-		  skin_parts_count(SKIN_CAT_HAIR));
-	CHECK(skin_parts_count(SKIN_CAT_TOP) >= 2, "top count");
+	/* all templates in one file */
+	int n = skin_parts_load(PARTS_DIR);
+	CHECK(n == 31, "%d parts found", n);
+	static const int expect[SKIN_CAT_COUNT] = {
+		[SKIN_CAT_SKIN] = 1, [SKIN_CAT_FACE] = 4,	  [SKIN_CAT_EYES] = 3,
+		[SKIN_CAT_HAIR] = 7, [SKIN_CAT_TOP] = 5,	  [SKIN_CAT_TROUSERS] = 4,
+		[SKIN_CAT_SHOES] = 3, [SKIN_CAT_BEARD] = 4, [SKIN_CAT_GLASSES] = 3,
+	};
+	for(int c = 0; c < SKIN_CAT_COUNT; c++)
+		CHECK(skin_parts_count(c) == expect[c], "category %d: %d options", c,
+			  skin_parts_count(c));
 	CHECK(skin_palette_count(SKIN_CAT_TOP) > 0, "top has no palette");
 	CHECK(skin_palette_count(SKIN_CAT_FACE) == 0, "face has a palette");
 	CHECK(skin_cat_name(SKIN_CAT_HAIR) && *skin_cat_name(SKIN_CAT_HAIR),
@@ -274,6 +281,54 @@ static void test_palette_color(void) {
 	CHECK(!skin_palette_color(SKIN_CAT_FACE, 0, rgb), "face has a colour");
 }
 
+#define ATLAS_FILE "test_skin_tmp/atlas.png"
+#define SLOT (SKIN_W * SKIN_H * 4)
+
+/* an atlas: skin (1 part), empty separator, face (2 parts), then it ends */
+static void write_small_atlas(int width) {
+	static uint8_t img[SLOT * 4];
+	memset(img, 0, sizeof(img));
+	for(int k = 0; k < SKIN_W * SKIN_H; k++) {
+		img[k * 4 + 0] = 200; /* skin: red everywhere */
+		img[k * 4 + 3] = 255;
+	}
+	/* face 0: one green pixel, face 1: one blue pixel (head front) */
+	uint8_t* f0 = img + 2 * SLOT + (9 + 10 * SKIN_W) * 4;
+	f0[1] = 255;
+	f0[3] = 255;
+	uint8_t* f1 = img + 3 * SLOT + (9 + 10 * SKIN_W) * 4;
+	f1[2] = 255;
+	f1[3] = 255;
+	lodepng_encode32_file(ATLAS_FILE, img, width, SKIN_H * 4);
+}
+
+static void test_atlas_layout(void) {
+	write_small_atlas(SKIN_W);
+	int n = skin_parts_load(ATLAS_FILE);
+	CHECK(n == 3, "%d parts in the small atlas", n);
+	CHECK(skin_parts_count(SKIN_CAT_SKIN) == 1, "skin count");
+	CHECK(skin_parts_count(SKIN_CAT_FACE) == 2, "face count %d",
+		  skin_parts_count(SKIN_CAT_FACE));
+	CHECK(skin_parts_count(SKIN_CAT_EYES) == 1, "missing eyes not a fallback");
+	CHECK(skin_parts_count(SKIN_CAT_HAIR) == 1, "missing hair not 'none'");
+
+	struct skin_recipe r;
+	memset(&r, 0, sizeof(r));
+	r.part[SKIN_CAT_FACE] = 1;
+	static uint8_t rgba[SLOT];
+	skin_compose(&r, rgba);
+	const uint8_t* p = rgba + (9 + 10 * SKIN_W) * 4;
+	CHECK(p[2] == 255 && p[1] == 0, "face 1 not composed: %d %d %d", p[0],
+		  p[1], p[2]);
+	skin_parts_free();
+
+	/* not 64 pixels wide: no templates */
+	write_small_atlas(SKIN_W * 2);
+	CHECK(skin_parts_load(ATLAS_FILE) == 0, "wrong width accepted");
+	skin_parts_free();
+	remove(ATLAS_FILE);
+}
+
 static void test_parts_missing(void) {
 	CHECK(skin_parts_load("does_not_exist") == 0, "found parts");
 	struct skin_recipe r;
@@ -308,6 +363,7 @@ int main(void) {
 	test_compose_default();
 	test_compose_deterministic();
 	test_parts_missing();
+	test_atlas_layout();
 	test_palette_color();
 
 	remove(TEST_DIR "/abc.png");
