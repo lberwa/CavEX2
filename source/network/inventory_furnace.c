@@ -20,6 +20,7 @@
 #include "../item/recipe.h"
 #include "../item/window_container.h"
 #include "client_interface.h"
+#include "server_out.h"
 #include "inventory_logic.h"
 #include "server_local.h"
 
@@ -89,12 +90,8 @@ void furnace_send_updates(struct server_local* s, w_coord_t x, w_coord_t y,
 	if(!furnace)
 		return;
 
-	for(uint8_t pid = 0; pid < MAX_SERVER_PLAYERS; pid++) {
-		struct server_player* player = &s->players
-#ifdef SPLITSCREEN
-		[pid]
-#endif
-		;
+	for(uint8_t pid = 0; pid < s->players_cap; pid++) {
+		struct server_player* player = s->players[pid];
 		struct inventory* inv = player->active_inventory;
 		if(!inv || inv == &player->inventory || inv->logic != &inventory_logic_furnace)
 			continue;
@@ -105,7 +102,7 @@ void furnace_send_updates(struct server_local* s, w_coord_t x, w_coord_t y,
 		if(send_slots) {
 			for(size_t slot = 0; slot < FURNACE_SIZE_STORAGE; slot++) {
 				inv->items[slot] = furnace->items[slot];
-				clin_rpc_send(&(struct client_rpc) {
+				svout_rpc_send(&(struct client_rpc) {
 					CRPC_PLAYER_ID(pid)
 					.type = CRPC_INVENTORY_SLOT,
 					.payload.inventory_slot.window = WINDOWC_FURNACE,
@@ -116,7 +113,7 @@ void furnace_send_updates(struct server_local* s, w_coord_t x, w_coord_t y,
 		}
 
 		if(send_state) {
-			clin_rpc_send(&(struct client_rpc) {
+			svout_rpc_send(&(struct client_rpc) {
 				CRPC_PLAYER_ID(pid)
 				.type = CRPC_FURNACE_STATE,
 				.payload.furnace_state.window = WINDOWC_FURNACE,
@@ -206,11 +203,7 @@ static void inv_post_action(struct inventory* inv, size_t slot, bool right,
 static void inv_on_close(struct inventory* inv) {
 	struct server_local* s = inv->user;
 	uint8_t pid = s->active_player_id;
-	struct server_player* player = &s->players
-#ifdef SPLITSCREEN
-	[pid]
-#endif
-	;
+	struct server_player* player = s->players[pid];
 	struct furnace_data* furnace
 		= furnace_data_get(s, inv->x, inv->y, inv->z, true);
 
@@ -255,11 +248,7 @@ static bool inv_on_collect(struct inventory* inv, struct item_data* item) {
 static void inv_on_create(struct inventory* inv) {
 	struct server_local* s = inv->user;
 	uint8_t pid = s->active_player_id;
-	struct server_player* player = &s->players
-#ifdef SPLITSCREEN
-	[pid]
-#endif
-	;
+	struct server_player* player = s->players[pid];
 	struct furnace_data* furnace
 		= furnace_data_get(s, inv->x, inv->y, inv->z, true);
 
@@ -289,7 +278,7 @@ static void inv_on_create(struct inventory* inv) {
 	set_inv_slot_clear(changes);
 
 	if(furnace) {
-		clin_rpc_send(&(struct client_rpc) {
+		svout_rpc_send(&(struct client_rpc) {
 			CRPC_PLAYER_ID(pid)
 			.type = CRPC_FURNACE_STATE,
 			.payload.furnace_state.window = WINDOWC_FURNACE,
@@ -304,11 +293,7 @@ static void inv_on_create(struct inventory* inv) {
 static bool inv_on_destroy(struct inventory* inv) {
 	struct server_local* s = inv->user;
 	uint8_t pid = s->active_player_id;
-	struct server_player* player = &s->players
-#ifdef SPLITSCREEN
-	[pid]
-#endif
-	;
+	struct server_player* player = s->players[pid];
 
 	set_inv_slot_t changes;
 	set_inv_slot_init(changes);

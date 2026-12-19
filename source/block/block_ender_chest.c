@@ -5,6 +5,7 @@
 #include <math.h>
 
 #include "../network/client_interface.h"
+#include "../network/server_out.h"
 #include "../network/inventory_logic.h"
 #include "../network/server_local.h"
 #include "blocks.h"
@@ -32,13 +33,8 @@ getSideMask(struct block_info* this, enum side side, struct block_info* it) {
 
 static uint8_t ender_chest_place_dir(struct server_local* s,
 									 struct block_info* where) {
-#ifdef SPLITSCREEN
-	double dx = s->players[s->active_player_id].x - (where->x + 0.5);
-	double dz = s->players[s->active_player_id].z - (where->z + 0.5);
-#else
-	double dx = s->players.x - (where->x + 0.5);
-	double dz = s->players.z - (where->z + 0.5);
-#endif
+	double dx = s->players[s->active_player_id]->x - (where->x + 0.5);
+	double dz = s->players[s->active_player_id]->z - (where->z + 0.5);
 
 	if(fabs(dx) > fabs(dz))
 		return dx >= 0.0 ? 1 : 3;
@@ -69,11 +65,7 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 						 struct block_info* where, struct block_info* on,
 						 enum side on_side) {
 	const uint8_t pid = s->active_player_id;
-	struct server_player* player = &s->players
-#ifdef SPLITSCREEN
-	[pid]
-#endif
-	;
+	struct server_player* player = s->players[pid];
 	struct inventory* inv;
 
 	(void)it;
@@ -83,7 +75,7 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 	if(player->active_inventory != &player->inventory)
 		return;
 
-	clin_rpc_send(&(struct client_rpc) {
+	svout_rpc_send(&(struct client_rpc) {
 		CRPC_PLAYER_ID(pid)
 		.type = CRPC_OPEN_WINDOW,
 		.payload.window_open.window = WINDOWC_CHEST,
@@ -113,17 +105,10 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 
 	blk_info.block = &blk;
 	if(entity_local_player_block_collide(
-#ifdef SPLITSCREEN
-		   (vec3) {s->players[s->active_player_id].x,
-				   s->players[s->active_player_id].y,
-				   s->players[s->active_player_id].z},
+		   (vec3) {s->players[s->active_player_id]->x,
+				   s->players[s->active_player_id]->y,
+				   s->players[s->active_player_id]->z},
 		   &blk_info))
-#else
-		   (vec3) {s->players.x,
-				   s->players.y,
-				   s->players.z},
-		   &blk_info))
-#endif
 		return false;
 
 	server_world_set_block(s, where->x, where->y, where->z, blk);

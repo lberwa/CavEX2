@@ -42,6 +42,35 @@ extern struct screen screen_load_world;
 extern struct screen screen_generate_world;
 
 extern struct screen screen_select_world;
+extern struct screen screen_network_worlds;
+extern struct screen screen_friends;
+extern struct screen screen_accounts;
+extern struct screen screen_profiles;
+extern struct screen screen_assign_players;
+extern struct screen screen_new_player;
+extern struct screen screen_manage_players;
+/* the players screen; Back returns to `back` */
+void screen_manage_players_open(struct screen* back);
+/* the same, moving every local player into the account at once */
+void screen_manage_players_sync_all(struct screen* back,
+									const char* account_id);
+/* make a new player (keyboard, then account or local), operated with the
+ * controller of `player`; afterwards back to `back` and done(id),
+ * done(NULL) if cancelled */
+void screen_new_player_open(int player, struct screen* back,
+							void (*done)(const char* id));
+/* a release world has old player data: ask who it belongs to, then call
+ * on_done(true), or on_done(false) on cancel */
+void screen_assign_players_open(const char* world_dir, const char* title,
+								void (*on_done)(bool ok));
+/* Create a new world folder + level.dat under paths.worlds (folder name
+ * derived from name, made unique). seed_str: number, text or "" (random).
+ * out_path receives the world folder. Shared by the menu and --server. */
+bool world_new_on_disk(const char* name, const char* seed_str,
+					   char* out_path, size_t out_len);
+
+/* status line shown on the next visit of the LAN world list */
+void screen_network_worlds_message(const char* msg);
 extern struct screen screen_new_world;
 #ifdef CAVEX_DS_AUTOTEST
 void screen_new_world_autotest(void);
@@ -72,6 +101,10 @@ void screen_keyboard_open(char* target, size_t max_len, const char* title,
 						  struct screen* on_done);
 void screen_keyboard_open_player(int player, char* target, size_t max_len,
 								 const char* title, struct screen* on_done);
+/* the same from a menu, typed with the controller of input_player */
+void screen_keyboard_open_menu_for(int input_player, char* target,
+								   size_t max_len, const char* title,
+								   struct screen* on_done);
 
 void screen_set(struct screen* s);
 void menu_screen_set(struct screen* s);

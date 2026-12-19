@@ -20,6 +20,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
 #ifdef _WIN32
 #include <direct.h>
 #define CAVEX_MKDIR(path, mode) _mkdir(path)
@@ -31,6 +32,7 @@
 #include "config.h"
 #include "config_frozen.h"
 #include "game/game_state.h"
+#include "network/lobby_proto.h"
 #include "network/server_local.h" /* MAX_VIEW_DISTANCE */
 
 /* Legt alle Verzeichnisebenen von path an (wie "mkdir -p"); path ist eine
@@ -200,6 +202,8 @@ void settings_init() {
 	gstate.settings.dig_volume  = 0.3f;
 	gstate.settings.bg_music_enabled = true;
 	gstate.settings.creative_all_items = false;
+	snprintf(gstate.settings.lobby_server, sizeof(gstate.settings.lobby_server),
+			 "%s:%d", LOBBY_DEFAULT_HOST, LOBBY_DEFAULT_PORT);
 	gstate.settings.sneaking_held = true;
 
 	if(gstate.config_user.root) {
@@ -230,6 +234,23 @@ void settings_init() {
 			gstate.settings.bg_music_enabled = json_object_dotget_boolean(root, "settings.bg_music_enabled");
 		if(json_object_dothas_value_of_type(root, "settings.creative_all_items", JSONBoolean))
 			gstate.settings.creative_all_items = json_object_dotget_boolean(root, "settings.creative_all_items");
+		if(json_object_dothas_value_of_type(root, "settings.lobby_server", JSONString))
+			snprintf(gstate.settings.lobby_server,
+					 sizeof(gstate.settings.lobby_server), "%s",
+					 json_object_dotget_string(root, "settings.lobby_server"));
+		for(int i = 0; i < 4; i++) {
+			char key[48];
+			snprintf(key, sizeof(key), "settings.profile_%d_id", i);
+			const char* id = json_object_dotget_string(root, key);
+			snprintf(key, sizeof(key), "settings.profile_%d_name", i);
+			const char* name = json_object_dotget_string(root, key);
+			if(id && name) {
+				snprintf(gstate.settings.profile_id[i],
+						 sizeof(gstate.settings.profile_id[i]), "%s", id);
+				snprintf(gstate.settings.profile_name[i],
+						 sizeof(gstate.settings.profile_name[i]), "%s", name);
+			}
+		}
 	}
 }
 
@@ -251,5 +272,13 @@ void config_save_settings(struct config* c) {
 	json_object_dotset_number(root, "settings.dig_volume", gstate.settings.dig_volume);
 	json_object_dotset_boolean(root, "settings.bg_music_enabled", gstate.settings.bg_music_enabled);
 	json_object_dotset_boolean(root, "settings.creative_all_items", gstate.settings.creative_all_items);
+	json_object_dotset_string(root, "settings.lobby_server", gstate.settings.lobby_server);
+	for(int i = 0; i < 4; i++) {
+		char key[48];
+		snprintf(key, sizeof(key), "settings.profile_%d_id", i);
+		json_object_dotset_string(root, key, gstate.settings.profile_id[i]);
+		snprintf(key, sizeof(key), "settings.profile_%d_name", i);
+		json_object_dotset_string(root, key, gstate.settings.profile_name[i]);
+	}
 	json_serialize_to_file_pretty(c->root, c->filename);
 }

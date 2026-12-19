@@ -207,35 +207,18 @@ static void toggleDoor(struct server_local* s,
             .neighbours = NULL
         };
         if (entity_local_player_block_collide(
-#ifdef SPLITSCREEN
-			(vec3){s->players[pid].x, s->players[pid].y, s->players[pid].z}, &di))
-#else
-			(vec3){s->players.x, s->players.y, s->players.z}, &di))
-#endif
+			(vec3){s->players[pid]->x, s->players[pid]->y, s->players[pid]->z}, &di))
         {
-#ifdef SPLITSCREEN
-			double dx = s->players[pid].x - (x + 0.5);
-			double dz = s->players[pid].z - (z + 0.5);
-#else
-			double dx = s->players.x - (x + 0.5);
-			double dz = s->players.z - (z + 0.5);
-#endif
+			double dx = s->players[pid]->x - (x + 0.5);
+			double dz = s->players[pid]->z - (z + 0.5);
             if (fabs(dx) > fabs(dz)) {
                 // push out along X
                 double push = (dx > 0.0) ? +0.6 : -0.6;
-				s->players
-#ifdef SPLITSCREEN
-				[pid]
-#endif
-				.x = x + 0.5 + push;
+				s->players[pid]->x = x + 0.5 + push;
             } else {
                 // push out along Z
                 double push = (dz > 0.0) ? +0.6 : -0.6;
-				s->players
-#ifdef SPLITSCREEN
-				[pid]
-#endif
-				.z = z + 0.5 + push;
+				s->players[pid]->z = z + 0.5 + push;
             }
         }
     }

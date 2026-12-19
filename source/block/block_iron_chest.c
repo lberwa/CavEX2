@@ -20,6 +20,7 @@
 #include <math.h>
 
 #include "../network/client_interface.h"
+#include "../network/server_out.h"
 #include "../network/inventory_logic.h"
 #include "../network/server_local.h"
 #include "blocks.h"
@@ -63,12 +64,8 @@ static uint16_t getTextureIndex(struct block_info* this, enum side side) {
 static void onRightClick(struct server_local* s, struct item_data* it,
 						 struct block_info* where, struct block_info* on,
 						 enum side on_side) {
-#ifdef SPLITSCREEN
 	const uint8_t pid = s->active_player_id;
-	if(s->players[pid].active_inventory == &s->players[pid].inventory)
-#else
-	if(s->players.active_inventory == &s->players.inventory)
-#endif
+	if(s->players[pid]->active_inventory == &s->players[pid]->inventory)
 	{
 		clin_rpc_send(&(struct client_rpc) {
 			CRPC_PLAYER_ID(pid)
@@ -80,25 +77,16 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 
 		struct inventory* inv = malloc(sizeof(struct inventory));
 		inventory_create(inv, &inventory_logic_iron_chest, s, IRON_CHEST_SIZE, on->x, on->y, on->z);
-		s->players
-#ifdef SPLITSCREEN
-		[pid]
-#endif
-		.active_inventory = inv;
+		s->players[pid]->active_inventory = inv;
 	}
 }
 
 static bool onItemPlace(struct server_local* s, struct item_data* it,
 						struct block_info* where, struct block_info* on,
 						enum side on_side) {
-#ifdef SPLITSCREEN
 	const uint8_t pid = s->active_player_id;
-	const double dx = s->players[pid].x - (where->x + 0.5);
-	const double dz = s->players[pid].z - (where->z + 0.5);
-#else
-	const double dx = s->players.x - (where->x + 0.5);
-	const double dz = s->players.z - (where->z + 0.5);
-#endif
+	const double dx = s->players[pid]->x - (where->x + 0.5);
+	const double dz = s->players[pid]->z - (where->z + 0.5);
 	uint8_t metadata;
 
 	if(fabs(dx) > fabs(dz)) {
@@ -118,11 +106,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	blk_info.block = &blk;
 
 	if(entity_local_player_block_collide(
-#ifdef SPLITSCREEN
-		   (vec3) {s->players[pid].x, s->players[pid].y, s->players[pid].z},
-#else
-		   (vec3) {s->players.x, s->players.y, s->players.z},
-#endif
+		   (vec3) {s->players[pid]->x, s->players[pid]->y, s->players[pid]->z},
 		   &blk_info))
 		return false;
 

@@ -32,7 +32,6 @@ enum client_rpc_type {
 	CRPC_CHUNK,
 	CRPC_UNLOAD_CHUNK,
 	CRPC_INVENTORY_SLOT,
-	CRPC_SET_SNEAK,
 	CRPC_PLAYER_POS,
 	CRPC_TIME_SET,
 	CRPC_WORLD_RESET,
@@ -58,20 +57,43 @@ enum client_rpc_type {
 	CRPC_PORTAL_LOADING, /* Ladescreen für diesen Spieler zeigen (Portal-Wechsel) */
 	CRPC_PLAYER_ANIMATION,
 	CRPC_PLAYER_KNOCKBACK, /* add an impulse to the local player (explosions) */
+	CRPC_PLAY_SOUND,  /* the server never plays sounds itself */
+	CRPC_ENTITY_HURT, /* start the red hit flash on a client entity */
+	CRPC_PORTAL_TICKS, /* ticks the player has been standing in a portal */
+	CRPC_ENTITY_DEATH, /* start the death animation on a client entity */
+	CRPC_PARTICLES,    /* particle effect at a position (server never spawns) */
+	CRPC_SPAWN_PLAYER, /* another player became visible (or changed dimension) */
+	CRPC_PLAYER_MOVE,  /* position/look of another player */
+	CRPC_PLAYER_EQUIP, /* held item and armor of another player */
+	CRPC_VEHICLE_STATE, /* boat/minecart driven by another player */
 	CRPC_PLAYER_SET_OXYGEN, /* server-side air supply for the bubble HUD */
 };
 
-#ifdef SPLITSCREEN
+/* entity ids of players (other players are shown as remote-player entities);
+ * outside the range the server uses for normal entities */
+#define PLAYER_ENTITY_ID(slot) (0xFF000000u | (uint32_t)(slot))
+
+enum particle_event_kind {
+	PARTICLE_EVENT_SMOKE,
+	PARTICLE_EVENT_EXPLOSION_SMOKE,
+	PARTICLE_EVENT_EXPLOSION_FLASH,
+};
+
+/* What CRPC_PLAY_SOUND plays. For SOUND_EVENT_PCM the id is an enum
+ * pcm_sound, for the block kinds it is an enum block_type (the client picks
+ * the material-dependent random variant). */
+enum sound_event_kind {
+	SOUND_EVENT_PCM,
+	SOUND_EVENT_BLOCK_DIG,
+	SOUND_EVENT_BLOCK_PLACE,
+	SOUND_EVENT_BLOCK_STEP,
+};
+
 #define CRPC_PLAYER_ID(pid) .player_id = (uint8_t)(pid),
-#else
-#define CRPC_PLAYER_ID(pid)
-#endif
 
 struct client_rpc {
 	enum client_rpc_type type;
-#ifdef SPLITSCREEN
 	uint8_t player_id;
-#endif
 	union {
 		struct {
 			w_coord_t x, y, z;
@@ -197,12 +219,62 @@ struct client_rpc {
 		struct {
 			vec3 vel; /* blocks per tick, added to the player's velocity */
 		} player_knockback;
+		struct {
+			uint8_t kind; /* enum sound_event_kind */
+			uint16_t id;
+			bool positional; /* false: plays for the addressed player only */
+			vec3 pos;
+			float volume;
+		} play_sound;
+		struct {
+			uint32_t entity_id;
+		} entity_hurt;
+		struct {
+			int16_t ticks;
+		} portal_ticks;
+		struct {
+			uint32_t entity_id;
+		} entity_death;
+		struct {
+			uint8_t kind; /* enum particle_event_kind */
+			vec3 pos;
+			float intensity;
+			enum world_dim dimension;
+		} particles;
+		struct {
+			uint32_t entity_id;
+			uint16_t slot; /* server player slot */
+			char name[17];
+			vec3 pos;      /* eye position */
+			float yaw, pitch; /* as in SRPC_PLAYER_POS (degrees) */
+			enum world_dim dimension;
+		} spawn_player;
+		struct {
+			uint32_t entity_id;
+			vec3 pos;
+			float yaw, pitch;
+		} player_move;
+		struct {
+			uint32_t entity_id;
+			struct item_data held;
+			struct item_data armor[4];
+		} player_equip;
+		struct {
+			uint32_t entity_id;
+			vec3 pos;
+			float yaw;
+			bool ridden;
+			uint16_t rider_slot; /* server slot of the rider */
+			vec3 rider_off;      /* rider eye position - vehicle position */
+		} vehicle_state;
 	} payload;
 };
 
 void clin_init(void);
 void clin_update(void);
 void clin_rpc_send(struct client_rpc* call);
+/* resend the client settings on the next clin_update (new server) */
+void clin_settings_invalidate(void);
 bool clin_rpc_try_send(struct client_rpc* call);
 
 /* Chunk-Transfer-Puffer-Pool (siehe client_interface.c). Der Server nimmt einen

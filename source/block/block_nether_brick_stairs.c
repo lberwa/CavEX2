@@ -121,14 +121,9 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	(void)on_side;
 
 	int metadata = 0;
-#ifdef SPLITSCREEN
 	const uint8_t pid = s->active_player_id;
-	const double dx = s->players[pid].x - (where->x + 0.5);
-	const double dz = s->players[pid].z - (where->z + 0.5);
-#else
-	const double dx = s->players.x - (where->x + 0.5);
-	const double dz = s->players.z - (where->z + 0.5);
-#endif
+	const double dx = s->players[pid]->x - (where->x + 0.5);
+	const double dz = s->players[pid]->z - (where->z + 0.5);
 
 	if(fabs(dx) > fabs(dz)) {
 		metadata = (dx >= 0) ? 1 : 0;
@@ -147,11 +142,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	blk_info.block = &blk;
 
 	if(entity_local_player_block_collide(
-#ifdef SPLITSCREEN
-		   (vec3) {s->players[pid].x, s->players[pid].y, s->players[pid].z},
-#else
-		   (vec3) {s->players.x, s->players.y, s->players.z},
-#endif
+		   (vec3) {s->players[pid]->x, s->players[pid]->y, s->players[pid]->z},
 		   &blk_info))
 		return false;
 

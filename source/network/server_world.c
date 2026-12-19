@@ -27,6 +27,7 @@
 #include "../lighting.h"
 #include "../util.h"
 #include "client_interface.h"
+#include "server_out.h"
 #include "server_interface.h"
 #include "server_local.h"
 #include "server_world.h"
@@ -9290,6 +9291,9 @@ void server_world_create(struct server_world* w, string_t level_name,
 	w->dimension = dimension;
 	w->world_seed = 0;
 	memset(&w->pending_chunk, 0, sizeof(w->pending_chunk));
+	w->load_error = SCHUNK_OK;
+	w->bad_chunk_count = 0;
+	w->bad_chunk_next = 0;
 	server_world_set_cuberite_defaults(w);
 	w->loaded_regions_length = 0;
 	w->initialized = true;
@@ -9497,7 +9501,12 @@ bool server_world_find_spawn(struct server_world* w, w_coord_t x0, w_coord_t z0,
 }
 
 bool server_world_set_block(struct server_local* s, w_coord_t x, w_coord_t y, w_coord_t z, struct block_data blk) {
-    struct server_world* w = AWORLD(s);
+	return server_world_set_block_in(s, AWORLD(s), x, y, z, blk);
+}
+
+bool server_world_set_block_in(struct server_local* s, struct server_world* w,
+							   w_coord_t x, w_coord_t y, w_coord_t z,
+							   struct block_data blk) {
 	assert(w);
 	if(y < 0 || y >= WORLD_HEIGHT)
 		return false;
@@ -9578,9 +9587,9 @@ bool server_world_set_block(struct server_local* s, w_coord_t x, w_coord_t y, w_
 		if(s->placement_sync_pending)
 			s->placement_sync_pending = false;
 		if(redstone_visual_update)
-			clin_rpc_try_send(&set_block_call);
+			svout_rpc_try_send(&set_block_call);
 		else
-			clin_rpc_send(&set_block_call);
+			svout_rpc_send(&set_block_call);
 	}
 
     static const int dx[6] = {  1, -1,  0,  0,  0,  0 };
@@ -9698,10 +9707,40 @@ void server_world_wake_chunk_water(struct server_local* s, struct server_chunk* 
 	}
 }
 
+#define BAD_CHUNK_RETRY_MS 10000
+
+bool server_world_is_bad_chunk(const struct server_world* w, w_coord_t x,
+							   w_coord_t z) {
+	/* a failed read may be a passing SD card problem: try again later */
+	for(int i = 0; i < w->bad_chunk_count; i++)
+		if(w->bad_chunks[i] == S_CHUNK_ID(x, z))
+			return time_diff_ms(w->bad_since[i], time_get())
+				< BAD_CHUNK_RETRY_MS;
+	return false;
+}
+
+bool server_world_mark_bad_chunk(struct server_world* w, w_coord_t x,
+								 w_coord_t z) {
+	for(int i = 0; i < w->bad_chunk_count; i++)
+		if(w->bad_chunks[i] == S_CHUNK_ID(x, z)) {
+			w->bad_since[i] = time_get();
+			return false;
+		}
+	int n = (int)(sizeof(w->bad_chunks) / sizeof(w->bad_chunks[0]));
+	/* full: the oldest entry makes room */
+	w->bad_since[w->bad_chunk_next] = time_get();
+	w->bad_chunks[w->bad_chunk_next] = S_CHUNK_ID(x, z);
+	w->bad_chunk_next = (w->bad_chunk_next + 1) % n;
+	if(w->bad_chunk_count < n)
+		w->bad_chunk_count++;
+	return true;
+}
+
 bool server_world_load_chunk(struct server_world* w, w_coord_t x, w_coord_t z,
 							 struct server_chunk** sc) {
 	assert(w && sc);
 	*sc = NULL;
+	w->load_error = SCHUNK_OK;
 
 	if(w->pending_chunk.active) {
 		WORLD_GEN_STEP_LOG(
@@ -9733,28 +9772,29 @@ bool server_world_load_chunk(struct server_world* w, w_coord_t x, w_coord_t z,
 	// Ensure the corresponding region archive is loaded (LRU is tiny; scanning
 	// can evict the region we need before load happens).
 	struct region_archive* ra = server_world_chunk_region(w, x, z);
-	if(!ra)
-		return server_world_pending_start(w, x, z)
-			? server_world_advance_pending(w, sc)
-			: false;
-
 	bool chunk_exists = false;
-	if(!region_archive_contains(ra, x, z, &chunk_exists) || !chunk_exists)
-		return server_world_pending_start(w, x, z)
-			? server_world_advance_pending(w, sc)
-			: false;
+	if(!ra
+	   || !region_archive_contains(ra, x, z, &chunk_exists) || !chunk_exists) {
+		if(server_world_pending_start(w, x, z))
+			return server_world_advance_pending(w, sc);
+		w->load_error = SCHUNK_NO_MEMORY;
+		return false;
+	}
 
 	/* Puffer aus dem Chunk-Pool holen (fragmentierungsfrei) und die Blockdaten
 	 * hineinkopieren -- kein malloc/free-Churn pro Disk-Load mehr (das war der
 	 * Grund, warum mem2arena beim Erkunden generierter Welten auf 0 kroch). */
 	struct server_chunk tmp;
-	if(!gen_alloc_chunk_buffers(&tmp))
+	if(!gen_alloc_chunk_buffers(&tmp)) {
+		w->load_error = SCHUNK_NO_MEMORY;
 		return false;
+	}
 	tmp.modified = false; /* frisch von Disk -> unveraendert, kein Save noetig */
 
 	ptime_t disk_start = time_get();
 	if(!region_archive_get_blocks(ra, x, z, &tmp)) {
 		server_world_chunk_destroy(&tmp); /* Pool-Slot zurueckgeben */
+		w->load_error = SCHUNK_CORRUPT;
 		return false;
 	}
 	DLOG("disk %d,%d %ums", (int)x, (int)z,
@@ -10043,12 +10083,8 @@ static void server_world_explosion_damage(struct server_local* s, vec3 center,
         return;
 
     /* Players */
-    for(int i = 0; i < MAX_SERVER_PLAYERS; i++) {
-        const struct server_player* p = &s->players
-#ifdef SPLITSCREEN
-		[i]
-#endif
-		;
+    for(int i = 0; i < s->players_cap; i++) {
+        const struct server_player* p = s->players[i];
         if(!p->has_pos || !p->finished_loading
            || PWORLD(s, i) != AWORLD(s))
             continue;
@@ -10072,7 +10108,11 @@ static void server_world_explosion_damage(struct server_local* s, vec3 center,
         float hd = sqrtf(dx * dx + dz * dz);
         float hx = hd > 0.01f ? dx / hd : 0.0f;
         float hz = hd > 0.01f ? dz / hd : 0.0f;
-        clin_rpc_send(&(struct client_rpc) {
+        server_local_guard_knockback(s, i,
+            (float[3]) {hx * EXPLOSION_PUSH_SPEED * f,
+                        EXPLOSION_PUSH_LIFT * f,
+                        hz * EXPLOSION_PUSH_SPEED * f});
+        svout_rpc_send(&(struct client_rpc) {
             CRPC_PLAYER_ID(i)
             .type = CRPC_PLAYER_KNOCKBACK,
             .payload.player_knockback.vel
@@ -10115,9 +10155,7 @@ static void server_world_explosion_damage(struct server_local* s, vec3 center,
         e->data.monster.knockback_time = EXPLOSION_KNOCKBACK_TICKS;
 
         /* Red flash on the client copy, like after a hit. */
-        struct entity** ce = dict_entity_get(gstate.entities, e->id);
-        if(ce && *ce && (*ce)->type == ENTITY_MONSTER)
-            (*ce)->data.monster.hurt_time = HURT_FLASH_TICKS;
+        server_local_entity_hurt(e->id);
     }
 }
 
@@ -10148,7 +10186,7 @@ void server_world_explode(struct server_local *s, vec3 center, float power) {
             if (!server_world_get_block(AWORLD(s), bx, by, bz, &blk))
                 break;
 
-            if (blk.type == 0 || blk.type == BLOCK_BEDROCK 
+            if (blk.type == 0 || blk.type == BLOCK_BEDROCK
 							  || blk.type == BLOCK_OBSIDIAN) {
                 rem -= EXPLOSION_STEP;
                 continue;

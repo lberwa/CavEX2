@@ -289,11 +289,7 @@ static void piston_head_onNeighbourBlockChange(struct server_local* s,
 static bool onItemPlace(struct server_local* s, struct item_data* it,
 						struct block_info* where, struct block_info* on,
 						enum side on_side) {
-	struct server_player* player = &s->players
-#ifdef SPLITSCREEN
-	[s->active_player_id]
-#endif
-	;
+	struct server_player* player = s->players[s->active_player_id];
 	float rx = glm_rad(-player->rx);
 	float ry = glm_rad(player->ry + 90.0F);
 	vec3 dir = {

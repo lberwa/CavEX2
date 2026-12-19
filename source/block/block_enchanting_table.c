@@ -3,6 +3,7 @@
 */
 
 #include "../network/client_interface.h"
+#include "../network/server_out.h"
 #include "../network/inventory_logic.h"
 #include "../network/server_local.h"
 #include <stdlib.h>
@@ -49,17 +50,11 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 	(void)it;
 	(void)where;
 	(void)on_side;
-#ifdef SPLITSCREEN
 	const uint8_t pid = s->active_player_id;
-#endif
-	struct server_player* player = &s->players
-#ifdef SPLITSCREEN
-	[pid]
-#endif
-	;
+	struct server_player* player = s->players[pid];
 
 	if(player->active_inventory == &player->inventory) {
-		clin_rpc_send(&(struct client_rpc) {
+		svout_rpc_send(&(struct client_rpc) {
 			CRPC_PLAYER_ID(pid)
 			.type = CRPC_OPEN_WINDOW,
 			.payload.window_open.window = WINDOWC_ENCHANTING_TABLE,

@@ -28,6 +28,7 @@
 #include "render_block.h"
 #include "texture_atlas.h"
 #include "../game/game_state.h"
+#include "../qrcodegen/qrcodegen.h"
 
 static int gutil_text_collor = 15;
 static int gutil_gui_scale = GFX_GUI_SCALE;
@@ -67,6 +68,91 @@ void gutil_texquad_col(int x, int y, int tx, int ty, int sx, int sy, int width,
 					 y + height, -2},
 		(uint8_t[]) {r, g, b, a, r, g, b, a, r, g, b, a, r, g, b, a},
 		(uint16_t[]) {tx, ty, tx + sx, ty, tx + sx, ty + sy, tx, ty + sy});
+}
+
+/* Text that has to fit into room pixels: drawn smaller (down to 12, or to
+ * the requested size if that is smaller), and cut with ".." if even that is
+ * too wide. Returns text itself or the cut copy in buf. */
+static const char* fit_text(const char* text, int scale, int room, char* buf,
+							size_t buf_size, int* out_scale) {
+	int min_scale = scale < 12 ? scale : 12;
+	while(scale > min_scale && gutil_font_width(text, scale) > room)
+		scale -= scale > 16 ? 4 : 2;
+	if(scale < min_scale)
+		scale = min_scale;
+	*out_scale = scale;
+	if(gutil_font_width(text, scale) <= room || buf_size < 3)
+		return text;
+	size_t n = strlen(text);
+	if(n > buf_size - 3)
+		n = buf_size - 3;
+	memcpy(buf, text, n);
+	do {
+		strcpy(buf + n, "..");
+	} while(n-- > 0 && gutil_font_width(buf, scale) > room);
+	return buf;
+}
+
+void gutil_text_fit(int center_x, int y, const char* str, int scale,
+					int max_width) {
+	char cut[160];
+	int s;
+	const char* text = fit_text(str, scale, max_width, cut, sizeof(cut), &s);
+	/* keep the line's vertical centre when it got smaller */
+	gutil_text(center_x - gutil_font_width(text, s) / 2, y + (scale - s) / 2,
+			   text, s, true);
+}
+
+void gutil_rect(int x, int y, int width, int height, uint8_t r, uint8_t g,
+				uint8_t b, uint8_t a) {
+	gfx_texture(false);
+	gfx_draw_quads(
+		4,
+		(int16_t[]) {x, y, -2, x + width, y, -2, x + width, y + height, -2, x,
+					 y + height, -2},
+		(uint8_t[]) {r, g, b, a, r, g, b, a, r, g, b, a, r, g, b, a},
+		(uint16_t[]) {0, 0, 0, 0, 0, 0, 0, 0});
+	gfx_texture(true);
+}
+
+int gutil_qr(int x, int y, int max_size, const char* text) {
+	/* encoded once per text: a link code stays the same for minutes */
+	static char last[128];
+	static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
+	static bool valid = false;
+	if(strcmp(last, text)) {
+		uint8_t tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
+		snprintf(last, sizeof(last), "%s", text);
+		valid = qrcodegen_encodeText(text, tmp, qr, qrcodegen_Ecc_MEDIUM, 1, 10,
+									 qrcodegen_Mask_AUTO, true);
+	}
+	if(!valid)
+		return 0;
+
+	int n = qrcodegen_getSize(qr);
+	int quiet = 4; /* white border the scanners need, in modules */
+	int module = max_size / (n + 2 * quiet);
+	if(module < 1)
+		module = 1;
+	int total = (n + 2 * quiet) * module;
+	gutil_rect(x, y, total, total, 0xFF, 0xFF, 0xFF, 0xFF);
+	int ox = x + quiet * module, oy = y + quiet * module;
+	for(int row = 0; row < n; row++) {
+		/* one rectangle per horizontal run of dark modules */
+		for(int col = 0; col < n;) {
+			if(!qrcodegen_getModule(qr, col, row)) {
+				col++;
+				continue;
+			}
+			int run = col;
+			while(run < n && qrcodegen_getModule(qr, run, row))
+				run++;
+			gutil_rect(ox + col * module, oy + row * module,
+					   (run - col) * module, module, 0, 0, 0, 0xFF);
+			col = run;
+		}
+	}
+	return total;
 }
 
 void gutil_texquad(int x, int y, int tx, int ty, int sx, int sy, int width,
@@ -517,9 +603,11 @@ void gutil_license(int width, int height) {
 				str, size, true);
 }
 
-#define b_size 16
+/* buttons per screen and size of the D-pad navigation grid; buttons beyond
+ * b_size are ignored (never written past the array) */
+#define b_size 32
 #define x_max  3
-#define y_max  6
+#define y_max  12
 #define toggle_width 90
 #define toggle_height 40
 
@@ -539,6 +627,9 @@ static bool dpad_active;
 // liefern dann faelschlich false. Pro Button abzufragen wuerde also nur den
 // ersten Button klickbar machen.
 static bool button_click;
+/* a new menu opened: the press that opened it (same frame, it is still
+ * "pressed") must not also hit a button of the new menu at that spot */
+static bool swallow_click;
 static int button_player;
 #ifdef PLATFORM_DS
 /* Touch buttons: a button lights up while the stylus is on it and fires
@@ -562,7 +653,8 @@ void gutil_button_reset(int player, bool ptr_avail, float px, float py) {
 	memset(buttons_pos, 0, sizeof(buttons_pos));
 	enable_buttons = 0;
 
-	button_click = input_pressed(IB_GUI_CLICK, player);
+	button_click = input_pressed(IB_GUI_CLICK, player) && !swallow_click;
+	swallow_click = false;
 #ifdef PLATFORM_DS
 	/* the touch screen fires on release (gutil_touch_hit), the click of
 	 * gui_click while touching is for the item slots of the inventories */
@@ -598,6 +690,8 @@ void gutil_button(int x, int y, int width, int height,
 					const char* text, void (*func)(int),
 					int arg, int pos_x, int pos_y)
 {
+	if (enable_buttons >= b_size)
+		return;
 	buttons[enable_buttons].x = x;
 	buttons[enable_buttons].y = y;
 	buttons[enable_buttons].width  = width;
@@ -653,39 +747,40 @@ void gutil_button_update() {
 		return;
 	}
 
-	// Zickzack-Suche: Ziel ist die Nachbar-Spalte/-Zeile in Richtung (dx,dy).
-	// Quer dazu wird ausgehend von der aktuellen Position gesucht:
-	// zuerst gleiche Linie, dann +1, -1, +2, -2, ... (unten/rechts zuerst).
+	// Zigzag search: the target is the next column/row in direction (dx,dy)
+	// that holds a button -- empty columns/rows (e.g. a short list above the
+	// bottom buttons) are skipped. Across it the search starts at the current
+	// position: same line first, then +1, -1, +2, -2, ...
 	if (dx != 0) {
-		int col = choosen_pos[0] + dx; // feste Zielspalte
-		if (col < 0 || col >= x_max)
-			return; // am Rand -> Auswahl bleibt
-		int base = choosen_pos[1];
-		for (int i = 0; i < 2 * y_max; i++) {
-			int delta = (i + 1) / 2;
-			int row = (i % 2 == 1) ? base + delta : base - delta;
-			if (row < 0 || row >= y_max)
-				continue;
-			if (buttons_pos[col][row]) {
-				choosen_pos[0] = col;
-				choosen_pos[1] = row;
-				return;
+		for (int col = choosen_pos[0] + dx; col >= 0 && col < x_max;
+			 col += dx) {
+			int base = choosen_pos[1];
+			for (int i = 0; i < 2 * y_max; i++) {
+				int delta = (i + 1) / 2;
+				int row = (i % 2 == 1) ? base + delta : base - delta;
+				if (row < 0 || row >= y_max)
+					continue;
+				if (buttons_pos[col][row]) {
+					choosen_pos[0] = col;
+					choosen_pos[1] = row;
+					return;
+				}
 			}
 		}
 	} else {
-		int row = choosen_pos[1] + dy; // feste Zielzeile
-		if (row < 0 || row >= y_max)
-			return;
-		int base = choosen_pos[0];
-		for (int i = 0; i < 2 * x_max; i++) {
-			int delta = (i + 1) / 2;
-			int col = (i % 2 == 1) ? base + delta : base - delta;
-			if (col < 0 || col >= x_max)
-				continue;
-			if (buttons_pos[col][row]) {
-				choosen_pos[0] = col;
-				choosen_pos[1] = row;
-				return;
+		for (int row = choosen_pos[1] + dy; row >= 0 && row < y_max;
+			 row += dy) {
+			int base = choosen_pos[0];
+			for (int i = 0; i < 2 * x_max; i++) {
+				int delta = (i + 1) / 2;
+				int col = (i % 2 == 1) ? base + delta : base - delta;
+				if (col < 0 || col >= x_max)
+					continue;
+				if (buttons_pos[col][row]) {
+					choosen_pos[0] = col;
+					choosen_pos[1] = row;
+					return;
+				}
 			}
 		}
 	}
@@ -704,9 +799,15 @@ void gutil_button_render() {
 					  tex_w, tex_h, buttons[i].width, buttons[i].height);
 
 
-		gutil_text(buttons[i].x + buttons[i].width/2 - (gutil_font_width(buttons[i].text, 20)/2),
-				   buttons[i].y + (buttons[i].height - 20) / 2,
-				   buttons[i].text, 20, true);
+		/* long player / world names: smaller, or cut with ".." */
+		char cut[128];
+		int scale;
+		const char* text = fit_text(buttons[i].text, 20,
+									buttons[i].width - 10, cut, sizeof(cut),
+									&scale);
+		gutil_text(buttons[i].x + buttons[i].width/2 - (gutil_font_width(text, scale)/2),
+				   buttons[i].y + (buttons[i].height - scale) / 2,
+				   text, scale, true);
 		
 	  } else if (buttons[i].type == BUTTON_TOGGLE) {
 		int tex_x = 0;
@@ -734,11 +835,14 @@ void gutil_button_render() {
 
 void gutil_button_new_menu() {
 	memset(choosen_pos, -1, sizeof(choosen_pos));
+	swallow_click = true;
 }
 
 void gutil_button_toggle(int x, int y, bool enable, void (*func)(int),
-						   int arg, int pos_x, int pos_y) 
+						   int arg, int pos_x, int pos_y)
 {
+	if (enable_buttons >= b_size)
+		return;
 	buttons[enable_buttons].x = x;
 	buttons[enable_buttons].y = y;
 	buttons[enable_buttons].width  = -1;

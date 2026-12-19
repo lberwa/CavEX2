@@ -56,6 +56,7 @@
 #endif
 
 #ifdef PLATFORM_DS
+  #include "platform/net_ds.h"
   #include <fat.h>
   #include <dvm.h>
   #include <unistd.h>
@@ -76,6 +77,11 @@
 #include "network/client_interface.h"
 #include "network/server_interface.h"
 #include "network/server_local.h"
+#include "network/net_client.h"
+#include "network/lobby_client.h"
+#include "network/net_tls.h"
+#include "network/players.h"
+#include "dedicated.h"
 #include "particle.h"
 #include "platform/gfx.h"
 #include "platform/input.h"
@@ -257,10 +263,17 @@ static void panorama_capture_save_face(void) {
 #ifdef PLATFORM_WII
 static void *xfb2 = NULL;
 
+/* libogc: registers the "soc:" device behind the POSIX socket functions
+ * (socket/recv/poll/close, used by the multiplayer code). Only if_config()
+ * calls it internally, net_init() does not -- and it has no public header. */
+int socInit(void);
+
 static void *net_thread(void *arg) {
     int ret = net_init();
-    if (ret >= 0)
-        *((int*)arg) = 1;   // set net_ready 
+    if (ret >= 0) {
+        socInit();
+        *((int*)arg) = 1;   // set net_ready
+    }
     return NULL;
 }
 
@@ -519,6 +532,14 @@ static bool ds_mount_sd_fallback(void) {
 /////////////////////////////////////////////////
 // MAIN()
 /////////////////////////////////////////////////
+/* write the user config as it is (players and the lobby keep their lists
+ * in it) */
+static void save_user_config(void) {
+	if(gstate.config_user.root && gstate.config_user.filename[0])
+		json_serialize_to_file_pretty(gstate.config_user.root,
+									  gstate.config_user.filename);
+}
+
 #ifdef PLATFORM_DS
 /* bottom screen frames in the last second (debug overlay) */
 unsigned ds_gui_frames_per_s;
@@ -596,6 +617,21 @@ int main(int argc, char **argv)
 	debug_log_idle_monitor_start(fast_cpu);
 #endif
 #ifdef PLATFORM_PC
+	/* --help / --server <world> / --server --new <name> (dedicated.c) */
+	struct cli_options cli;
+	if(!cli_parse(argc, argv, &cli))
+		return 2;
+	if(cli.help) {
+		cli_print_help(argc > 0 ? argv[0] : "cavex");
+		return 0;
+	}
+#ifdef CAVEX_HEADLESS
+	/* cavex_server can only run the dedicated server */
+	if(!cli.server) {
+		cli_print_help(argc > 0 ? argv[0] : "cavex_server");
+		return 2;
+	}
+#endif
  #ifndef _WIN32
 	signal(SIGPIPE, SIG_IGN);
 
@@ -761,6 +797,24 @@ int main(int argc, char **argv)
 #endif
 
 	settings_init();
+	/* the players of this console: local ones from the config, account
+	 * players as the lobby sent them last */
+	players_init(json_object(gstate.config_user.root), save_user_config,
+				 lobby_client_accounts());
+
+	/* TLS for the lobby and the relay: once, on the main thread, before any
+	 * network thread or Python script uses mbedtls */
+	if(!net_tls_init())
+		printf("TLS unusable: %s\n", net_tls_last_error());
+
+#ifdef PLATFORM_PC
+	/* dedicated server: no window, graphics, sound or input */
+	if(cli.server)
+		return dedicated_run(&cli);
+#endif
+
+	/* first start: two local players to pick from */
+	players_ensure_defaults();
 
 #ifdef PLATFORM_DS
 	iprintf("input_init...\n");
@@ -823,6 +877,14 @@ int main(int argc, char **argv)
 	static struct server_local server BIG_BSS;
 	BOOT_LOG("server_local_create...\n");
 	server_local_create(&server);
+	/* host tuning from config_*.json; the server never reads gstate itself */
+	svin_rpc_send(&(struct server_rpc) {
+		.type = SRPC_SERVER_CONFIG,
+		.payload.server_config.chunk_build_per_tick
+			= gstate.settings.chunk_build_per_tick,
+		.payload.server_config.chunk_build_budget_ms
+			= gstate.settings.chunk_build_budget_ms,
+	});
 	BOOT_LOG("server_local_create ok\n");
 
 	ptime_t last_frame = time_get();
@@ -846,6 +908,15 @@ int main(int argc, char **argv)
 	#endif /*PLATFORM_WII*/
 
 #ifdef PLATFORM_DS
+	/* Wi-Fi in the background, with the console's stored access point.
+	 * settings.ds_wifi = false leaves it off: melonDS does not emulate the
+	 * DSi's Wi-Fi, its ARM7 crashed there and wrote into the emulated NAND
+	 * (the DSi boot loader, the firmware no longer started). */
+	if(json_object_dotget_boolean(json_object(gstate.config_user.root),
+								  "settings.ds_wifi")
+	   != 0) /* missing (-1) or true */
+		net_ds_start(config_read_string(&gstate.config_user,
+										"settings.ds_wifi_ssid", ""));
 	iprintf("sound_init...\n");
 #endif
 	sound_init();
@@ -884,6 +955,9 @@ int main(int argc, char **argv)
 		else
 			gstate.network = false;
 #endif /*PLATFORM_WII*/
+#ifdef PLATFORM_DS
+		gstate.network = net_ds_ready();
+#endif
 #ifdef PLATFORM_PC
 		//if conected //		TODO
 		gstate.network = true;
@@ -895,7 +969,7 @@ int main(int argc, char **argv)
 		gstate.stats.dt = time_diff_s(last_frame, this_frame);
 		gstate.stats.fps = 1.0F / gstate.stats.dt;
 		last_frame = this_frame;
-		
+
 		ptime_t _prof_tick0;
 		float hitch_clin_ms = 0.0f;
 		float hitch_tick_ms = 0.0f;
@@ -915,30 +989,81 @@ int main(int argc, char **argv)
 		float hitch_sound_ms = 0.0f;
 		float hitch_input_ms = 0.0f;
 #endif
-		
+
 
 		if(gstate.paused) {
 			gstate.world_time_start = time_add_ms(
 				gstate.world_time_start, (int)(gstate.stats.dt * 1000.0F));
 		}
-		if(!gstate.paused) 
+		if(!gstate.paused)
 			daytime
 				= (float)(
 					(
 						gstate.world_time
-					 	+ time_diff_ms(gstate.world_time_start, this_frame)
+						+ time_diff_ms(gstate.world_time_start, this_frame)
 						/ DAY_TICK_MS
 					)
 						% DAY_LENGTH_TICKS
 				) / (float)DAY_LENGTH_TICKS;
 
+		if(!gstate.paused) daytime
+			= (float)((gstate.world_time
+					 + time_diff_ms(gstate.world_time_start, this_frame)
+						 / DAY_TICK_MS)
+						% DAY_LENGTH_TICKS)
+			/ (float)DAY_LENGTH_TICKS;
+
+			ptime_t _prof_t0 = time_get();
+			lobby_client_update();
+
+
 			// stop time befor clin_update() starts
 			hitch_start(&_prof_tick0);
-			
+
 			clin_update();
-			
+
 			// stop time after clin_update() was started
 			hitch_end(&gstate.stats.prof_clin_ms, _prof_tick0);
+
+
+			/* lost the connection to a remote host -> back to the LAN list */
+			if(net_client_state() == NETC_CLOSED) {
+				char reason[96];
+				snprintf(reason, sizeof(reason), "Disconnected: %s",
+						 net_client_error());
+				net_client_stop();
+				gstate.world_loaded = false;
+				gstate.paused = false;
+				screen_network_worlds_message(reason);
+				screen_set(&screen_network_worlds);
+			}
+			hitch_clin_ms = time_diff_s(_prof_t0, time_get()) * 1000.0f;
+			gstate.stats.prof_clin_ms = gstate.stats.prof_clin_ms * 0.9f
+				+ hitch_clin_ms * 0.1f;
+
+#ifdef TEST_MULTIPLAYER_INPUT
+#ifdef PLATFORM_PC
+#ifdef SPLITSCREEN
+			// Debug: verify splitscreen player pointers stay distinct and stable.
+			static ptime_t last_lp_dbg;
+			ptime_t now_lp_dbg = time_get();
+			if(time_diff_ms(last_lp_dbg, now_lp_dbg) >= 1000) {
+				struct entity* p0 = gstate.local_players[0];
+				struct entity* p1 = gstate.local_players[1];
+				CAVEX_DEBUG_PRINTF("[splitscreen] p0=%p id=%u pidx=%d | p1=%p id=%u pidx=%d | same_ptr=%d\n",
+					   (void*)p0,
+					   p0 ? (unsigned)p0->id : 0u,
+					   p0 ? p0->data.local_player.player_index : -1,
+					   (void*)p1,
+					   p1 ? (unsigned)p1->id : 0u,
+					   p1 ? p1->data.local_player.player_index : -1,
+					   (p0 && p1 && p0 == p1) ? 1 : 0);
+				last_lp_dbg = now_lp_dbg;
+			}
+#endif
+#endif
+#endif
+
 			tick_delta = time_diff_s(last_tick, time_get()) / 0.05F;
 
 		{
@@ -993,7 +1118,7 @@ int main(int argc, char **argv)
 					upw, floorf(gstate.camera.x),
 					floorf(gstate.camera.y + 0.1F),
 					floorf(gstate.camera.z));
-				
+
 					in_water_new = blk.type == BLOCK_WATER_FLOW
 												|| blk.type == BLOCK_WATER_STILL;
 					in_lava_new = blk.type == BLOCK_LAVA_FLOW
@@ -1087,7 +1212,7 @@ int main(int argc, char **argv)
 				struct block_data blk = world_get_block(
 					upw, floorf(gstate.camera.x),
 					floorf(gstate.camera.y + 0.1F), floorf(gstate.camera.z));
-				
+
 				in_water_new = blk.type == BLOCK_WATER_FLOW || blk.type == BLOCK_WATER_STILL;
 				in_lava_new = blk.type == BLOCK_LAVA_FLOW || blk.type == BLOCK_LAVA_STILL;
 
@@ -1217,7 +1342,7 @@ int main(int argc, char **argv)
 	#endif
 
 			world_build_chunks(&gstate.world_nether, CHUNK_MESHER_QLENGTH);
-			
+
 	#ifdef PLATFORM_PC
 			hitch_build_ms += time_diff_s(_prof_build0, time_get()) * 1000.0f;
 	#endif
@@ -1296,7 +1421,7 @@ int main(int argc, char **argv)
 	#endif
 
 		gfx_flip_buffers(&gstate.stats.dt_gpu, &gstate.stats.dt_vsync);
-		
+
 	#ifdef PLATFORM_PC
 		hitch_flip_ms = time_diff_s(_prof_flip0, time_get()) * 1000.0f;
 	#endif
@@ -1309,6 +1434,33 @@ int main(int argc, char **argv)
 		bool cam_changed = memcmp(cam, last_cam, sizeof(cam)) != 0;
 		memcpy(last_cam, cam, sizeof(cam));
 #ifdef PLATFORM_DS
+		/* a moving entity in view is a change of the scene, too: with only
+		 * the camera checked, another player walking past was not drawn
+		 * until he stopped or the own player moved */
+		{
+			static uint32_t last_entity_sum;
+			uint32_t sum = 0;
+			dict_entity_it_t it;
+			dict_entity_it(it, gstate.entities);
+			while(!dict_entity_end_p(it)) {
+				struct entity* e = dict_entity_ref(it)->value;
+				dict_entity_next(it);
+				if(!e || e == gstate.local_player)
+					continue;
+				float dx = e->pos[0] - gstate.camera.x;
+				float dz = e->pos[2] - gstate.camera.z;
+				if(dx * dx + dz * dz > 48.0F * 48.0F)
+					continue;
+				/* 1/64 block steps are enough to see */
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[0] * 64.0F);
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[1] * 64.0F);
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[2] * 64.0F);
+			}
+			if(sum != last_entity_sum) {
+				last_entity_sum = sum;
+				cam_changed = true;
+			}
+		}
 		/* Both screens (platform/ds/screens.c): a frame is drawn either for
 		 * the top screen (world, render3D) or, when the 2D pass changed, for
 		 * the bottom screen (render2D). With the world in view (ingame) two
@@ -1599,7 +1751,9 @@ int main(int argc, char **argv)
 					gfx_mode_gui_viewport(gui_w, gui_h);
 #endif
 
-					if(gstate.in_water) {
+					/* in_water/in_lava are only updated while a world is drawn: in a menu
+					 * after leaving the world they still hold the last state */
+					if(render_world && gstate.in_water) {
 						gfx_bind_texture(&texture_water);
 						gutil_texquad_col(0, 0,
 											-gstate.camera.rx / GLM_PI * 256,
@@ -1607,7 +1761,7 @@ int main(int argc, char **argv)
 											512 * (float)vp_h / (float)vp_w,
 											vp_w, vp_h, 0xFF, 0xFF, 0xFF,
 											WATER_ALPHA);
-					} else if (gstate.in_lava) {
+					} else if(render_world && gstate.in_lava) {
 						gfx_bind_texture(&texture_lava);
 						gutil_texquad_col(0, 0,
 											-gstate.camera.rx / GLM_PI * 256,
@@ -1732,14 +1886,15 @@ int main(int argc, char **argv)
 				} /* spw block */
 				gfx_mode_gui();
 
-				if(gstate.in_water) {
+				/* only with the world: see the split-screen overlay above */
+				if(render_world && gstate.in_water) {
 					gfx_bind_texture(&texture_water);
 					gutil_texquad_col(0, 0, -gstate.camera.rx / GLM_PI * 256,
 										gstate.camera.ry / GLM_PI * 256, 512,
 										512 * (float)gfx_height() / (float)gfx_width(),
 										gfx_width(), gfx_height(), 0xFF, 0xFF, 0xFF,
 										WATER_ALPHA);
-				} else if (gstate.in_lava) {
+				} else if(render_world && gstate.in_lava) {
 					gfx_bind_texture(&texture_lava);
 					gutil_texquad_col(0, 0, -gstate.camera.rx / GLM_PI * 256,
 										gstate.camera.ry / GLM_PI * 256, 512,
@@ -1863,6 +2018,10 @@ int main(int argc, char **argv)
 			+ hitch_finish_ms * 0.1f;
 	}
 
+	lobby_client_shutdown();
+#ifdef PLATFORM_DS
+	net_ds_stop();
+#endif
 	config_save_settings(&gstate.config_user);
 
 	if (gstate.reboot) {

@@ -18,6 +18,7 @@
 */
 
 #include "../network/client_interface.h"
+#include "../network/server_out.h"
 #include "../network/inventory_logic.h"
 #include "../network/server_local.h"
 #include "blocks.h"
@@ -79,14 +80,9 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 						struct block_info* where, struct block_info* on,
 						enum side on_side) {
 	int metadata = 0;
-#ifdef SPLITSCREEN
 	int player_id = 0;
-	double dx = s->players[player_id].x - (where->x + 0.5);
-	double dz = s->players[player_id].z - (where->z + 0.5);
-#else
-	double dx = s->players.x - (where->x + 0.5);
-	double dz = s->players.z - (where->z + 0.5);
-#endif
+	double dx = s->players[player_id]->x - (where->x + 0.5);
+	double dz = s->players[player_id]->z - (where->z + 0.5);
 
 	if(fabs(dx) > fabs(dz)) {
 		metadata = (dx >= 0) ? 5 : 4;
@@ -105,13 +101,8 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	blk_info.block = &blk;
 
 	if(entity_local_player_block_collide(
-#ifdef SPLITSCREEN
-		   (vec3) {s->players[player_id].x, s->players[player_id].y,
-				   s->players[player_id].z},
-#else
-		   (vec3) {s->players.x, s->players.y,
-				   s->players.z},
-#endif
+		   (vec3) {s->players[player_id]->x, s->players[player_id]->y,
+				   s->players[player_id]->z},
 		   &blk_info))
 		return false;
 
@@ -122,15 +113,11 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 static void onRightClick(struct server_local* s, struct item_data* it,
 						 struct block_info* where, struct block_info* on,
 						 enum side on_side) {
-#ifdef SPLITSCREEN
 	const uint8_t pid = s->active_player_id;
-	struct server_player* player = &s->players[pid];
-#else
-	struct server_player* player = &s->players;
-#endif
+	struct server_player* player = s->players[pid];
 
 	if(player->active_inventory == &player->inventory) {
-		clin_rpc_send(&(struct client_rpc) {
+		svout_rpc_send(&(struct client_rpc) {
 			CRPC_PLAYER_ID(pid)
 			.type = CRPC_OPEN_WINDOW,
 			.payload.window_open.window = WINDOWC_FURNACE,

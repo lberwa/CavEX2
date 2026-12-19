@@ -18,6 +18,7 @@
 */
 
 #include "../network/client_interface.h"
+#include "../network/server_out.h"
 #include "../network/inventory_logic.h"
 #include "../network/server_local.h"
 #include "blocks.h"
@@ -54,11 +55,7 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 						 struct block_info* where, struct block_info* on,
 						 enum side on_side) {
 	const uint8_t pid = s->active_player_id;
-	#ifdef SPLITSCREEN
-	if(s->players[pid].active_inventory == &s->players[pid].inventory) 
-#else
-	if(s->players.active_inventory == &s->players.inventory) 
-#endif
+	if(s->players[pid]->active_inventory == &s->players[pid]->inventory)
 	{
 		clin_rpc_send(&(struct client_rpc) {
 			CRPC_PLAYER_ID(pid)
@@ -70,11 +67,7 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 
 		struct inventory* inv = malloc(sizeof(struct inventory));
 		inventory_create(inv, &inventory_logic_crafting, s, CRAFTING_SIZE, 0, 0, 0);
-		s->players
-#ifdef SPLITSCREEN
-		[pid]
-#endif
-		.active_inventory = inv;
+		s->players[pid]->active_inventory = inv;
 	}
 }
 

@@ -34,23 +34,13 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	if(!s || !it)
 		return false;
 
-#ifdef SPLITSCREEN
 	const uint8_t pid = s->active_player_id;
-#endif
 	// Creative mode: the bucket never runs empty
-	if(s->players
-#ifdef SPLITSCREEN
-		[pid]
-#endif
-		.creative)
+	if(s->players[pid]->creative)
 		return false;
 
 	// Swap the actually-held hotbar slot to an empty bucket.
-	struct inventory* inv = &s->players
-#ifdef SPLITSCREEN
-	[pid]
-#endif
-		.inventory;
+	struct inventory* inv = &s->players[pid]->inventory;
 	const size_t hotbar_rel = inventory_get_hotbar(inv);          // 0..8
 	const size_t slot_abs = INVENTORY_SLOT_HOTBAR + hotbar_rel;   // absolute index
 
@@ -63,11 +53,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	set_inv_slot_init(changes);
 	set_inv_slot_push(changes, slot_abs);
 	server_local_send_inv_changes(
-#ifdef SPLITSCREEN
 		pid
-#else
-		0
-#endif
 		, changes, inv, WINDOWC_INVENTORY);
 	set_inv_slot_clear(changes);
 

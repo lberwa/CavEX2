@@ -160,17 +160,17 @@ static uint16_t getTextureIndex(struct block_info* this, enum side side) {
 
 static void onRightClick(struct server_local* s, struct item_data* it,
 						 struct block_info* where, struct block_info* on,
-						 enum side on_side) 
+						 enum side on_side)
 {	// if tnt and don't fuse
-	if (on->block->type == BLOCK_TNT && on->block->metadata == 0) 
+	if (on->block->type == BLOCK_TNT && on->block->metadata == 0)
 	{
 		// if flint and steel
-		if (it->id == ITEM_FLINT_STEEL) 
+		if (it->id == ITEM_FLINT_STEEL)
 		{
 			server_world_set_block(s, on->x, on->y, on->z,
-            					    (struct block_data){ .type = BLOCK_TNT, .metadata = TNT_FUSE_STEPS });
-        	sound_play_at(pcm_fuse, on->x + 0.5f, on->y + 0.5f,
-                    	  on->z + 0.5f);
+								   (struct block_data){ .type = BLOCK_TNT, .metadata = TNT_FUSE_STEPS });
+			sound_play_at(pcm_fuse, on->x + 0.5f, on->y + 0.5f,
+						  on->z + 0.5f);
 			return;
 		}
 	}
@@ -194,15 +194,9 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	blk_info.block = &blk;
 
 	if(entity_local_player_block_collide(
-#ifdef SPLITSCREEN
-		   (vec3) {s->players[s->active_player_id].x,
-				   s->players[s->active_player_id].y,
-				   s->players[s->active_player_id].z},
-#else
-		   (vec3) {s->players.x,
-				   s->players.y,
-				   s->players.z},
-#endif
+		   (vec3) {s->players[s->active_player_id]->x,
+				   s->players[s->active_player_id]->y,
+				   s->players[s->active_player_id]->z},
 		   &blk_info))
 		return false;
 

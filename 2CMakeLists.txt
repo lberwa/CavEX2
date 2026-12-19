@@ -106,7 +106,17 @@ else()
 	message(FATAL_ERROR "Unsupported desktop platform")
 endif()
 
-add_executable(cavex2
+# TLS to the lobby: the system's mbedtls (apt install libmbedtls-dev) and the
+# sources every program with a lobby connection needs
+set(CAVEX_TLS_LIBS mbedtls mbedx509 mbedcrypto)
+set(CAVEX_TLS_SOURCES
+	source/network/net_tls.c
+	source/network/net_tls_roots.c
+	source/network/net_time.c
+)
+
+set(CAVEX_SOURCES
+	${CAVEX_TLS_SOURCES}
 				source/block/aabb.c
 				source/block/block_bed.c
 				source/block/block_bedrock.c
@@ -219,6 +229,7 @@ add_executable(cavex2
 
 				source/entity/entity.c
 				source/entity/entity_local_player.c
+				source/entity/entity_remote_player.c
 				source/entity/entity_item.c
 				source/entity/entity_monster.c
 				source/entity/entity_minecart.c
@@ -248,6 +259,13 @@ add_executable(cavex2
 				source/game/gui/screen_load_world.c
 				source/game/gui/screen_generate_world.c
 				source/game/gui/screen_select_world.c
+				source/game/gui/screen_network_worlds.c
+				source/game/gui/screen_friends.c
+				source/game/gui/screen_accounts.c
+				source/game/gui/screen_profiles.c
+				source/game/gui/screen_assign_players.c
+				source/game/gui/screen_new_player.c
+				source/game/gui/screen_manage_players.c
 				source/game/gui/screen_new_world.c
 				source/game/gui/screen_inventory.c
 				source/game/gui/screen_iron_chest.c
@@ -315,6 +333,7 @@ add_executable(cavex2
 				source/network/region_archive.c
 				source/network/server_interface.c
 				source/network/server_local.c
+				source/network/server_guard.c
 				source/network/server_world.c
 				source/network/gen_world.c
 				source/network/inventory_logic.c
@@ -352,18 +371,40 @@ add_executable(cavex2
 				source/daytime.c
 				source/lighting.c
 				source/main.c
+				source/dedicated.c
 				source/stack.c
 				source/util.c
 				source/world.c
 				source/config.c
 				source/particle.c
 				source/sound/sound.c
+				source/sound/block_sound.c
+				source/network/wire.c
+				source/network/protocol.c
+				source/network/net_socket.c
+				source/network/net_conn.c
+				source/network/server_out.c
+				source/network/chunk_set.c
+				source/network/net_lan.c
+				source/network/net_host.c
+				source/network/net_client.c
+				source/network/net_world.c
+				source/network/player_save.c
+				source/network/identity.c
+				source/network/lobby_client.c
+				source/network/players.c
+				source/network/legacy_players.c
+				source/network/deleted_players.c
+				source/network/lobby_proto.c
+				source/platform/device_id.c
 				source/run_python.c
 				source/boot/boot.c
 
 				source/lodepng/lodepng.c
 
 				source/parson/parson.c
+
+				source/qrcodegen/qrcodegen.c
 
 				# Recast/Detour-Kernbibliotheken fuer die voxelbasierte Mob-Navigation.
 				# Demo, Tests, DebugUtils und TileCache bleiben ausserhalb des Spiel-Binaries.
@@ -400,6 +441,7 @@ add_executable(cavex2
 
 				${CAVEX_AUDIO_SOURCES}
 			)
+add_executable(cavex2 ${CAVEX_SOURCES})
 
 # PA_USE_ALSA=1 ist noetig, damit PortAudio das ALSA-Backend registriert
 # (pa_unix_hostapis.c nimmt PaAlsa_Initialize nur bei #if PA_USE_ALSA in die
@@ -410,7 +452,7 @@ add_dependencies(cavex2 splitscreen_config)
 if(UNIX AND NOT APPLE)
 	target_compile_definitions(cavex2 PRIVATE PA_USE_ALSA=1)
 elseif(WIN32)
-	target_compile_definitions(cavex22 PRIVATE PA_USE_WASAPI=1 PA_USE_WMME=1)
+	target_compile_definitions(cavex2 PRIVATE PA_USE_WASAPI=1 PA_USE_WMME=1)
 endif()
 target_include_directories(cavex2 PRIVATE
 	source
@@ -463,7 +505,7 @@ endif()
 if(NOT CAVEX_NO_MPG123)
 	target_include_directories(cavex2 PRIVATE ${MPG123_INCLUDE_DIRS})
 endif()
-target_link_libraries(cavex2 ${CMAKE_THREAD_LIBS_INIT} ZLIB::ZLIB ${ALSA_LIBRARIES} ${CAVEX_AUDIO_LIBS} glfw GLEW::GLEW OpenGL::GL ${MPG123_LIBRARIES})
+target_link_libraries(cavex2 ${CAVEX_TLS_LIBS} ${CMAKE_THREAD_LIBS_INIT} ZLIB::ZLIB ${ALSA_LIBRARIES} ${CAVEX_AUDIO_LIBS} glfw GLEW::GLEW OpenGL::GL ${MPG123_LIBRARIES})
 if(CAVEX_NO_MPG123)
 	target_compile_definitions(cavex2 PRIVATE CAVEX_NO_MPG123=1)
 endif()
@@ -485,6 +527,103 @@ if(IS_PC_BUILD)
 	endif()
 endif()
 
+# Network protocol tests (wire format, RPC round trips, loopback TCP session).
+if(IS_PC_BUILD AND NOT WIN32)
+    add_executable(test_protocol
+        source/network/test_protocol.c
+        source/network/wire.c
+        source/network/protocol.c
+        source/network/net_socket.c
+        source/network/net_conn.c
+        ${CAVEX_TLS_SOURCES}
+        source/platform/time.c
+        source/platform/thread.c
+    )
+    target_include_directories(test_protocol PRIVATE source)
+    set_target_properties(test_protocol PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_protocol PRIVATE PROTO_TESTING=1 PLATFORM_PC CGLM_ALL_UNALIGNED)
+    target_link_libraries(test_protocol ${CAVEX_TLS_LIBS} ZLIB::ZLIB ${CMAKE_THREAD_LIBS_INIT} m)
+
+    # The console's player list (local and account players).
+    add_executable(test_players
+        source/network/test_players.c
+        source/network/players.c
+        source/parson/parson.c
+    )
+    target_include_directories(test_players PRIVATE source)
+    set_target_properties(test_players PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_players PRIVATE PLAYERS_TESTING=1 PLATFORM_PC)
+    target_link_libraries(test_players m)
+
+    # Reading SNTP answers (time for TLS certificate dates).
+    add_executable(test_time
+        source/network/test_time.c
+        source/network/net_time.c
+        source/network/net_socket.c
+        source/platform/time.c
+        source/platform/thread.c
+    )
+    target_include_directories(test_time PRIVATE source)
+    set_target_properties(test_time PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_time PRIVATE TIME_TESTING=1 PLATFORM_PC)
+    target_link_libraries(test_time ${CMAKE_THREAD_LIBS_INIT})
+
+    # Plausibility checks for remote clients (server_guard.c).
+    add_executable(test_guard
+        source/network/test_guard.c
+        source/network/server_guard.c
+        source/block/aabb.c
+    )
+    target_include_directories(test_guard PRIVATE source)
+    set_target_properties(test_guard PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_guard PRIVATE GUARD_TESTING=1 PLATFORM_PC CGLM_ALL_UNALIGNED)
+    target_link_libraries(test_guard m)
+
+    # The TLS layer (lobby and relay connections).
+    add_executable(test_tls
+        source/network/test_tls.c
+        source/network/net_conn.c
+        source/network/protocol.c
+        source/network/wire.c
+        source/network/net_tls.c
+        source/network/net_tls_roots.c
+        source/network/net_time.c
+        source/network/net_socket.c
+        source/platform/time.c
+        source/platform/thread.c
+    )
+    target_include_directories(test_tls PRIVATE source)
+    set_target_properties(test_tls PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_tls PRIVATE TLS_TESTING=1 PLATFORM_PC)
+    target_link_libraries(test_tls ${CAVEX_TLS_LIBS} ZLIB::ZLIB ${CMAKE_THREAD_LIBS_INIT})
+
+    # Cleaning up the saves of deleted players in a world.
+    add_executable(test_deleted
+        source/network/test_deleted.c
+        source/network/deleted_players.c
+    )
+    target_include_directories(test_deleted PRIVATE source)
+    set_target_properties(test_deleted PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_deleted PRIVATE DELETED_TESTING=1 PLATFORM_PC)
+
+    # Network diagnostics: list LAN worlds / join a host as a probe client.
+    add_executable(net_probe
+        source/network/net_probe.c
+        source/network/wire.c
+        source/network/protocol.c
+        source/network/net_socket.c
+        source/network/net_conn.c
+        source/network/net_lan.c
+        ${CAVEX_TLS_SOURCES}
+        source/platform/time.c
+        source/platform/thread.c
+    )
+    target_include_directories(net_probe PRIVATE source)
+    set_target_properties(net_probe PROPERTIES C_STANDARD 99)
+    target_compile_definitions(net_probe PRIVATE PROTO_TESTING=1 PLATFORM_PC CGLM_ALL_UNALIGNED)
+    target_link_libraries(net_probe ${CAVEX_TLS_LIBS} ZLIB::ZLIB ${CMAKE_THREAD_LIBS_INIT} m)
+endif()
+
 # CPython einbetten (nur wenn gefunden). init_pc.py ruft CavEX-Funktionen ueber
 # ctypes anhand der aus run_python.c uebergebenen Adressen auf.
 if(Python3_FOUND)
@@ -495,4 +634,83 @@ if(Python3_FOUND)
 else()
 	target_compile_definitions(cavex2 PRIVATE CAVEX_NO_PYTHON=1)
 	message(STATUS "cavex2: kein Python-Embedding (Python3 Development.Embed nicht gefunden)")
+endif()
+
+
+# Dedicated server without graphics, sound or input: the same game sources,
+# but the platform graphics/input/sound layers are replaced by no-op stubs,
+# so the binary only needs zlib + pthreads (runs on a plain server/VPS).
+set(CAVEX_SERVER_SOURCES ${CAVEX_SOURCES})
+list(REMOVE_ITEM CAVEX_SERVER_SOURCES ${CAVEX_AUDIO_SOURCES})
+list(FILTER CAVEX_SERVER_SOURCES EXCLUDE REGEX
+	"source/(platform/(gfx|input|displaylist)\\.c|platform/pc/.*|sound/sound\\.c|sound/pc_sound/.*|sound/mp3/.*)$")
+list(APPEND CAVEX_SERVER_SOURCES source/platform/headless_stubs.c)
+add_executable(cavex_server ${CAVEX_SERVER_SOURCES})
+target_compile_definitions(cavex_server PRIVATE PLATFORM_PC CGLM_ALL_UNALIGNED
+	CAVEX_HEADLESS=1 CAVEX_NO_MPG123=1 CAVEX_NO_PYTHON=1)
+get_target_property(CAVEX_INCLUDES cavex2 INCLUDE_DIRECTORIES)
+target_include_directories(cavex_server PRIVATE ${CAVEX_INCLUDES})
+set_target_properties(cavex_server PROPERTIES C_STANDARD 99 CXX_STANDARD 98)
+if(NOT MSVC)
+	target_compile_options(cavex_server PRIVATE -fwrapv)
+endif()
+target_link_libraries(cavex_server ${CAVEX_TLS_LIBS} ${CMAKE_THREAD_LIBS_INIT} ZLIB::ZLIB)
+if(NOT WIN32)
+	target_link_libraries(cavex_server m)
+endif()
+
+# Taking over the player data of release worlds: needs level.dat and the
+# per-player saves, so it is built from the server's sources without main.
+if(IS_PC_BUILD AND NOT WIN32)
+	set(TEST_LEGACY_SOURCES ${CAVEX_SERVER_SOURCES})
+	list(REMOVE_ITEM TEST_LEGACY_SOURCES source/main.c)
+	add_executable(test_legacy source/network/test_legacy.c ${TEST_LEGACY_SOURCES})
+	target_compile_definitions(test_legacy PRIVATE PLATFORM_PC CGLM_ALL_UNALIGNED
+		CAVEX_HEADLESS=1 CAVEX_NO_MPG123=1 CAVEX_NO_PYTHON=1 LEGACY_TESTING=1)
+	target_include_directories(test_legacy PRIVATE ${CAVEX_INCLUDES})
+	set_target_properties(test_legacy PROPERTIES C_STANDARD 99 CXX_STANDARD 98)
+	target_compile_options(test_legacy PRIVATE -fwrapv)
+	target_link_libraries(test_legacy ${CAVEX_TLS_LIBS} ${CMAKE_THREAD_LIBS_INIT} ZLIB::ZLIB m)
+endif()
+
+
+# Lobby service for online friends (runs on cavexplorer.duckdns.org) + test.
+if(IS_PC_BUILD AND NOT WIN32)
+    set(CAVEX_LOBBY_SOURCES
+        source/lobby/lobby_server.c
+        source/lobby/sha256.c
+        source/network/lobby_proto.c
+        source/network/wire.c
+        source/network/protocol.c
+        source/network/net_socket.c
+        source/network/net_conn.c
+        ${CAVEX_TLS_SOURCES}
+        source/platform/time.c
+        source/platform/thread.c
+        source/parson/parson.c
+    )
+    add_executable(cavex_lobby source/lobby/cavex_lobby.c ${CAVEX_LOBBY_SOURCES})
+    add_executable(test_lobby source/lobby/test_lobby.c ${CAVEX_LOBBY_SOURCES})
+    foreach(t cavex_lobby test_lobby)
+        target_include_directories(${t} PRIVATE source)
+        set_target_properties(${t} PROPERTIES C_STANDARD 99)
+        target_compile_definitions(${t} PRIVATE PLATFORM_PC CGLM_ALL_UNALIGNED)
+        target_link_libraries(${t} ${CAVEX_TLS_LIBS} ZLIB::ZLIB ${CMAKE_THREAD_LIBS_INIT} m)
+    endforeach()
+endif()
+
+
+# The test programs are left out of a plain "make"; build them explicitly,
+# one by name ("make test_tls") or all at once ("make tests").
+set(CAVEX_TESTS test_world test_protocol test_players test_time test_tls
+    test_deleted test_legacy test_lobby test_guard)
+set(CAVEX_TESTS_PRESENT)
+foreach(t ${CAVEX_TESTS})
+    if(TARGET ${t})
+        set_target_properties(${t} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+        list(APPEND CAVEX_TESTS_PRESENT ${t})
+    endif()
+endforeach()
+if(CAVEX_TESTS_PRESENT)
+    add_custom_target(tests DEPENDS ${CAVEX_TESTS_PRESENT})
 endif()

@@ -836,6 +836,14 @@
       "source/sound/sound.h"
     ],
     [
+      "source/sound/block_sound.c",
+      "source/sound/block_sound.c"
+    ],
+    [
+      "source/sound/block_sound.h",
+      "source/sound/block_sound.h"
+    ],
+    [
       "source/particle.h",
       "source/particle.h"
     ],
@@ -882,6 +890,14 @@
     [
       "source/daytime.c",
       "source/daytime.c"
+    ],
+    [
+      "source/dedicated.c",
+      "source/dedicated.c"
+    ],
+    [
+      "source/dedicated.h",
+      "source/dedicated.h"
     ],
     [
       "source/game/camera.h",
@@ -990,6 +1006,42 @@
     [
       "source/game/gui/screen_select_world.c",
       "source/game/gui/screen_select_world.c"
+    ],
+    [
+      "source/game/gui/screen_network_worlds.c",
+      "source/game/gui/screen_network_worlds.c"
+    ],
+    [
+      "source/game/gui/screen_friends.c",
+      "source/game/gui/screen_friends.c"
+    ],
+    [
+      "source/game/gui/screen_accounts.c",
+      "source/game/gui/screen_accounts.c"
+    ],
+    [
+      "source/game/gui/screen_profiles.c",
+      "source/game/gui/screen_profiles.c"
+    ],
+    [
+      "source/game/gui/screen_assign_players.c",
+      "source/game/gui/screen_assign_players.c"
+    ],
+    [
+      "source/game/gui/screen_new_player.c",
+      "source/game/gui/screen_new_player.c"
+    ],
+    [
+      "source/game/gui/screen_manage_players.c",
+      "source/game/gui/screen_manage_players.c"
+    ],
+    [
+      "source/qrcodegen/qrcodegen.c",
+      "source/qrcodegen/qrcodegen.c"
+    ],
+    [
+      "source/qrcodegen/qrcodegen.h",
+      "source/qrcodegen/qrcodegen.h"
     ],
     [
       "source/item/tool.h",
@@ -1360,8 +1412,24 @@
       "source/platform/thread.c"
     ],
     [
+      "source/platform/fd_trace.c",
+      "source/platform/fd_trace.c"
+    ],
+    [
       "source/platform/time.c",
       "source/platform/time.c"
+    ],
+    [
+      "source/platform/headless_stubs.c",
+      "source/platform/headless_stubs.c"
+    ],
+    [
+      "source/platform/device_id.c",
+      "source/platform/device_id.c"
+    ],
+    [
+      "source/platform/device_id.h",
+      "source/platform/device_id.h"
     ],
     [
       "source/platform/wii/displaylist.c",
@@ -2860,6 +2928,10 @@
       "source/entity/entity.c"
     ],
     [
+      "source/entity/entity_remote_player.c",
+      "source/entity/entity_remote_player.c"
+    ],
+    [
       "source/lodepng/lodepng.h",
       "source/lodepng/lodepng.h"
     ],
@@ -3010,6 +3082,10 @@
     [
       "source/block/block_chest.c",
       "source/block/block_chest.c"
+    ],
+    [
+      "source/block/block_chest.h",
+      "source/block/block_chest.h"
     ],
     [
       "source/block/blocks_data.h",
@@ -3682,6 +3758,218 @@
     [
       "source/network/inventory_crafting.c",
       "source/network/inventory_crafting.c"
+    ],
+    [
+      "source/network/chunk_set.c",
+      "source/network/chunk_set.c"
+    ],
+    [
+      "source/network/chunk_set.h",
+      "source/network/chunk_set.h"
+    ],
+    [
+      "source/network/net_client.c",
+      "source/network/net_client.c"
+    ],
+    [
+      "source/network/net_client.h",
+      "source/network/net_client.h"
+    ],
+    [
+      "source/network/net_conn.c",
+      "source/network/net_conn.c"
+    ],
+    [
+      "source/network/net_conn.h",
+      "source/network/net_conn.h"
+    ],
+    [
+      "source/network/net_host.c",
+      "source/network/net_host.c"
+    ],
+    [
+      "source/network/net_host.h",
+      "source/network/net_host.h"
+    ],
+    [
+      "source/network/net_lan.c",
+      "source/network/net_lan.c"
+    ],
+    [
+      "source/network/net_lan.h",
+      "source/network/net_lan.h"
+    ],
+    [
+      "source/network/net_probe.c",
+      "source/network/net_probe.c"
+    ],
+    [
+      "source/network/net_socket.c",
+      "source/network/net_socket.c"
+    ],
+    [
+      "source/network/net_socket.h",
+      "source/network/net_socket.h"
+    ],
+    [
+      "source/network/net_world.c",
+      "source/network/net_world.c"
+    ],
+    [
+      "source/network/net_world.h",
+      "source/network/net_world.h"
+    ],
+    [
+      "source/network/player_save.c",
+      "source/network/player_save.c"
+    ],
+    [
+      "source/network/player_save.h",
+      "source/network/player_save.h"
+    ],
+    [
+      "source/network/protocol.c",
+      "source/network/protocol.c"
+    ],
+    [
+      "source/network/protocol.h",
+      "source/network/protocol.h"
+    ],
+    [
+      "source/network/server_out.c",
+      "source/network/server_out.c"
+    ],
+    [
+      "source/network/server_out.h",
+      "source/network/server_out.h"
+    ],
+    [
+      "source/network/test_protocol.c",
+      "source/network/test_protocol.c"
+    ],
+    [
+      "source/network/wire.c",
+      "source/network/wire.c"
+    ],
+    [
+      "source/network/wire.h",
+      "source/network/wire.h"
+    ],
+    [
+      "source/network/identity.c",
+      "source/network/identity.c"
+    ],
+    [
+      "source/network/identity.h",
+      "source/network/identity.h"
+    ],
+    [
+      "source/network/lobby_proto.c",
+      "source/network/lobby_proto.c"
+    ],
+    [
+      "source/network/lobby_proto.h",
+      "source/network/lobby_proto.h"
+    ],
+    [
+      "source/network/lobby_client.c",
+      "source/network/lobby_client.c"
+    ],
+    [
+      "source/network/lobby_client.h",
+      "source/network/lobby_client.h"
+    ],
+    [
+      "source/network/players.c",
+      "source/network/players.c"
+    ],
+    [
+      "source/network/players.h",
+      "source/network/players.h"
+    ],
+    [
+      "source/network/test_players.c",
+      "source/network/test_players.c"
+    ],
+    [
+      "source/network/legacy_players.c",
+      "source/network/legacy_players.c"
+    ],
+    [
+      "source/network/legacy_players.h",
+      "source/network/legacy_players.h"
+    ],
+    [
+      "source/network/test_legacy.c",
+      "source/network/test_legacy.c"
+    ],
+    [
+      "source/network/deleted_players.c",
+      "source/network/deleted_players.c"
+    ],
+    [
+      "source/network/deleted_players.h",
+      "source/network/deleted_players.h"
+    ],
+    [
+      "source/network/test_deleted.c",
+      "source/network/test_deleted.c"
+    ],
+    [
+      "source/network/net_time.c",
+      "source/network/net_time.c"
+    ],
+    [
+      "source/network/net_time.h",
+      "source/network/net_time.h"
+    ],
+    [
+      "source/network/test_time.c",
+      "source/network/test_time.c"
+    ],
+    [
+      "source/network/net_tls.c",
+      "source/network/net_tls.c"
+    ],
+    [
+      "source/network/net_tls.h",
+      "source/network/net_tls.h"
+    ],
+    [
+      "source/network/net_tls_roots.c",
+      "source/network/net_tls_roots.c"
+    ],
+    [
+      "source/network/test_tls.c",
+      "source/network/test_tls.c"
+    ],
+    [
+      "source/network/test_certs.h",
+      "source/network/test_certs.h"
+    ],
+    [
+      "source/lobby/lobby_server.c",
+      "source/lobby/lobby_server.c"
+    ],
+    [
+      "source/lobby/lobby_server.h",
+      "source/lobby/lobby_server.h"
+    ],
+    [
+      "source/lobby/sha256.c",
+      "source/lobby/sha256.c"
+    ],
+    [
+      "source/lobby/sha256.h",
+      "source/lobby/sha256.h"
+    ],
+    [
+      "source/lobby/cavex_lobby.c",
+      "source/lobby/cavex_lobby.c"
+    ],
+    [
+      "source/lobby/test_lobby.c",
+      "source/lobby/test_lobby.c"
     ],
     [
       "source/cglm/frustum.h",

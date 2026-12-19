@@ -67,27 +67,17 @@ static bool block_place_collides_with_player(struct server_local* s,
 	BLOCK_PLACE_PRINTF("[PLACE_PLAYER] count=%d target=(%d,%d,%d)\n",
 	                  player_count, blk_info->x, blk_info->y, blk_info->z);
 	for(int i = 0; i < player_count; i++) {
-#ifdef SPLITSCREEN
-		if(!s->players[i].has_pos || !s->players[i].finished_loading) 
-#else
-		if(!s->players.has_pos || !s->players.finished_loading) 
-#endif
+		if(!s->players[i]->has_pos || !s->players[i]->finished_loading)
 		{
 			BLOCK_PLACE_PRINTF(
 				"[PLACE_PLAYER] skip player=%d has_pos=%d loaded=%d target=(%d,%d,%d)\n",
-				i, s->players[i].has_pos, s->players[i].finished_loading,
+				i, s->players[i]->has_pos, s->players[i]->finished_loading,
 				blk_info->x, blk_info->y, blk_info->z);
 			continue;
 		}
-#ifdef SPLITSCREEN
-		double player_x = s->players[i].x;
-		double player_y = s->players[i].y;
-		double player_z = s->players[i].z;
-#else
-		double player_x = s->players.x;
-		double player_y = s->players.y;
-		double player_z = s->players.z;
-#endif
+		double player_x = s->players[i]->x;
+		double player_y = s->players[i]->y;
+		double player_z = s->players[i]->z;
 		if(s->placement_player_pos_valid && i == s->active_player_id) {
 			player_x = s->placement_player_x;
 			player_y = s->placement_player_y;
@@ -135,8 +125,8 @@ static bool block_place_collides_with_player(struct server_local* s,
 			"server=(%.3f,%.3f,%.3f) probe_y=%.3f vel_y=%.3f "
 			"target=(%d,%d,%d) type=%u meta=%u placement_valid=%d id=%u ",
 			i, s->active_player_id, player_x, player_y, player_z,
-			s->players[i].x, s->players[i].y, s->players[i].z,
-			probe_y, s->players[i].vel_y, blk_info->x, blk_info->y, blk_info->z,
+			s->players[i]->x, s->players[i]->y, s->players[i]->z,
+			probe_y, s->players[i]->vel_y, blk_info->x, blk_info->y, blk_info->z,
 			blk_info->block->type, blk_info->block->metadata,
 			s->placement_player_pos_valid, s->placement_sync_id);
 		block_place_debug_bbox("player", &player_bbox);
@@ -150,34 +140,19 @@ static bool block_place_collides_with_player(struct server_local* s,
 		/* The player may have moved between the click and the server handling
 		 * the packet. Reject the placement if the current server position also
 		 * intersects the block, even when the click position was still valid. */
-#ifdef SPLITSCREEN
 		if(!collision && s->placement_player_pos_valid
-		   && (fabs(player_x - s->players[i].x) > 0.001
-		       || fabs(player_y - s->players[i].y) > 0.001
-		       || fabs(player_z - s->players[i].z) > 0.001)) 
-#else
-		if(!collision && s->placement_player_pos_valid
-		   && (fabs(player_x - s->players.x) > 0.001
-		       || fabs(player_y - s->players.y) > 0.001
-		       || fabs(player_z - s->players.z) > 0.001)) 
-#endif
+		   && (fabs(player_x - s->players[i]->x) > 0.001
+		       || fabs(player_y - s->players[i]->y) > 0.001
+		       || fabs(player_z - s->players[i]->z) > 0.001))
 		{
-			float current_probe_y = s->players
-#ifdef SPLITSCREEN
-			[i]
-#endif
-			.y;
+			float current_probe_y = s->players[i]->y;
 			bool current_collision = entity_local_player_block_collide(
-#ifdef SPLITSCREEN
-				(vec3) {s->players[i].x, current_probe_y, s->players[i].z},
-#else
-				(vec3) {s->players.x, current_probe_y, s->players.z},
-#endif
+				(vec3) {s->players[i]->x, current_probe_y, s->players[i]->z},
 				blk_info);
 			BLOCK_PLACE_PRINTF(
 				"[PLACE_PLAYER] server_pos=(%.3f,%.3f,%.3f) "
 				"probe_y=%.3f collision=%d\n",
-				s->players[i].x, s->players[i].y, s->players[i].z,
+				s->players[i]->x, s->players[i]->y, s->players[i]->z,
 				current_probe_y, current_collision);
 			if(current_collision)
 				collision = true;

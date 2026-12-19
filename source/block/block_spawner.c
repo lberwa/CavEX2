@@ -148,6 +148,9 @@ static void onRandomTick(struct server_local* s, struct block_info* this) {
 
 		if(!spawner_can_spawn_here(s, x, y, z))
 			continue;
+		if(!server_local_spawner_may_spawn(s, monster_id,
+										   (vec3) {x, y, z}))
+			return;
 
 		server_local_spawn_monster((vec3) {x, y, z}, monster_id, s);
 		return;

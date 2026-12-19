@@ -40,7 +40,10 @@
 #include "../../graphics/render_model.h"
 #include "../../network/server_interface.h"
 #include "../../network/server_local.h"
+#include "../../network/net_client.h"
+#include "../../network/net_host.h"
 #include "../../sound/sound.h"
+#include "../../sound/block_sound.h"
 #include "../../chunk_mesher.h"
 #include "../../world.h"
 #include "../../particle.h"
@@ -765,10 +768,58 @@ static int camera_hit_quadrant(const struct camera_ray_result* hit,
 	return 4;
 }
 
+/* Name tags of other players: project the point above the head with the
+ * active camera and draw the name there (no 3D text renderer needed). */
+#define NAME_TAG_RANGE 48.0F
+
+static void render_name_tags(int width, int height) {
+	struct camera* cam = &gstate.camera;
+#ifdef SPLITSCREEN
+	struct world* own_world = gstate_player_world(gstate_active_player());
+#else
+	struct world* own_world = &gstate.world;
+#endif
+	mat4 view_proj;
+	glm_mat4_mul(cam->projection, cam->view, view_proj);
+	int size = GFX_GUI_SCALE * 8;
+
+	dict_entity_it_t it;
+	for(dict_entity_it(it, gstate.entities); !dict_entity_end_p(it);
+		dict_entity_next(it)) {
+		struct entity* e = dict_entity_ref(it)->value;
+		if(e->type != ENTITY_REMOTE_PLAYER || e->world != own_world
+		   || !e->data.remote_player.name[0])
+			continue;
+
+		float dx = e->pos[0] - cam->x, dy = e->pos[1] - cam->y,
+			  dz = e->pos[2] - cam->z;
+		if(dx * dx + dy * dy + dz * dz > NAME_TAG_RANGE * NAME_TAG_RANGE)
+			continue;
+
+		/* eye position + a bit above the head */
+		vec4 world_pos = {e->pos[0], e->pos[1] + 0.55F, e->pos[2], 1.0F};
+		vec4 clip;
+		glm_mat4_mulv(view_proj, world_pos, clip);
+		if(clip[3] < 0.1F)
+			continue; /* behind the camera */
+		float nx = clip[0] / clip[3], ny = clip[1] / clip[3];
+		if(nx < -1.2F || nx > 1.2F || ny < -1.2F || ny > 1.2F)
+			continue;
+
+		const char* name = e->data.remote_player.name;
+		int sx = (int)((nx * 0.5F + 0.5F) * (float)width);
+		int sy = (int)((0.5F - ny * 0.5F) * (float)height);
+		gutil_text(sx - gutil_font_width(name, size) / 2, sy - size, name, size,
+				   true);
+	}
+}
+
 static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	char str[128];
 	if(!active_inventory_window())
 		return;
+
+	render_name_tags(width, height);
 	
    if (gstate.settings.debug) 
    {
@@ -862,7 +913,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	}
 
 	snprintf(str, sizeof(str), "server: %.1f TPS, tick %.1f ms (target 20 / 50)",
-	         gstate.stats.server_tps, gstate.stats.server_tick_ms);
+	         server_stats.tps, server_stats.tick_ms);
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 7, str, GFX_GUI_SCALE * 8, true);
 
 	snprintf(str, sizeof(str), "mesher: %.0f builds/s, %.1f ms/build, queue %d/%d",
@@ -872,6 +923,34 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         CHUNK_MESHER_QLENGTH);
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 8, str, GFX_GUI_SCALE * 8, true);
 
+#ifdef PLATFORM_DS
+	{
+		/* short enough for the 256 pixel screen; to: swap waits timed out
+		 * (8 VBlanks each), inbox: times the client inbox was full */
+		unsigned to, st, sk;
+		gfx_ds_sync_stats(&to, &st, &sk);
+		struct net_client_stats ncs;
+		net_client_get_stats(&ncs);
+		/* line 10 (free unless in a portal): messages per second and the
+		 * three most frequent types (enum client_rpc_type numbers) */
+		if(ncs.active) {
+			char mstr[64];
+			snprintf(mstr, sizeof(mstr), "msg %u/s: #%d %u, #%d %u, #%d %u",
+					 (unsigned)ncs.msgs_per_s, ncs.top_type[0],
+					 (unsigned)ncs.top_count[0], ncs.top_type[1],
+					 (unsigned)ncs.top_count[1], ncs.top_type[2],
+					 (unsigned)ncs.top_count[2]);
+			gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 10, mstr,
+					   GFX_GUI_SCALE * 8, true);
+		}
+		snprintf(str, sizeof(str),
+				 "prof cl%.0f t%.0f r%.0f g%.0f f%.0f to%u in%u",
+				 gstate.stats.prof_clin_ms, gstate.stats.prof_tick_ms,
+				 gstate.stats.prof_render_ms, gstate.stats.prof_gui_ms,
+				 gstate.stats.prof_finish_ms, to,
+				 (unsigned)ncs.inbox_full);
+	}
+#else
 	snprintf(str, sizeof(str),
 	         "prof: clin %.1f  tick %.1f  render %.1f  gui %.1f  finish %.1f ms",
 	         gstate.stats.prof_clin_ms,
@@ -879,6 +958,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         gstate.stats.prof_render_ms,
 	         gstate.stats.prof_gui_ms,
 	         gstate.stats.prof_finish_ms);
+#endif
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 9, str, GFX_GUI_SCALE * 8, true);
 
 	/* Portal-Teleport-Zähler: zeigt Sekunden im Portal (1..4), bei 4s Teleport */
@@ -894,6 +974,88 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 11, "CREATIVE", GFX_GUI_SCALE * 8, true);
 	if(gstate.local_player && gstate.local_player->data.local_player.flying)
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 12, "FLYING (Sneak=down, double Jump=off)", GFX_GUI_SCALE * 8, true);
+
+	/* multiplayer: a backlog that keeps growing shows up here long before
+	 * it turns into noticeable lag */
+	struct net_host_stats nh;
+	net_host_get_stats(&nh);
+	if(nh.active) {
+		snprintf(str, sizeof(str),
+				 "net host: %d conn, queue %u msg, unsent %u KB, rtt %u ms, "
+				 "chunks in flight %d",
+				 nh.connections, (unsigned)nh.queued,
+				 (unsigned)(nh.max_unsent / 1024), (unsigned)nh.max_rtt_ms,
+				 server_stats.remote_chunks_in_flight);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 13, str,
+				   GFX_GUI_SCALE * 8, true);
+		/* is the host's network thread running and reachable? */
+		snprintf(str, sizeof(str),
+				 "net host thread: %u rounds, %u accepted, lan sent %u "
+				 "failed %u (err %d, subnet err %d, via %d), fd %d/%d",
+				 (unsigned)nh.loops, (unsigned)nh.accepted,
+				 (unsigned)nh.announce_ok, (unsigned)nh.announce_fail,
+				 nh.lan_err, nh.lan_err_subnet, nh.lan_via, nh.listen_fd,
+				 nh.lan_fd);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 17, str,
+				   GFX_GUI_SCALE * 8, true);
+		/* where do chunk frames get corrupt? */
+		snprintf(str, sizeof(str),
+				 "chunk check: %u ok, bad after encode %u, after copy %u; "
+				 "as sent %u ok, %u bad",
+				 (unsigned)nh.chk_ok, (unsigned)nh.chk_bad_encode,
+				 (unsigned)nh.chk_bad_copy, (unsigned)nh.chk_sent_ok,
+				 (unsigned)nh.chk_bad_sent);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 18, str,
+				   GFX_GUI_SCALE * 8, true);
+	}
+	struct net_client_stats nc;
+	net_client_get_stats(&nc);
+	if(nc.active) {
+		snprintf(str, sizeof(str),
+				 "net client: rtt %u ms, recv backlog %u KB, unsent %u KB, "
+				 "chunks %u/%u, inbox full %u",
+				 (unsigned)nc.rtt_ms, (unsigned)(nc.recv_backlog / 1024),
+				 (unsigned)(nc.send_backlog / 1024),
+				 (unsigned)nc.chunks_imported, (unsigned)nc.chunks_received,
+				 (unsigned)nc.inbox_full);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 14, str,
+				   GFX_GUI_SCALE * 8, true);
+	}
+
+	/* why chunks are (not) loading: "chunk_cap" = memory limit reached,
+	 * "no_candidate" = everything in range is loaded */
+	if(server_stats.chunks.free_mb >= 0)
+		snprintf(str, sizeof(str),
+				 "chunks: %d / cap %d, view %d, free %d MB, stop: %s",
+				 server_stats.chunks.loaded, server_stats.chunks.cap,
+				 server_stats.chunks.view_distance,
+				 server_stats.chunks.free_mb,
+				 server_stats.chunks.stop ? server_stats.chunks.stop : "-");
+	else
+		snprintf(str, sizeof(str), "chunks: %d, view %d, stop: %s",
+				 server_stats.chunks.loaded,
+				 server_stats.chunks.view_distance,
+				 server_stats.chunks.stop ? server_stats.chunks.stop : "-");
+	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 15, str, GFX_GUI_SCALE * 8,
+			   true);
+	if(server_stats.chunks.corrupt || server_stats.chunks.no_memory) {
+		if(server_stats.chunks.corrupt)
+			snprintf(str, sizeof(str),
+					 "!! %lu chunk(s) unreadable (%lu tries), last (%d, %d): "
+					 "%s; out of memory %lu x",
+					 server_stats.chunks.corrupt,
+					 server_stats.chunks.read_failures,
+					 server_stats.chunks.bad_x, server_stats.chunks.bad_z,
+					 server_stats.chunks.bad_reason
+						 ? server_stats.chunks.bad_reason
+						 : "?",
+					 server_stats.chunks.no_memory);
+		else
+			snprintf(str, sizeof(str), "!! chunk load out of memory %lu x",
+					 server_stats.chunks.no_memory);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 16, str,
+				   GFX_GUI_SCALE * 8, true);
+	}
 	GUTIL_TEXT_REDIRECT_END(false);
    }
 
@@ -1159,15 +1321,15 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		int sc = GFX_GUI_SCALE;
 		char gstr[96];
 		GUTIL_TEXT_REDIRECT_BEGIN(false);
-		if(gstate.gen_debug.active) {
+		if(server_stats.gen.active) {
 			snprintf(gstr, sizeof(gstr), "gen %d%% (%d, %d) %.1f c/s built %lu",
-					 gstate.gen_debug.percent, gstate.gen_debug.chunk_x,
-					 gstate.gen_debug.chunk_z, gstate.gen_debug.chunks_per_sec,
-					 gstate.gen_debug.built);
+					 server_stats.gen.percent, server_stats.gen.chunk_x,
+					 server_stats.gen.chunk_z, server_stats.gen.chunks_per_sec,
+					 server_stats.gen.built);
 			//CAVEX_DEBUG_PRINTF(gstr); CAVEX_DEBUG_PRINTF("\n");
 		} else
 			snprintf(gstr, sizeof(gstr), "gen idle %.1f c/s built %lu",
-					 gstate.gen_debug.chunks_per_sec, gstate.gen_debug.built);
+					 server_stats.gen.chunks_per_sec, server_stats.gen.built);
 
 		int tw = gutil_font_width(gstr, 8 * sc);
 		int gx = width - tw - 4 * sc;
@@ -1192,8 +1354,8 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		int bh = 2 * sc;
 		int bx = gx;
 		int by = gy + 9 * sc;
-		int fill = gstate.gen_debug.active
-			? bw * gstate.gen_debug.percent / 100
+		int fill = server_stats.gen.active
+			? bw * server_stats.gen.percent / 100
 			: 0;
 		gfx_texture(false);
 		gutil_texquad_col(bx, by, 0, 0, 0, 0, bw, bh, 64, 64, 64, 255);
