@@ -43,8 +43,16 @@ void skin_set_dir(const char* dir) {
 uint8_t* skin_decode(const uint8_t* png, size_t len) {
 	if(!png || len == 0 || len > SKIN_PNG_MAX)
 		return NULL;
-	unsigned char* rgba = NULL;
 	unsigned w, h;
+	/* check the size in the header first: lodepng reserves memory for the
+	 * claimed size before it decodes anything */
+	LodePNGState state;
+	lodepng_state_init(&state);
+	unsigned err = lodepng_inspect(&w, &h, &state, png, len);
+	lodepng_state_cleanup(&state);
+	if(err || w != SKIN_W || h != SKIN_H)
+		return NULL;
+	unsigned char* rgba = NULL;
 	if(lodepng_decode32(&rgba, &w, &h, png, len)) {
 		free(rgba);
 		return NULL;

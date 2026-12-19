@@ -47,6 +47,23 @@ static int failures = 0, checks = 0;
 
 #define TEST_DIR "test_skin_tmp/skins"
 
+/* lodepng's allocators (the test build has LODEPNG_NO_COMPILE_ALLOCATORS):
+ * they record the largest single request */
+static size_t largest_alloc = 0;
+void* lodepng_malloc(size_t size) {
+	if(size > largest_alloc)
+		largest_alloc = size;
+	return malloc(size);
+}
+void* lodepng_realloc(void* ptr, size_t size) {
+	if(size > largest_alloc)
+		largest_alloc = size;
+	return realloc(ptr, size);
+}
+void lodepng_free(void* ptr) {
+	free(ptr);
+}
+
 static uint8_t pattern[SKIN_W * SKIN_H * 4];
 
 static void make_pattern(void) {
@@ -98,6 +115,26 @@ static void test_decode_rejects(void) {
 	free(big);
 	free(ok);
 	CHECK(skin_decode(NULL, 0) == NULL, "NULL accepted");
+}
+
+/* A tiny PNG that claims to be huge must be refused before lodepng
+ * reserves memory for the claimed size (a remote client could send it). */
+static void test_decode_size_bomb(void) {
+	uint8_t px[4 * 4 * 4] = {0};
+	unsigned char* png;
+	size_t len;
+	lodepng_encode32(&png, &len, px, 4, 4);
+	/* IHDR: width at byte 16, height at byte 20 (big endian), then fix the
+	 * chunk CRC so the header itself is valid */
+	unsigned w = 2500, h = 2500;
+	png[16] = w >> 24; png[17] = w >> 16; png[18] = w >> 8; png[19] = w;
+	png[20] = h >> 24; png[21] = h >> 16; png[22] = h >> 8; png[23] = h;
+	lodepng_chunk_generate_crc(png + 8);
+	largest_alloc = 0;
+	CHECK(skin_decode(png, len) == NULL, "size bomb accepted");
+	CHECK(largest_alloc < 64 * 1024, "size bomb allocated %zu bytes",
+		  largest_alloc);
+	free(png);
 }
 
 static struct skin_recipe sample_recipe(void) {
@@ -262,6 +299,7 @@ int main(void) {
 
 	test_decode_roundtrip();
 	test_decode_rejects();
+	test_decode_size_bomb();
 	test_save_load();
 	test_bad_json();
 	test_delete();
