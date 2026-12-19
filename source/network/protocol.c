@@ -18,10 +18,12 @@
 */
 
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
 
 #include "protocol.h"
+#include "skin_table.h"
 
 /* ---------------------------------------------------------------- frames */
 
@@ -282,6 +284,15 @@ bool proto_write_server_rpc(struct wire_buf* b, const struct server_rpc* c,
 		case SRPC_CHUNK_ACK:
 			wire_u16(b, c->payload.chunk_ack.count);
 			break;
+		case SRPC_PLAYER_SKIN: {
+			const struct skin_data* d = c->payload.player_skin.skin;
+			uint16_t len = d && d->png_len <= SKIN_PNG_MAX ? d->png_len : 0;
+			static const uint8_t no_mii[SKIN_MII_LEN];
+			wire_u16(b, len);
+			wire_bytes(b, d ? d->mii : no_mii, SKIN_MII_LEN);
+			if(len)
+				wire_bytes(b, d->png, len);
+		} break;
 		case SRPC_VEHICLE_STATE:
 			wire_u32(b, c->payload.vehicle_state.entity_id);
 			w_vec3(b, c->payload.vehicle_state.pos);
@@ -436,6 +447,21 @@ enum proto_result proto_read_server_rpc(struct wire_reader* r,
 		case SRPC_CHUNK_ACK:
 			c->payload.chunk_ack.count = wire_get_u16(r);
 			break;
+		case SRPC_PLAYER_SKIN: {
+			uint16_t len = wire_get_u16(r);
+			const uint8_t* mii = wire_get_view(r, SKIN_MII_LEN);
+			const uint8_t* png = len <= SKIN_PNG_MAX ? wire_get_view(r, len)
+													 : NULL;
+			if(r->err || !mii || !png)
+				return PROTO_ERROR;
+			struct skin_data* d = malloc(sizeof(*d) + len);
+			if(!d)
+				return PROTO_ERROR;
+			d->png_len = len;
+			memcpy(d->mii, mii, SKIN_MII_LEN);
+			memcpy(d->png, png, len);
+			c->payload.player_skin.skin = d;
+		} break;
 		case SRPC_VEHICLE_STATE:
 			c->payload.vehicle_state.entity_id = wire_get_u32(r);
 			r_vec3(r, c->payload.vehicle_state.pos);
@@ -749,6 +775,21 @@ bool proto_write_client_rpc(struct wire_buf* b, const struct client_rpc* c,
 		case CRPC_PLAYER_SET_OXYGEN:
 			wire_u16(b, (uint16_t)c->payload.player_set_oxygen.oxygen);
 			break;
+		case CRPC_PLAYER_SKIN: {
+			/* the bytes come from the skin table (no copy per receiver) */
+			uint8_t mii[SKIN_MII_LEN] = {0};
+			uint8_t* png = malloc(SKIN_PNG_MAX);
+			size_t len = png ? skin_table_get(c->payload.player_skin.slot,
+											  png, mii)
+							 : 0;
+			wire_u32(b, c->payload.player_skin.entity_id);
+			wire_u16(b, c->payload.player_skin.slot);
+			wire_u16(b, (uint16_t)len);
+			wire_bytes(b, mii, SKIN_MII_LEN);
+			if(len)
+				wire_bytes(b, png, len);
+			free(png);
+		} break;
 		/* no payload */
 		case CRPC_WORLD_LOADED:
 		case CRPC_PORTAL_LOADING:
@@ -949,6 +990,22 @@ enum proto_result proto_read_client_rpc(struct wire_reader* r,
 		case CRPC_PLAYER_SET_OXYGEN:
 			c->payload.player_set_oxygen.oxygen = (int16_t)wire_get_u16(r);
 			break;
+		case CRPC_PLAYER_SKIN: {
+			c->payload.player_skin.entity_id = wire_get_u32(r);
+			c->payload.player_skin.slot = wire_get_u16(r);
+			uint16_t len = wire_get_u16(r);
+			const uint8_t* mii = wire_get_view(r, SKIN_MII_LEN);
+			const uint8_t* png = len <= SKIN_PNG_MAX ? wire_get_view(r, len)
+													 : NULL;
+			if(r->err || !mii || !png)
+				return PROTO_ERROR;
+			/* stored for the client; len 0: the player has no skin (any
+			 * more). A full table just means the default skin. */
+			if(len)
+				skin_table_put(c->payload.player_skin.slot, png, len, mii);
+			else
+				skin_table_remove(c->payload.player_skin.slot);
+		} break;
 		case CRPC_WORLD_LOADED:
 		case CRPC_PORTAL_LOADING:
 			break;

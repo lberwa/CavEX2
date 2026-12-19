@@ -25,6 +25,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct skin_data;
+
 /* local slots of one client (= SVOUT_LOCAL_SLOTS) and the save key of each
  * ("p_" + player id) */
 #define SRPC_LOCAL_SLOTS 4
@@ -62,6 +64,7 @@ enum server_rpc_type {
 	SRPC_SERVER_CONFIG,   /* host-only server tuning (ignored from remote) */
 	SRPC_VEHICLE_STATE,   /* rider reports its boat/minecart (10 Hz) */
 	SRPC_CHUNK_ACK,       /* remote client imported N chunks (flow control) */
+	SRPC_PLAYER_SKIN,     /* a player's skin, once after joining a world */
 	/* internal, sent by the network host thread only (never on the wire) */
 	SRPC_PLAYER_JOIN,  /* remote player got slot player_id */
 	SRPC_PLAYER_LEAVE, /* remote player in slot player_id disconnected */
@@ -111,6 +114,10 @@ struct server_rpc {
 		struct {
 			uint16_t count;
 		} chunk_ack;
+		struct {
+			/* malloc'd, the receiver frees it (skin_table.h) */
+			struct skin_data* skin;
+		} player_skin;
 		struct {
 			uint32_t entity_id;
 			float pos[3];

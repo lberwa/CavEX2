@@ -33,6 +33,7 @@
 #include "net_conn.h"
 #include "net_socket.h"
 #include "protocol.h"
+#include "skin_table.h"
 
 static int failures = 0;
 static int checks = 0;
@@ -664,7 +665,164 @@ static void test_loopback(void) {
 	CHECK(chunk_bufs_live == 0, "chunk buffers leaked: %d", chunk_bufs_live);
 }
 
+/* ---------------------------------------------------------------- skins */
+
+static struct skin_data* make_skin(size_t len, uint8_t seed) {
+	struct skin_data* d = malloc(sizeof(*d) + len);
+	d->png_len = (uint16_t)len;
+	for(int i = 0; i < SKIN_MII_LEN; i++)
+		d->mii[i] = (uint8_t)(seed + i);
+	for(size_t i = 0; i < len; i++)
+		d->png[i] = (uint8_t)(seed * 3 + i * 7);
+	return d;
+}
+
+static void test_skin_srpc_roundtrip(void) {
+	struct server_rpc in;
+	memset(&in, 0, sizeof(in));
+	in.type = SRPC_PLAYER_SKIN;
+	in.payload.player_skin.skin = make_skin(3000, 5);
+	struct wire_buf a;
+	wire_init(&a);
+	CHECK(proto_write_server_rpc(&a, &in, 3), "skin srpc: encode");
+	struct server_rpc out;
+	uint16_t net_id;
+	struct wire_reader r;
+	wire_reader_init(&r, a.data, a.len);
+	CHECK(proto_read_server_rpc(&r, &out, &net_id) == PROTO_OK,
+		  "skin srpc: decode");
+	struct skin_data* d = out.payload.player_skin.skin;
+	CHECK(d && d->png_len == 3000
+			  && !memcmp(d->png, in.payload.player_skin.skin->png, 3000)
+			  && !memcmp(d->mii, in.payload.player_skin.skin->mii,
+						 SKIN_MII_LEN),
+		  "skin srpc: payload differs");
+	CHECK(wire_remaining(&r) == 0, "skin srpc: trailing bytes");
+	free(d);
+	free(in.payload.player_skin.skin);
+
+	/* every truncation is an error, never a crash or a leak */
+	for(size_t cut = 0; cut < a.len; cut += 97) {
+		struct wire_reader t;
+		wire_reader_init(&t, a.data, cut);
+		struct server_rpc o;
+		CHECK(proto_read_server_rpc(&t, &o, &net_id) == PROTO_ERROR,
+			  "skin srpc: cut %zu accepted", cut);
+	}
+	wire_free(&a);
+}
+
+static void test_skin_srpc_oversize(void) {
+	struct wire_buf a;
+	wire_init(&a);
+	wire_u8(&a, SRPC_PLAYER_SKIN);
+	wire_u16(&a, 0);
+	wire_u16(&a, SKIN_PNG_MAX + 1);
+	uint8_t zero[SKIN_MII_LEN] = {0};
+	wire_bytes(&a, zero, sizeof(zero));
+	uint8_t* big = calloc(1, SKIN_PNG_MAX + 1);
+	wire_bytes(&a, big, SKIN_PNG_MAX + 1);
+	free(big);
+	struct server_rpc out;
+	uint16_t net_id;
+	struct wire_reader r;
+	wire_reader_init(&r, a.data, a.len);
+	CHECK(proto_read_server_rpc(&r, &out, &net_id) == PROTO_ERROR,
+		  "skin srpc: oversize accepted");
+	wire_free(&a);
+}
+
+static void test_skin_crpc_roundtrip(void) {
+	struct skin_data* d = make_skin(1234, 9);
+	CHECK(skin_table_put(7, d->png, d->png_len, d->mii), "table put");
+	struct client_rpc in;
+	memset(&in, 0, sizeof(in));
+	in.type = CRPC_PLAYER_SKIN;
+	in.payload.player_skin.entity_id = 0xFF000007u;
+	in.payload.player_skin.slot = 7;
+	struct wire_buf a;
+	wire_init(&a);
+	CHECK(proto_write_client_rpc(&a, &in, 1), "skin crpc: encode");
+	skin_table_clear();
+
+	/* a truncated message leaves the table alone */
+	struct wire_reader t;
+	wire_reader_init(&t, a.data, a.len - 1);
+	struct client_rpc out;
+	uint16_t net_id;
+	CHECK(proto_read_client_rpc(&t, &out, &net_id, test_chunk_alloc,
+								test_chunk_release)
+			  == PROTO_ERROR,
+		  "skin crpc: cut accepted");
+	uint8_t png[SKIN_PNG_MAX], mii[SKIN_MII_LEN];
+	CHECK(skin_table_get(7, png, mii) == 0, "skin crpc: cut stored");
+
+	struct wire_reader r;
+	wire_reader_init(&r, a.data, a.len);
+	CHECK(proto_read_client_rpc(&r, &out, &net_id, test_chunk_alloc,
+								test_chunk_release)
+			  == PROTO_OK,
+		  "skin crpc: decode");
+	CHECK(out.type == CRPC_PLAYER_SKIN
+			  && out.payload.player_skin.entity_id == 0xFF000007u
+			  && out.payload.player_skin.slot == 7,
+		  "skin crpc: header differs");
+	CHECK(skin_table_get(7, png, mii) == 1234 && !memcmp(png, d->png, 1234)
+			  && !memcmp(mii, d->mii, SKIN_MII_LEN),
+		  "skin crpc: table differs");
+	free(d);
+	wire_free(&a);
+	skin_table_clear();
+}
+
+static void test_skin_crpc_empty(void) {
+	skin_table_clear();
+	struct client_rpc in;
+	memset(&in, 0, sizeof(in));
+	in.type = CRPC_PLAYER_SKIN;
+	in.payload.player_skin.entity_id = 0xFF000009u;
+	in.payload.player_skin.slot = 9;
+	struct wire_buf a;
+	wire_init(&a);
+	CHECK(proto_write_client_rpc(&a, &in, 1), "skin crpc empty: encode");
+	/* the receiver had an old skin for this slot: it goes away */
+	uint8_t one[4] = {1, 2, 3, 4}, mii[SKIN_MII_LEN] = {0};
+	skin_table_put(9, one, sizeof(one), mii);
+	struct wire_reader r;
+	wire_reader_init(&r, a.data, a.len);
+	struct client_rpc out;
+	uint16_t net_id;
+	CHECK(proto_read_client_rpc(&r, &out, &net_id, test_chunk_alloc,
+								test_chunk_release)
+			  == PROTO_OK,
+		  "skin crpc empty: decode");
+	uint8_t png[SKIN_PNG_MAX];
+	CHECK(skin_table_get(9, png, mii) == 0, "skin crpc empty: not removed");
+	wire_free(&a);
+}
+
+static void test_skin_table_limits(void) {
+	uint8_t png[16] = {0}, mii[SKIN_MII_LEN] = {0};
+	CHECK(!skin_table_put(1024, png, sizeof(png), mii), "slot 1024 accepted");
+	uint8_t* big = calloc(1, SKIN_PNG_MAX + 1);
+	CHECK(!skin_table_put(1, big, SKIN_PNG_MAX + 1, mii), "oversize accepted");
+	CHECK(!skin_table_put(1, big, 0, mii), "empty accepted");
+	free(big);
+	CHECK(skin_table_put(1023, png, sizeof(png), mii), "slot 1023 refused");
+	skin_table_remove(1023);
+	uint8_t out[SKIN_PNG_MAX];
+	CHECK(skin_table_get(1023, out, mii) == 0, "remove failed");
+	CHECK(skin_table_get(5000, out, mii) == 0, "far slot not empty");
+}
+
 int main(void) {
+	skin_table_init();
+	printf("skins\n");
+	test_skin_srpc_roundtrip();
+	test_skin_srpc_oversize();
+	test_skin_crpc_roundtrip();
+	test_skin_crpc_empty();
+	test_skin_table_limits();
 	printf("wire\n");
 	test_wire();
 	printf("handshake codec\n");

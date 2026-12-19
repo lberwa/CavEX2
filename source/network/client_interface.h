@@ -67,6 +67,7 @@ enum client_rpc_type {
 	CRPC_PLAYER_EQUIP, /* held item and armor of another player */
 	CRPC_VEHICLE_STATE, /* boat/minecart driven by another player */
 	CRPC_PLAYER_SET_OXYGEN, /* server-side air supply for the bubble HUD */
+	CRPC_PLAYER_SKIN, /* skin of another player; bytes in the skin table */
 };
 
 /* entity ids of players (other players are shown as remote-player entities);
@@ -209,6 +210,10 @@ struct client_rpc {
 		struct {
 			int16_t oxygen;
 		} player_set_oxygen;
+		struct {
+			uint32_t entity_id;
+			uint16_t slot; /* server player slot, key of the skin table */
+		} player_skin;
 		struct {
 			bool creative;
 		} gamemode;

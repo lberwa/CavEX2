@@ -383,6 +383,7 @@ set(CAVEX_SOURCES
 				source/sound/block_sound.c
 				source/network/wire.c
 				source/network/protocol.c
+				source/network/skin_table.c
 				source/network/net_socket.c
 				source/network/net_conn.c
 				source/network/server_out.c
@@ -535,6 +536,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/network/test_protocol.c
         source/network/wire.c
         source/network/protocol.c
+        source/network/skin_table.c
         source/network/net_socket.c
         source/network/net_conn.c
         ${CAVEX_TLS_SOURCES}
@@ -599,6 +601,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/network/test_tls.c
         source/network/net_conn.c
         source/network/protocol.c
+        source/network/skin_table.c
         source/network/wire.c
         source/network/net_tls.c
         source/network/net_tls_roots.c
@@ -626,6 +629,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/network/net_probe.c
         source/network/wire.c
         source/network/protocol.c
+        source/network/skin_table.c
         source/network/net_socket.c
         source/network/net_conn.c
         source/network/net_lan.c
@@ -697,6 +701,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/network/lobby_proto.c
         source/network/wire.c
         source/network/protocol.c
+        source/network/skin_table.c
         source/network/net_socket.c
         source/network/net_conn.c
         ${CAVEX_TLS_SOURCES}
