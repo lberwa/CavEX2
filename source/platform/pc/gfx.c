@@ -165,6 +165,8 @@ static int fb_height = GFX_PC_WINDOW_HEIGHT;
 #define GUI_BASE_HEIGHT GFX_PC_WINDOW_HEIGHT
 static GLuint fbo_gui = 0;
 static GLuint fbo_gui_tex = 0;
+/* depth for 3D models drawn in the GUI (player preview) */
+static GLuint fbo_gui_depth = 0;
 static GLuint composite_prog = 0;
 static int gui_logical_w = GUI_BASE_WIDTH;
 static int gui_logical_h = GUI_BASE_HEIGHT;
@@ -303,6 +305,10 @@ static void gfx_resize_gui_fbo(int win_w, int win_h) {
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gui_logical_w, gui_logical_h, 0,
 				 GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 	glBindTexture(GL_TEXTURE_2D, 0);
+	glBindRenderbuffer(GL_RENDERBUFFER, fbo_gui_depth);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, gui_logical_w,
+						  gui_logical_h);
+	glBindRenderbuffer(GL_RENDERBUFFER, 0);
 }
 
 void gfx_apply_render_scale(int pct) {
@@ -439,7 +445,7 @@ void gfx_setup() {
 	if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
 		CAVEX_DEBUG_PRINTF("FBO incomplete\n");
 
-	/* Create the fixed-resolution GUI FBO (color only, GL_NEAREST so it stays
+	/* Create the fixed-resolution GUI FBO (color + depth, GL_NEAREST so it stays
 	 * pixelated when upscaled). Cleared transparent so the 3D shows through. */
 	glGenTextures(1, &fbo_gui_tex);
 	glBindTexture(GL_TEXTURE_2D, fbo_gui_tex);
@@ -455,10 +461,19 @@ void gfx_setup() {
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo_gui);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
 						   fbo_gui_tex, 0);
+	/* without depth, the far arm of a turning player model showed in front */
+	glGenRenderbuffers(1, &fbo_gui_depth);
+	glBindRenderbuffer(GL_RENDERBUFFER, fbo_gui_depth);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, gui_logical_w,
+						  gui_logical_h);
+	glBindRenderbuffer(GL_RENDERBUFFER, 0);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+							  GL_RENDERBUFFER, fbo_gui_depth);
 	if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
 		CAVEX_DEBUG_PRINTF("GUI FBO incomplete\n");
 	glClearColor(0, 0, 0, 0);
-	glClear(GL_COLOR_BUFFER_BIT);
+	glDepthMask(GL_TRUE);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 	/* Minimal passthrough shader to composite the GUI FBO onto the screen. */
 	composite_prog = create_shader(
@@ -627,11 +642,12 @@ void gfx_finish(bool vsync) {
 
 	glfwSwapBuffers(window); /* blockiert bis VSync → exakt 60 fps wenn Frame < 16 ms */
 
-	/* clear the GUI FBO transparent for the next frame */
+	/* clear the GUI FBO transparent (and its depth) for the next frame */
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo_gui);
 	glViewport(0, 0, gui_logical_w, gui_logical_h);
 	glClearColor(0, 0, 0, 0);
-	glClear(GL_COLOR_BUFFER_BIT);
+	glDepthMask(GL_TRUE);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 	/* clear the 3D FBO for the next frame */
 	glBindFramebuffer(GL_FRAMEBUFFER, fbo);

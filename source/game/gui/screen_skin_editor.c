@@ -24,6 +24,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <time.h>
 
@@ -60,7 +61,11 @@ static struct skin_recipe recipe;
 static struct tex_gfx preview;
 static bool preview_ok;
 static bool dirty;
-static float yaw;
+static float yaw, pitch;
+/* once the player turned the preview, it stops turning by itself */
+static bool turned;
+static bool dragging;
+static float drag_x, drag_y;
 static int requested = ARG_NONE;
 static char row_labels[SKIN_CAT_COUNT][32];
 
@@ -110,6 +115,9 @@ void screen_skin_editor_open(const char* id, const char* name,
 	if(!skin_load_recipe(player_id, &recipe))
 		skin_recipe_default(&recipe);
 	yaw = 30.0F;
+	pitch = -10.0F;
+	turned = false;
+	dragging = false;
 	dirty = true;
 	screen_set(&screen_skin_editor);
 }
@@ -129,15 +137,18 @@ static void screen_skin_editor_reset(struct screen* s, int width, int height) {
 }
 
 static void screen_skin_editor_update(struct screen* s, float dt) {
-	/* the shoulder buttons turn the preview, otherwise it turns slowly */
-	if(input_held(IB_SCROLL_LEFT, SE_PLAYER))
+	/* dragging with the pointer or the shoulder buttons turn the preview;
+	 * until then it turns slowly by itself */
+	if(input_held(IB_SCROLL_LEFT, SE_PLAYER)) {
 		yaw -= 120.0F * dt;
-	else if(input_held(IB_SCROLL_RIGHT, SE_PLAYER))
+		turned = true;
+	} else if(input_held(IB_SCROLL_RIGHT, SE_PLAYER)) {
 		yaw += 120.0F * dt;
-	else
+		turned = true;
+	} else if(!turned && !dragging) {
 		yaw += 25.0F * dt;
-	if(yaw > 360.0F)
-		yaw -= 360.0F;
+	}
+	yaw = fmodf(yaw, 360.0F);
 	if(yaw < 0.0F)
 		yaw += 360.0F;
 
@@ -190,7 +201,7 @@ static void render_preview(int ox, int oy) {
 	glm_mat4_identity(view);
 	glm_translate(view, (vec3) {ox + 105.0F, oy + 180.0F, 0.0F});
 	glm_scale(view, (vec3) {6.0F, -6.0F, 1.0F});
-	glm_rotate_x(view, glm_rad(-10.0F), view);
+	glm_rotate_x(view, glm_rad(pitch), view);
 	glm_rotate_y(view, glm_rad(yaw), view);
 	glm_translate(view, (vec3) {0.0F, 10.0F, 0.0F});
 
@@ -200,6 +211,32 @@ static void render_preview(int ox, int oy) {
 	gfx_write_buffers(true, false, false);
 	gfx_matrix_modelview(GLM_MAT4_IDENTITY);
 #endif
+}
+
+/* the pointer (design coordinates) turns the preview while dragged on it */
+static void drag_preview(bool ptr, float px, float py, int ox, int oy) {
+	if(!ptr || !input_held(IB_GUI_CLICK, SE_PLAYER)) {
+		dragging = false;
+		return;
+	}
+	if(!dragging) {
+		/* a drag starts on the preview area (no buttons there) */
+		bool inside = px >= ox && px < ox + 195 && py >= oy + 30
+			&& py < oy + SE_DESIGN_H - 40;
+		if(!inside)
+			return;
+		dragging = true;
+		turned = true;
+	} else {
+		yaw += (px - drag_x) * 1.2F;
+		pitch -= (py - drag_y) * 0.6F;
+		if(pitch > 45.0F)
+			pitch = 45.0F;
+		if(pitch < -45.0F)
+			pitch = -45.0F;
+	}
+	drag_x = px;
+	drag_y = py;
 }
 
 static void render_rows(int ox, int oy) {
@@ -251,6 +288,7 @@ static void screen_skin_editor_render2D(struct screen* s, int width,
 	if(message[0])
 		gutil_text_fit(vw / 2, oy + 312, message, 12, vw - 20);
 
+	drag_preview(ptr, px, py, ox, oy);
 	render_preview(ox, oy);
 	render_rows(ox, oy);
 
