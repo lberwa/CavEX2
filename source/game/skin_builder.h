@@ -1,0 +1,50 @@
+/*
+	Copyright (c) 2026 lberwa
+
+	This file is part of CavEX.
+
+	CavEX is free software: you can redistribute it and/or modify
+	it under the terms of the GNU General Public License as published by
+	the Free Software Foundation, either version 3 of the License, or
+	(at your option) any later version.
+
+	CavEX is distributed in the hope that it will be useful,
+	but WITHOUT ANY WARRANTY; without even the implied warranty of
+	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+	GNU General Public License for more details.
+
+	You should have received a copy of the GNU General Public License
+	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#ifndef SKIN_BUILDER_H
+#define SKIN_BUILDER_H
+
+/* The skin builder's templates: part images <dir>/<category>_<n>.png (64x32,
+ * skin layout) are laid over each other; grey pixels of colourable
+ * categories are tinted with the chosen palette colour. Hair, beard and
+ * glasses have "none" as option 0 (their files start at 1). Parts are only
+ * kept in RAM between skin_parts_load and skin_parts_free (~8 KiB each). */
+
+#include <stdint.h>
+
+#include "skin.h"
+
+#define SKIN_PALETTE_SIZE 12
+
+/* returns the number of part images found */
+int skin_parts_load(const char* dir);
+void skin_parts_free(void);
+/* options of a category (>= 1, includes "none" where allowed) */
+int skin_parts_count(enum skin_cat c);
+/* colours of a category, 0 = the category is not coloured */
+int skin_palette_count(enum skin_cat c);
+/* UI label */
+const char* skin_cat_name(enum skin_cat c);
+
+void skin_recipe_default(struct skin_recipe* r);
+void skin_recipe_random(struct skin_recipe* r, uint32_t seed);
+/* rgba: SKIN_W * SKIN_H * 4 bytes; out-of-range choices count as 0 */
+void skin_compose(const struct skin_recipe* r, uint8_t* rgba);
+
+#endif

@@ -31,6 +31,7 @@
 
 #include "../lodepng/lodepng.h"
 #include "skin.h"
+#include "skin_builder.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond, ...)                                                       \
@@ -158,6 +159,93 @@ static void test_path_safety(void) {
 	CHECK(!skin_load_png("../x", png, &len), "load ../x accepted");
 }
 
+/* opaque area of the classic 64x32 layout (head, body, arms, legs) */
+static bool in_body(int x, int y) {
+	if(y < 8)
+		return x >= 8 && x < 24;
+	if(y < 16)
+		return x < 32;
+	if(y < 20)
+		return (x >= 4 && x < 12) || (x >= 20 && x < 36) || (x >= 44 && x < 52);
+	return x < 56;
+}
+
+#define PARTS_DIR "../assets/skin_parts"
+
+static void test_parts_load(void) {
+	CHECK(skin_parts_load(PARTS_DIR) > 0, "no parts found");
+	CHECK(skin_parts_count(SKIN_CAT_HAIR) >= 2, "hair count %d",
+		  skin_parts_count(SKIN_CAT_HAIR));
+	CHECK(skin_parts_count(SKIN_CAT_TOP) >= 2, "top count");
+	CHECK(skin_palette_count(SKIN_CAT_TOP) > 0, "top has no palette");
+	CHECK(skin_palette_count(SKIN_CAT_FACE) == 0, "face has a palette");
+	CHECK(skin_cat_name(SKIN_CAT_HAIR) && *skin_cat_name(SKIN_CAT_HAIR),
+		  "no name");
+	skin_parts_free();
+}
+
+static void test_compose_default(void) {
+	skin_parts_load(PARTS_DIR);
+	struct skin_recipe r;
+	skin_recipe_default(&r);
+	static uint8_t rgba[SKIN_W * SKIN_H * 4];
+	skin_compose(&r, rgba);
+	bool opaque = true;
+	for(int y = 0; y < SKIN_H; y++)
+		for(int x = 0; x < SKIN_W; x++)
+			if(in_body(x, y) && rgba[(x + y * SKIN_W) * 4 + 3] != 255)
+				opaque = false;
+	CHECK(opaque, "body not opaque");
+	/* the cheeks (head front, row 14) show the skin tone, not grey */
+	const uint8_t* c = rgba + (9 + 14 * SKIN_W) * 4;
+	CHECK(!(c[0] == c[1] && c[1] == c[2]), "cheek is grey %d %d %d", c[0],
+		  c[1], c[2]);
+	/* different tops give different pixels on the chest */
+	static uint8_t other[SKIN_W * SKIN_H * 4];
+	r.color[SKIN_CAT_TOP] = (uint8_t)(r.color[SKIN_CAT_TOP] + 1);
+	skin_compose(&r, other);
+	CHECK(memcmp(rgba + (22 + 24 * SKIN_W) * 4, other + (22 + 24 * SKIN_W) * 4,
+				 3),
+		  "top colour has no effect");
+	skin_parts_free();
+}
+
+static void test_compose_deterministic(void) {
+	skin_parts_load(PARTS_DIR);
+	struct skin_recipe a, b;
+	skin_recipe_random(&a, 1234);
+	skin_recipe_random(&b, 1234);
+	CHECK(!memcmp(&a, &b, sizeof(a)), "random not deterministic");
+	for(int c = 0; c < SKIN_CAT_COUNT; c++) {
+		CHECK(a.part[c] < skin_parts_count(c), "part out of range");
+		CHECK(skin_palette_count(c) == 0 || a.color[c] < skin_palette_count(c),
+			  "colour out of range");
+	}
+	static uint8_t x[SKIN_W * SKIN_H * 4], y[SKIN_W * SKIN_H * 4];
+	skin_compose(&a, x);
+	skin_compose(&b, y);
+	CHECK(!memcmp(x, y, sizeof(x)), "compose not deterministic");
+	skin_parts_free();
+}
+
+static void test_parts_missing(void) {
+	CHECK(skin_parts_load("does_not_exist") == 0, "found parts");
+	struct skin_recipe r;
+	skin_recipe_default(&r);
+	static uint8_t rgba[SKIN_W * SKIN_H * 4];
+	skin_compose(&r, rgba);
+	bool opaque = true;
+	for(int y = 0; y < SKIN_H; y++)
+		for(int x = 0; x < SKIN_W; x++)
+			if(in_body(x, y) && rgba[(x + y * SKIN_W) * 4 + 3] != 255)
+				opaque = false;
+	CHECK(opaque, "fallback body not opaque");
+	/* an out-of-range recipe does not crash either */
+	memset(&r, 200, sizeof(r));
+	skin_compose(&r, rgba);
+	skin_parts_free();
+}
+
 int main(void) {
 	mkdir("test_skin_tmp", 0755);
 	skin_set_dir(TEST_DIR); /* does not exist yet: skin_save creates it */
@@ -169,6 +257,10 @@ int main(void) {
 	test_bad_json();
 	test_delete();
 	test_path_safety();
+	test_parts_load();
+	test_compose_default();
+	test_compose_deterministic();
+	test_parts_missing();
 
 	remove(TEST_DIR "/abc.png");
 	remove(TEST_DIR "/abc.json");

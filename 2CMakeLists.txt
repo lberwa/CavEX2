@@ -286,6 +286,7 @@ set(CAVEX_SOURCES
 				source/game/camera.c
 				source/game/game_state.c
 				source/game/skin.c
+				source/game/skin_builder.c
 
 				source/item/window_container.c
 				source/item/inventory.c
@@ -560,6 +561,7 @@ if(IS_PC_BUILD AND NOT WIN32)
     add_executable(test_skin
         source/game/test_skin.c
         source/game/skin.c
+        source/game/skin_builder.c
         source/lodepng/lodepng.c
         source/parson/parson.c
     )
