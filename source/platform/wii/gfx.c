@@ -42,6 +42,17 @@ static uint8_t colors[256 * 3] ATTRIBUTE_ALIGN(32);
 static bool gfx_matrix_texture_prev = false;
 static bool gfx_fog_prev = false;
 
+/* the state a foreign GX user (MiiKit) changes: kept to set it again
+ * (gfx_wii_restore_draw_state) */
+static uint8_t gfx_frac_last = 8;
+static enum gfx_blend gfx_blend_last = MODE_BLEND;
+static bool gfx_alpha_test_last = true;
+static enum cull_func gfx_cull_last = MODE_BACK;
+static bool gfx_texture_last = true;
+static bool gfx_lighting_last = true;
+static struct tex_gfx* gfx_tex0_last = NULL;
+static void* gfx_clr_array_last = NULL;
+
 static uint32_t gfx_depth_last = GX_TRUE;
 static uint32_t gfx_depth_test_last = GX_TRUE;
 static uint32_t gfx_depth_func_last = GX_LEQUAL;
@@ -71,6 +82,7 @@ void* gfx_wii_backbuffer(void) {
 }
 
 static void gfx_apply_texcoord_frac(uint8_t frac) {
+	gfx_frac_last = frac;
 	GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_U16, frac); // Block-Pfad: U16 erlaubt >256er-Atlas
 	GX_SetVtxAttrFmt(GX_VTXFMT2, GX_VA_TEX0, GX_TEX_ST, GX_U16, frac); // GUI-Quads: frac muss zur gebundenen Textur passen (z.B. 512er-Atlas in gutil_bg)
 	GX_SetVtxAttrFmt(GX_VTXFMT3, GX_VA_TEX0, GX_TEX_ST, GX_U8, frac);
@@ -428,6 +440,7 @@ void gfx_flip_buffers(float* gpu_wait, float* vsync_wait) {
 void gfx_bind_texture(struct tex_gfx* tex) {
 	assert(tex);
 	tex_gfx_bind(tex, GX_TEXMAP0);
+	gfx_tex0_last = tex;
 	gfx_texcoord_div_x = tex->width > 0 ? (float)tex->width : 256.0f;
 	gfx_texcoord_div_y = tex->height > 0 ? (float)tex->height : 256.0f;
 	uint32_t max_dim = tex->width > tex->height ? tex->width : tex->height;
@@ -441,6 +454,7 @@ void gfx_set_block_atlas_size(size_t atlas_size) {
 void gfx_bind_texture_virtual(struct tex_gfx* tex) {
 	assert(tex);
 	tex_gfx_bind(tex, GX_TEXMAP0);
+	gfx_tex0_last = tex;
 	gfx_set_texcoord_div(256.0f);
 }
 
@@ -674,8 +688,18 @@ void gfx_matrix_projection(mat4 proj, bool is_perspective) {
 	assert(proj);
 
 	mat4 convert;
-	glm_translate_make(convert, (vec3) {0, 0, -1});
-	convert[3][3] = 2.0F;
+	if(is_perspective) {
+		glm_translate_make(convert, (vec3) {0, 0, -1});
+		convert[3][3] = 2.0F;
+	} else {
+		/* OpenGL's depth -1..1 to GX's -1..0: z' = z / 2 - 1 / 2. GX ignores
+		 * w in an orthographic projection, so the perspective's conversion
+		 * above gave -2..0 here: everything in front of z = 0 was cut off
+		 * (the front half of the skin editor's preview) */
+		glm_mat4_identity(convert);
+		convert[2][2] = 0.5F;
+		convert[3][2] = -0.5F;
+	}
 	glm_mat4_mul(convert, proj, convert);
 	glm_mat4_transpose(convert);
 
@@ -740,6 +764,7 @@ void gfx_fog(bool enable) {
 }
 
 void gfx_blending(enum gfx_blend mode) {
+	gfx_blend_last = mode;
 	switch(mode) {
 		case MODE_BLEND:
 			GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA,
@@ -762,6 +787,7 @@ void gfx_blending(enum gfx_blend mode) {
 }
 
 void gfx_alpha_test(bool enable) {
+	gfx_alpha_test_last = enable;
 	if(enable) {
 		GX_SetAlphaCompare(GX_GEQUAL, 16, GX_AOP_AND, GX_ALWAYS, 0);
 		GX_SetZCompLoc(GX_FALSE);
@@ -796,11 +822,57 @@ void gfx_depth_func(enum depth_func func) {
 }
 
 void gfx_texture(bool enable) {
+	gfx_texture_last = enable;
 	GX_SetTevOp(GX_TEVSTAGE0, enable ? GX_MODULATE : GX_PASSCLR);
 }
 
 void gfx_lighting(bool enable) {
+	gfx_lighting_last = enable;
 	GX_SetVtxDesc(GX_VA_CLR0, enable ? GX_INDEX8 : GX_DIRECT);
+}
+
+/* After a foreign GX user (MiiKit's mii_draw) drew: sets the drawing state
+ * this file keeps again (vertex formats and descriptor, colour channel,
+ * TEV, texture coordinates, fog stages, Z, blending, alpha, culling, the
+ * bound texture). Not the projection, viewport or frame pipeline. */
+void gfx_wii_restore_draw_state(void) {
+	GX_ClearVtxDesc();
+	GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);
+	GX_SetVtxDesc(GX_VA_CLR0, gfx_lighting_last ? GX_INDEX8 : GX_DIRECT);
+	GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+
+	GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 8);
+	GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGB, GX_RGB8, 0);
+	GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+	GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
+	GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+	gfx_apply_texcoord_frac(gfx_frac_last);
+	GX_SetArray(GX_VA_CLR0, gfx_clr_array_last ? gfx_clr_array_last : colors,
+				3 * sizeof(uint8_t));
+	GX_InvVtxCache();
+
+	/* GX_Init's colour channel: unlit, the vertex colour */
+	GX_SetNumChans(1);
+	GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX,
+				   GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
+
+	GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+	GX_SetTevOp(GX_TEVSTAGE0, gfx_texture_last ? GX_MODULATE : GX_PASSCLR);
+	GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0,
+					  gfx_matrix_texture_prev ? GX_TEXMTX0 : GX_IDENTITY);
+	GX_SetTexCoordGen(GX_TEXCOORD1, GX_TG_MTX2x4, GX_TG_POS, GX_TEXMTX1);
+	/* the fog's second stage */
+	bool fog = gfx_fog_prev;
+	gfx_fog_prev = !fog;
+	gfx_fog(fog);
+
+	GX_SetCurrentMtx(GX_PNMTX0);
+	GX_SetZMode(gfx_depth_test_last, gfx_depth_func_last, gfx_depth_last);
+	gfx_blending(gfx_blend_last);
+	gfx_alpha_test(gfx_alpha_test_last);
+	gfx_cull_func(gfx_cull_last);
+	if(gfx_tex0_last)
+		tex_gfx_bind(gfx_tex0_last, GX_TEXMAP0);
 }
 
 void gfx_hurt_flash(float amount) {
@@ -808,6 +880,7 @@ void gfx_hurt_flash(float amount) {
 
 	if(amount <= 0.0F) {
 		GX_SetArray(GX_VA_CLR0, colors, 3 * sizeof(uint8_t));
+		gfx_clr_array_last = colors;
 		return;
 	}
 
@@ -826,9 +899,11 @@ void gfx_hurt_flash(float amount) {
 	DCStoreRange(colors_hurt, sizeof(colors_hurt));
 	GX_InvVtxCache();
 	GX_SetArray(GX_VA_CLR0, colors_hurt, 3 * sizeof(uint8_t));
+	gfx_clr_array_last = colors_hurt;
 }
 
 void gfx_cull_func(enum cull_func func) {
+	gfx_cull_last = func;
 	switch(func) {
 		case MODE_NONE: GX_SetCullMode(GX_CULL_NONE); break;
 		case MODE_BACK: GX_SetCullMode(GX_CULL_BACK); break;

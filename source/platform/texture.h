@@ -153,6 +153,11 @@ void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 				  enum tex_format type, bool linear);
 /* Laedt filename in tex. Fehlt die Datei, wird stattdessen ein magenta/schwarzes
    "missing texture"-Karomuster geladen und false zurueckgegeben. */
+/* Frees the GPU object and all copies of a texture loaded with
+ * tex_gfx_load and zeroes *tex. Safe on a zeroed struct. On the Wii it waits
+ * for the GPU to finish first, so a texture used in the current frame can be
+ * freed. */
+void tex_gfx_unload(struct tex_gfx* tex);
 bool tex_gfx_load_file(struct tex_gfx* tex, const char* filename,
 					   enum tex_format type, bool linear);
 void tex_gfx_bind(struct tex_gfx* tex, int slot);

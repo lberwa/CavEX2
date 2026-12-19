@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "../game/game_state.h"
+#include "../game/skin.h"
 #include "../platform/thread.h"
 #include "../platform/time.h"
 #include "identity.h"
@@ -58,6 +59,8 @@ enum lobby_cmd_type {
 	CMD_PLAYER_DECOUPLE, /* arg = player id */
 	CMD_PLAYER_DELETE,   /* arg = player id */
 	CMD_DELETED_QUERY,   /* query/query_count */
+	CMD_SKIN_PUT,        /* arg = player id, recipe, png/png_len */
+	CMD_SKIN_GET,        /* arg = player id, rev */
 };
 
 struct lobby_cmd {
@@ -71,6 +74,15 @@ struct lobby_cmd {
 	char name[LOBBY_NAME_LEN + 1];
 	int query_count;
 	char query[LOBBY_MAX_QUERY][LOBBY_ID_LEN + 1];
+	/* skins */
+	uint32_t rev;
+	struct skin_recipe recipe;
+	uint8_t* png; /* malloc'd, freed with the command */
+	uint16_t png_len;
+	bool has_mii;
+	uint8_t mii[SKIN_MII_LEN];
+	uint8_t* parts; /* malloc'd, freed with the command */
+	uint32_t parts_len;
 };
 
 /* network thread -> main thread */
@@ -85,6 +97,8 @@ enum lobby_event_type {
 	EV_JOIN_FAIL,    /* text = reason */
 	EV_PLAYER_RESULT, /* request, result, id */
 	EV_DELETED,       /* deleted/deleted_count */
+	EV_SKIN_OK,       /* id, rev (0 = refused) */
+	EV_SKIN_DATA,     /* id, rev, recipe, png/png_len */
 };
 
 struct lobby_event {
@@ -100,6 +114,14 @@ struct lobby_event {
 	struct lobby_accounts* accounts; /* EV_ACCOUNTS */
 	struct lobby_deleted* deleted;   /* EV_DELETED, LOBBY_MAX_QUERY */
 	int deleted_count;
+	uint32_t rev;                    /* EV_SKIN_* */
+	struct skin_recipe recipe;       /* EV_SKIN_DATA */
+	uint8_t* png;                    /* EV_SKIN_DATA, LOBBY_SKIN_PNG_MAX */
+	uint16_t png_len;
+	bool has_mii;                    /* EV_SKIN_DATA */
+	uint8_t mii[SKIN_MII_LEN];
+	uint8_t* parts;                  /* EV_SKIN_DATA, malloc'd or NULL */
+	uint32_t parts_len;
 };
 
 static struct thread net_thread;
@@ -182,7 +204,17 @@ static void event_free(struct lobby_event* e) {
 	free(e->list);
 	free(e->accounts);
 	free(e->deleted);
+	free(e->png);
+	free(e->parts);
 	free(e);
+}
+
+static void cmd_free(struct lobby_cmd* c) {
+	if(c) {
+		free(c->png);
+		free(c->parts);
+	}
+	free(c);
 }
 
 static struct lobby_event* new_event(enum lobby_event_type type) {
@@ -196,9 +228,12 @@ static struct lobby_event* new_event(enum lobby_event_type type) {
 		e->accounts = malloc(sizeof(*e->accounts));
 	if(type == EV_DELETED)
 		e->deleted = malloc(sizeof(*e->deleted) * LOBBY_MAX_QUERY);
+	if(type == EV_SKIN_DATA)
+		e->png = malloc(LOBBY_SKIN_PNG_MAX);
 	if((type == EV_FRIENDS && !e->list)
 	   || (type == EV_ACCOUNTS && !e->accounts)
-	   || (type == EV_DELETED && !e->deleted)) {
+	   || (type == EV_DELETED && !e->deleted)
+	   || (type == EV_SKIN_DATA && !e->png)) {
 		event_free(e);
 		return NULL;
 	}
@@ -270,6 +305,18 @@ static void send_cmd_frame(struct net_conn* c, const struct lobby_cmd* cmd) {
 			f = net_conn_begin(c, (enum proto_msg)LMSG_DELETED_QUERY);
 			lobby_write_ids(&c->out, cmd->query_count,
 							(const char(*)[LOBBY_ID_LEN + 1])cmd->query);
+			break;
+		case CMD_SKIN_PUT:
+			f = net_conn_begin(c, (enum proto_msg)LMSG_SKIN_PUT);
+			lobby_write_skin(&c->out, cmd->arg, 0,
+							 (const uint8_t*)&cmd->recipe, sizeof(cmd->recipe),
+							 cmd->png, cmd->png_len,
+							 cmd->has_mii ? cmd->mii : NULL, cmd->parts,
+							 cmd->parts_len);
+			break;
+		case CMD_SKIN_GET:
+			f = net_conn_begin(c, (enum proto_msg)LMSG_SKIN_GET);
+			lobby_write_skin_rev(&c->out, cmd->arg, cmd->rev);
 			break;
 		default: return;
 	}
@@ -385,6 +432,29 @@ static bool handle_frames(struct net_conn* c, bool* online, char* reason,
 				else
 					event_free(e);
 			} break;
+			case LMSG_SKIN_OK: {
+				struct lobby_event* e = new_event(EV_SKIN_OK);
+				if(e && lobby_read_skin_rev(&r, e->id, &e->rev))
+					post(e);
+				else
+					event_free(e);
+			} break;
+			case LMSG_SKIN_DATA: {
+				struct lobby_event* e = new_event(EV_SKIN_DATA);
+				uint8_t recipe[LOBBY_SKIN_RECIPE_MAX], recipe_len;
+				if(e && lobby_read_skin(&r, e->id, &e->rev, recipe,
+										&recipe_len, e->png, &e->png_len,
+										e->mii, &e->has_mii, &e->parts,
+										&e->parts_len)) {
+					/* a newer game may send more categories: keep what fits */
+					memcpy(&e->recipe, recipe,
+						   recipe_len < sizeof(e->recipe) ? recipe_len
+														  : sizeof(e->recipe));
+					post(e);
+				} else {
+					event_free(e);
+				}
+			} break;
 			case LMSG_RELAY_OPEN: {
 				uint32_t session;
 				char name[LOBBY_NAME_LEN + 1];
@@ -468,7 +538,7 @@ static void* lobby_thread_main(void* arg) {
 		void* p;
 		while(online && tchannel_receive(&cmd_q, &p, false)) {
 			send_cmd_frame(&c, p);
-			free(p);
+			cmd_free(p);
 		}
 		int fds[1] = {c.fd};
 		bool ww[1] = {net_conn_wait_write(&c)};
@@ -557,7 +627,7 @@ static void accounts_load(void) {
 static void drain_cmds(void) {
 	void* p;
 	while(tchannel_receive(&cmd_q, &p, false))
-		free(p);
+		cmd_free(p);
 }
 
 /* hand a command to the network thread; false (and freed) when offline */
@@ -566,7 +636,7 @@ static bool queue(struct lobby_cmd* c) {
 		return false;
 	if(state != LOBBYC_ONLINE || !queues_ready
 	   || !tchannel_send(&cmd_q, c, false)) {
-		free(c);
+		cmd_free(c);
 		return false;
 	}
 	return true;
@@ -651,11 +721,113 @@ static void join_finish(int result, const char* text, uint32_t session) {
 	snprintf(join_text, sizeof(join_text), "%s", text);
 }
 
+/* ---------------------------------------------------- skins */
+
+/* uploads on their way, per player: a skin only counts as synced when the
+ * answer to its last upload came back */
+#define SKIN_PENDING 8
+static struct {
+	char id[LOBBY_ID_LEN + 1];
+	int count;
+} skin_pending[SKIN_PENDING];
+
+static int skin_pending_find(const char* id, bool add) {
+	int free_slot = -1;
+	for(int i = 0; i < SKIN_PENDING; i++) {
+		if(skin_pending[i].count > 0 && !strcmp(skin_pending[i].id, id))
+			return i;
+		if(skin_pending[i].count <= 0 && free_slot < 0)
+			free_slot = i;
+	}
+	if(!add || free_slot < 0)
+		return -1;
+	snprintf(skin_pending[free_slot].id, LOBBY_ID_LEN + 1, "%s", id);
+	skin_pending[free_slot].count = 0;
+	return free_slot;
+}
+
+static bool is_account_player(const char* id) {
+	const struct player_entry* pe = players_find(id);
+	return pe && pe->kind == PLAYER_ACCOUNT;
+}
+
+static void skin_put(const char* id) {
+	struct lobby_cmd* c = new_cmd(CMD_SKIN_PUT);
+	uint8_t* png = c ? malloc(SKIN_PNG_MAX) : NULL;
+	size_t len = 0;
+	if(!c || !png || !skin_load_png(id, png, &len)
+	   || !skin_load_recipe(id, &c->recipe)) {
+		free(png);
+		cmd_free(c);
+		return;
+	}
+	snprintf(c->arg, sizeof(c->arg), "%s", id);
+	c->png = png;
+	c->png_len = (uint16_t)len;
+	c->has_mii = skin_load_mii(id, c->mii);
+	size_t parts_len;
+	if(c->has_mii && skin_load_parts(id, &c->parts, &parts_len))
+		c->parts_len = (uint32_t)parts_len;
+	if(queue(c)) {
+		int k = skin_pending_find(id, true);
+		if(k >= 0)
+			skin_pending[k].count++;
+	}
+}
+
+/* edited here: upload; otherwise ask for a newer one */
+static void skin_sync(const char* id) {
+	uint32_t rev = 0;
+	bool dirty = false;
+	if(!skin_sync_state(id, &rev, &dirty))
+		rev = 0;
+	if(dirty) {
+		skin_put(id);
+		return;
+	}
+	struct lobby_cmd* c = new_cmd(CMD_SKIN_GET);
+	if(!c)
+		return;
+	snprintf(c->arg, sizeof(c->arg), "%s", id);
+	c->rev = rev;
+	queue(c);
+}
+
+void lobby_client_skin_saved(const char* player_id) {
+	if(state == LOBBYC_ONLINE && is_account_player(player_id))
+		skin_put(player_id);
+}
+
+static void skin_event(struct lobby_event* e) {
+	if(e->type == EV_SKIN_OK) {
+		int k = skin_pending_find(e->id, false);
+		if(k >= 0 && --skin_pending[k].count > 0)
+			return; /* a newer upload is still on its way */
+		/* refused (rev 0): stays dirty, tried again next time */
+		if(e->rev)
+			skin_mark_synced(e->id, e->rev);
+		return;
+	}
+	/* EV_SKIN_DATA: an edit here that is not uploaded yet is newer */
+	uint32_t rev = 0;
+	bool dirty = false;
+	if(skin_sync_state(e->id, &rev, &dirty) && (dirty || rev >= e->rev))
+		return;
+	if(skin_pending_find(e->id, false) >= 0 || !is_account_player(e->id))
+		return;
+	if(skin_store(e->id, e->png, e->png_len, &e->recipe,
+				  e->has_mii ? e->mii : NULL, e->rev)
+	   && e->has_mii && e->parts)
+		skin_save_parts(e->id, e->parts, e->parts_len);
+}
+
 static void handle_event(struct lobby_event* e) {
 	switch(e->type) {
 		case EV_ONLINE:
 			state = LOBBYC_ONLINE;
 			reset_sent();
+			/* answers of the old connection never come */
+			memset(skin_pending, 0, sizeof(skin_pending));
 			snprintf(status, sizeof(status), "Online");
 			break;
 		case EV_FAILED:
@@ -731,6 +903,8 @@ static void handle_event(struct lobby_event* e) {
 			break;
 		case EV_JOIN_SESSION: join_finish(1, e->text, e->session); break;
 		case EV_JOIN_FAIL: join_finish(-1, e->text, 0); break;
+		case EV_SKIN_OK:
+		case EV_SKIN_DATA: skin_event(e); break;
 	}
 }
 
@@ -772,6 +946,9 @@ static void sync_presence(void) {
 			queue(c);
 			sent_active_count = n;
 			memcpy(sent_active, ids, sizeof(ids));
+			/* the players who play here: their skins */
+			for(int i = 0; i < n; i++)
+				skin_sync(ids[i]);
 			host_announced = false; /* the lobby drops hosting of gone players */
 		}
 	}

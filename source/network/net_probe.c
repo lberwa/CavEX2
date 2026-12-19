@@ -35,6 +35,8 @@
 #include "net_lan.h"
 #include "net_socket.h"
 #include "protocol.h"
+#include "skin_table.h"
+#include "../game/mii_parts.h"
 
 static uint32_t now_ms(void) {
 	struct timespec ts;
@@ -74,6 +76,7 @@ static int listen_lan(void) {
 }
 
 int main(int argc, char** argv) {
+	skin_table_init();
 	if(argc < 2)
 		return listen_lan();
 
@@ -206,6 +209,54 @@ int main(int argc, char** argv) {
 					size_t af = net_conn_begin(&c, PMSG_SERVER_RPC);
 					proto_write_server_rpc(&c.out, &ack, my_slot);
 					net_conn_end(&c, af);
+				}
+				if(call.type == CRPC_PLAYER_SKIN) {
+					/* the reader stored it in the skin table */
+					uint16_t slot = call.payload.player_skin.slot;
+					static uint8_t png[SKIN_PNG_MAX];
+					uint8_t mii[SKIN_MII_LEN];
+					size_t len = skin_table_get(slot, png, mii);
+					bool has_mii = false;
+					for(int i = 0; i < SKIN_MII_LEN; i++)
+						has_mii |= mii[i] != 0;
+					uint8_t* parts = NULL;
+					size_t parts_len = len ? skin_table_get_parts(slot, &parts) : 0;
+					struct mii_parts mp;
+					bool parts_ok = parts_len && mii_parts_parse(parts, parts_len, &mp);
+					printf("skin of slot %u: png %zu bytes, Mii %s, parts %zu bytes%s\n",
+						   slot, len, has_mii ? "yes" : "no", parts_len,
+						   parts_len ? (parts_ok ? " (valid)" : " (INVALID)") : "");
+					if(parts_ok) {
+						for(int i = 0; i < MII_PARTS_COUNT; i++)
+							if(mp.part[i].nverts)
+								printf("  part %2d: %4u vertices, %5u corners, tex %d, colour %08x\n",
+									   i, mp.part[i].nverts, mp.part[i].corners,
+									   mp.part[i].tex, mp.part[i].color);
+						for(int i = 0; i < MII_PARTS_TEXTURES; i++)
+							if(mp.tex[i].w)
+								printf("  texture %d: %ux%u\n", i, mp.tex[i].w, mp.tex[i].h);
+						printf("  head_y %.1f shoulder %.1f %.1f %.1f hip %.1f %.1f arm %.1f\n",
+							   mp.head_y, mp.shoulder[0], mp.shoulder[1], mp.shoulder[2],
+							   mp.hip[0], mp.hip[1], mp.arm_len);
+						mii_parts_free(&mp);
+					}
+					/* NET_PROBE_SKINS=<dir>: keep what came for tests */
+					const char* dir = getenv("NET_PROBE_SKINS");
+					if(dir && len) {
+						char path[512];
+						snprintf(path, sizeof(path), "%s/slot%u.png", dir, slot);
+						FILE* f = fopen(path, "wb");
+						if(f) { fwrite(png, 1, len, f); fclose(f); }
+						snprintf(path, sizeof(path), "%s/slot%u.mii", dir, slot);
+						f = fopen(path, "wb");
+						if(f) { fwrite(mii, 1, SKIN_MII_LEN, f); fclose(f); }
+						if(parts_len) {
+							snprintf(path, sizeof(path), "%s/slot%u.miip", dir, slot);
+							f = fopen(path, "wb");
+							if(f) { fwrite(parts, 1, parts_len, f); fclose(f); }
+						}
+					}
+					free(parts);
 				}
 				if(call.type == CRPC_GAMEMODE)
 					creative = call.payload.gamemode.creative;

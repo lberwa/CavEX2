@@ -52,6 +52,7 @@
 #include "../game_state.h"
 #include "../../daytime.h"
 #include "screen_inventory_creative.h"
+#include "../../network/client_interface.h"
 
 #include <malloc.h>
 #ifdef PLATFORM_WII
@@ -186,6 +187,10 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 	if(!active_inventory_window())
 		return;
+
+#ifdef PLATFORM_DS
+	render_name_tags(gfx_width(), gfx_height());
+#endif
 	
 	if (gstate.world_loaded && gstate.camera_hit.entity_hit) {
 		struct entity **ptr = dict_entity_get(gstate.entities,
@@ -317,7 +322,8 @@ static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 		glm_rotate_z(model, glm_rad(-sinHalfCircleWeird * 20.0F), model);
 
 		gfx_lighting(false);
-		gfx_bind_texture_virtual(&texture_mob_char);
+		struct tex_gfx* skin = clin_skin_local(gstate_active_player());
+		gfx_bind_texture_virtual(skin ? skin : &texture_mob_char);
 
 		glm_translate(model, (vec3) {-1.0F, 3.6F, 3.5F});
 		glm_rotate_z(model, glm_rad(120.0F), model);
@@ -806,9 +812,22 @@ static void render_name_tags(int width, int height) {
 		if(nx < -1.2F || nx > 1.2F || ny < -1.2F || ny > 1.2F)
 			continue;
 
+		/* Split screen draws the world at the full screen's aspect in a
+		 * viewport that covers the player's strip, centred on it (main.c,
+		 * cvp_*); the strip only shows the middle of it. So the name goes
+		 * where that covering area puts it, in the strip's coordinates.
+		 * Single player: the area is the screen itself. */
+		float aspect = cam->projection[0][0] > 0.0F
+			? cam->projection[1][1] / cam->projection[0][0]
+			: (float)width / (float)height;
+		float cover_w = fmaxf((float)width, (float)height * aspect);
+		float cover_h = cover_w / aspect;
+		float cover_x = ((float)width - cover_w) * 0.5F;
+		float cover_y = ((float)height - cover_h) * 0.5F;
+
 		const char* name = e->data.remote_player.name;
-		int sx = (int)((nx * 0.5F + 0.5F) * (float)width);
-		int sy = (int)((0.5F - ny * 0.5F) * (float)height);
+		int sx = (int)(cover_x + (nx * 0.5F + 0.5F) * cover_w);
+		int sy = (int)(cover_y + (0.5F - ny * 0.5F) * cover_h);
 		gutil_text(sx - gutil_font_width(name, size) / 2, sy - size, name, size,
 				   true);
 	}
@@ -819,8 +838,10 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	if(!active_inventory_window())
 		return;
 
+#ifndef PLATFORM_DS
 	render_name_tags(width, height);
-	
+#endif
+
    if (gstate.settings.debug) 
    {
 	/* DS: the overlay text goes to the bottom screen console */
@@ -1146,10 +1167,11 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 #ifdef PLATFORM_DS
 		/* on the top screen: drawn by screen_ingame_render3D */
 		(void)deferred;
-		if(false) {
+		if(false)
 #else
-		if(deferred) {
+		if(deferred)
 #endif
+		{
 			/* drawn on top of the composited image so the colour inversion
 			 * sees the 3D scene behind it (separate GUI FBO otherwise) */
 			gfx_crosshair(&texture_gui2, cx, cy, 0, 229, 16, 16, cs, cs);

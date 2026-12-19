@@ -740,6 +740,23 @@ void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 	free(img);
 }
 
+void tex_gfx_unload(struct tex_gfx* tex) {
+	assert(tex);
+	ds_tex_vram_free(tex);
+	if(tex->ds_registered) {
+		for(size_t k = 0; k < ds_tex_cache_count; k++) {
+			if(ds_tex_cache[k] == tex) {
+				ds_tex_cache[k] = ds_tex_cache[--ds_tex_cache_count];
+				break;
+			}
+		}
+	}
+	free(tex->ds_texels);
+	free(tex->ds_comp);
+	free(tex->data);
+	memset(tex, 0, sizeof(*tex));
+}
+
 void tex_gfx_wrap_mode(struct tex_gfx* tex, bool repeat) {
 	assert(tex);
 

@@ -32,6 +32,7 @@
 #include "net_conn.h"
 #include "net_socket.h"
 #include "protocol.h"
+#include "skin_table.h"
 #include "server_interface.h"
 #include "server_out.h"
 #ifdef PLATFORM_DS
@@ -79,15 +80,27 @@ static uint8_t map_slot(uint16_t slot) {
 
 /* ---------------------------------------------------- game -> network */
 
+/* frees what an RPC owns on the heap (the receiver owns it) */
+static void free_payload(struct server_rpc* call) {
+	if(call->type == SRPC_PLAYER_SKIN)
+		skin_data_free(call->payload.player_skin.skin);
+}
+
+/* A blocking send (svin_rpc_send) cannot report a failure, so the call is
+ * given up for good and its payload freed; a failed try-send stays with the
+ * caller, who sends it again later. */
 static bool client_redirect(const struct server_rpc* call, bool block) {
-	if(!client_run)
+	struct server_rpc* m = client_run ? malloc(sizeof(*m)) : NULL;
+	if(!m) {
+		if(block)
+			free_payload((struct server_rpc*)call);
 		return false;
-	struct server_rpc* m = malloc(sizeof(*m));
-	if(!m)
-		return false;
+	}
 	*m = *call;
 	while(!tchannel_send(&out_q, m, false)) {
 		if(!block || !client_run) {
+			if(block)
+				free_payload(m);
 			free(m);
 			return false;
 		}
@@ -120,6 +133,7 @@ static void client_flush_out(struct net_conn* c) {
 			else
 				net_conn_end(c, f);
 		}
+		free_payload(call);
 		free(call);
 	}
 }
@@ -398,8 +412,10 @@ static void* client_thread_main(void* arg) {
 		clin_chunk_buf_return(pending_call.payload.chunk.ids);
 	have_pending = false;
 	void* p;
-	while(tchannel_receive(&out_q, &p, false))
+	while(tchannel_receive(&out_q, &p, false)) {
+		free_payload(p);
 		free(p);
+	}
 
 	if(client_run)
 		state = state == NETC_PLAYING ? NETC_CLOSED : NETC_FAILED;

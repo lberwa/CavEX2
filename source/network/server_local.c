@@ -20,6 +20,8 @@
 #include <assert.h>
 #include "../platform/big_bss.h"
 #include "../platform/debug_log.h"
+#include "skin_table.h"
+#include "../game/mii_parts.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2464,6 +2466,7 @@ static void server_local_player_leave(struct server_local* s, int slot) {
 	p->active = false;
 	p->remote = false;
 	p->riding_vehicle = 0;
+	skin_table_remove((uint16_t)slot);
 	p->has_pos = false;
 	p->finished_loading = false;
 	if(p->vis_spawned) {
@@ -2780,11 +2783,14 @@ static bool server_local_fanout(const struct client_rpc* call, bool block) {
 		/* a player's own state never goes back to its own connection */
 		case CRPC_SPAWN_PLAYER:
 		case CRPC_PLAYER_MOVE:
-		case CRPC_PLAYER_EQUIP: {
+		case CRPC_PLAYER_EQUIP:
+		case CRPC_PLAYER_SKIN: {
 			uint32_t id = call->type == CRPC_SPAWN_PLAYER
 				? call->payload.spawn_player.entity_id
 				: call->type == CRPC_PLAYER_MOVE
 				? call->payload.player_move.entity_id
+				: call->type == CRPC_PLAYER_SKIN
+				? call->payload.player_skin.entity_id
 				: call->payload.player_equip.entity_id;
 			owner_slot = id & 0x00FFFFFFu;
 			if(owner_slot < SVOUT_LOCAL_SLOTS)
@@ -2868,6 +2874,16 @@ static void server_local_relay_player_move(struct server_local* s, int slot) {
 	});
 }
 
+/* Tell the remote consoles about the skin of player `slot` (the bytes go
+ * from the skin table straight to the wire). */
+static void server_local_send_skin(int slot) {
+	svout_rpc_send(&(struct client_rpc) {
+		.type = CRPC_PLAYER_SKIN,
+		.payload.player_skin.entity_id = PLAYER_ENTITY_ID(slot),
+		.payload.player_skin.slot = (uint16_t)slot,
+	});
+}
+
 /* Make all players visible to each other while remote clients are
  * connected (local split-screen players see each other directly). */
 static void server_local_sync_players(struct server_local* s) {
@@ -2913,6 +2929,9 @@ static void server_local_sync_players(struct server_local* s) {
 			memcpy(call.payload.spawn_player.name, p->name,
 				   sizeof(call.payload.spawn_player.name));
 			svout_rpc_send(&call);
+			/* also without a skin: the slot may have shown another
+			 * player's skin before */
+			server_local_send_skin(i);
 			p->vis_spawned = true;
 			p->vis_dim = p->dimension;
 			memset(p->vis_equip, 0xFF, sizeof(p->vis_equip)); /* resend */
@@ -2935,6 +2954,36 @@ static void server_local_sync_players(struct server_local* s) {
 	}
 }
 
+/* A player sent its skin: keep it if it is a valid 64x32 PNG (else the
+ * player has the default skin) and show it to the others. */
+static void server_local_player_skin(struct server_local* s, int slot,
+									 const struct skin_data* d) {
+	uint8_t* rgba = d ? skin_decode(d->png, d->png_len) : NULL;
+	/* a Mii the Wii would refuse is not passed on: the skin stays */
+	uint8_t mii[SKIN_MII_LEN];
+	memset(mii, 0, sizeof(mii));
+	if(d && skin_mii_valid(d->mii))
+		memcpy(mii, d->mii, sizeof(mii));
+	/* the finished Mii only with a Mii, and only if it is well formed */
+	const uint8_t* parts = NULL;
+	size_t parts_len = 0;
+	struct mii_parts check;
+	if(d && d->parts && skin_mii_valid(mii)
+	   && mii_parts_parse(d->parts, d->parts_len, &check)) {
+		mii_parts_free(&check);
+		parts = d->parts;
+		parts_len = d->parts_len;
+	}
+	bool ok = rgba
+		&& skin_table_put((uint16_t)slot, d->png, d->png_len, mii, parts,
+						  parts_len);
+	free(rgba);
+	if(!ok)
+		skin_table_remove((uint16_t)slot);
+	if(s->players[slot]->vis_spawned)
+		server_local_send_skin(slot);
+}
+
 static void server_local_process(struct server_rpc* call, void* user) {
 	assert(call && user);
 
@@ -2951,11 +3000,14 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		return;
 	}
 	uint8_t pid = call->player_id;
-	if(pid >= s->players_cap)
+	bool gone = pid >= s->players_cap
+		/* late RPCs of a remote player that already left */
+		|| (pid >= SVOUT_LOCAL_SLOTS && !s->players[pid]->active);
+	if(gone) {
+		if(call->type == SRPC_PLAYER_SKIN)
+			skin_data_free(call->payload.player_skin.skin);
 		return;
-	/* late RPCs of a remote player that already left */
-	if(pid >= SVOUT_LOCAL_SLOTS && !s->players[pid]->active)
-		return;
+	}
 	struct server_player* player = s->players[pid];
 	s->active_player_id = pid;
 
@@ -3999,6 +4051,10 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				s->debug_no_damage = call->payload.client_settings.no_damage;
 			}
 		} break;
+		case SRPC_PLAYER_SKIN:
+			server_local_player_skin(s, pid, call->payload.player_skin.skin);
+			skin_data_free(call->payload.player_skin.skin);
+			break;
 		/* handled before the switch */
 		case SRPC_PLAYER_JOIN:
 		case SRPC_PLAYER_LEAVE:
@@ -4013,6 +4069,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 					= call->payload.server_config.chunk_build_budget_ms;
 			break;
 		case SRPC_LOAD_WORLD:
+			skin_table_clear(); /* skins are sent again after joining */
 			if(call->payload.load_world.num_players > 0) {
 				server_local_set_local_players(
 					s, call->payload.load_world.num_players);
@@ -5800,6 +5857,7 @@ void server_local_ensure_players(struct server_local* s, int n) {
 
 void server_local_create(struct server_local* s) {
 	assert(s);
+	skin_table_init();
 	memset(&s->worlds[0], 0, sizeof(s->worlds[0]));
 	memset(&s->worlds[1], 0, sizeof(s->worlds[1]));
 	rand_gen_seed(&s->rand_src);

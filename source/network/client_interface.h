@@ -67,6 +67,7 @@ enum client_rpc_type {
 	CRPC_PLAYER_EQUIP, /* held item and armor of another player */
 	CRPC_VEHICLE_STATE, /* boat/minecart driven by another player */
 	CRPC_PLAYER_SET_OXYGEN, /* server-side air supply for the bubble HUD */
+	CRPC_PLAYER_SKIN, /* skin of another player; bytes in the skin table */
 };
 
 /* entity ids of players (other players are shown as remote-player entities);
@@ -210,6 +211,10 @@ struct client_rpc {
 			int16_t oxygen;
 		} player_set_oxygen;
 		struct {
+			uint32_t entity_id;
+			uint16_t slot; /* server player slot, key of the skin table */
+		} player_skin;
+		struct {
 			bool creative;
 		} gamemode;
 		struct {
@@ -281,6 +286,19 @@ bool clin_rpc_try_send(struct client_rpc* call);
  * 80K-Block (ids|metadata|sky|torch), der Client gibt ihn nach dem Import via
  * ids-Zeiger zurueck. take() liefert NULL, wenn der Pool gerade leer ist. */
 void clin_chunk_pool_init(void);
+/* player skins (client_skins.c, main thread) */
+/* loads the local players' skins and sends them to the server */
+void clin_skins_world_loaded(void);
+/* CRPC_PLAYER_SKIN: (re)load the skin of server slot `slot` */
+void clin_skins_remote(uint16_t slot);
+/* texture of server slot `slot` (other players), NULL = default skin */
+struct tex_gfx* clin_skin_remote(uint16_t slot);
+/* texture of local player `index` (split screen), NULL = default skin */
+struct tex_gfx* clin_skin_local(int index);
+/* the Mii (SKIN_MII_LEN bytes) of a skin, NULL if it has none */
+const uint8_t* clin_mii_remote(uint16_t slot);
+const uint8_t* clin_mii_local(int index);
+
 uint8_t* clin_chunk_buf_take(void);
 void clin_chunk_buf_return(uint8_t* b);
 

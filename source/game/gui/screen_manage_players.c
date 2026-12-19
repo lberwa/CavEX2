@@ -35,6 +35,7 @@
 #include "../../platform/time.h"
 #include "../../sound/sound.h"
 #include "../game_state.h"
+#include "../skin.h"
 #include "screen.h"
 
 #define PL_DESIGN_W 460
@@ -72,6 +73,7 @@ enum pl_job {
 #define ARG_DELETE (-9)
 #define ARG_YES (-10)
 #define ARG_OK (-11)
+#define ARG_SKIN (-12)
 #define ARG_ROW 0        /* + list index */
 #define ARG_ACCOUNT 1000 /* + account index */
 
@@ -291,8 +293,10 @@ static void poll_job(void) {
 			else if(done == JOB_DECOUPLE)
 				snprintf(text, sizeof(text),
 						 "%s is now a local player of this console", job_name);
-			else
+			else {
+				skin_delete(job_id);
 				snprintf(text, sizeof(text), "%s is deleted", job_name);
+			}
 			show_message(text);
 		} else if(result == LPR_NAME_TAKEN) {
 			snprintf(text, sizeof(text), "You already have a player called %s",
@@ -351,7 +355,10 @@ static void do_action(int r) {
 		return;
 	}
 	bool account = p->kind == PLAYER_ACCOUNT;
-	if(r == ARG_RENAME) {
+	if(r == ARG_SKIN) {
+		state = PL_LIST;
+		screen_skin_editor_open(p->id, p->name, &screen_manage_players);
+	} else if(r == ARG_RENAME) {
 		if(account && !online()) {
 			show_message("Account players are renamed with a connection");
 			return;
@@ -389,6 +396,7 @@ static void do_action(int r) {
 		char text[96];
 		snprintf(job_name, sizeof(job_name), "%s", p->name);
 		if(!account) {
+			skin_delete(p->id);
 			players_delete_local(p->id);
 			snprintf(text, sizeof(text), "%s is deleted", job_name);
 			show_message(text);
@@ -526,6 +534,9 @@ static void render_menu(int vw, int x0, int bh) {
 			 account ? p->account_name : "local");
 	gutil_text_fit(vw / 2, 48, menu_title, 16, vw - 20);
 	int top = 84, pitch = 50, row = 0;
+	gutil_button(x0, top + row * pitch, 440, bh, "Edit skin", pl_select,
+				 ARG_SKIN, 0, row);
+	row++;
 	gutil_button(x0, top + row * pitch, 440, bh, "Rename", pl_select,
 				 ARG_RENAME, 0, row);
 	row++;

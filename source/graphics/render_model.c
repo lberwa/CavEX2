@@ -17,6 +17,7 @@
 	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "../platform/mii_render.h"
 #include <assert.h>
 
 #include "render_model.h"
@@ -156,7 +157,9 @@ void render_model_box(mat4 view, vec3 position, vec3 pivot, vec3 rotation,
 		});
 }
 
-void render_model_player(mat4 mv, float head_pitch, float head_yaw,
+void render_model_player(mat4 mv, struct tex_gfx* skin, const uint8_t* mii,
+						 float head_pitch,
+						 float head_yaw,
 						 float foot_angle, float arm_angle,
 						 struct item_data* held_item, struct item_data* helmet,
 						 struct item_data* chestplate,
@@ -169,7 +172,27 @@ void render_model_player(mat4 mv, float head_pitch, float head_yaw,
 	struct item* leggings_it = leggings ? item_get(leggings) : NULL;
 	struct item* boots_it = boots ? item_get(boots) : NULL;
 
-	gfx_bind_texture_virtual(&texture_mob_char);
+	/* a round Mii: its own arms and legs swing like the boxes below; the
+	 * held item in its right hand, no armour */
+	float arm_right = (held_item_it ? -22.5F : 0.0F) - arm_angle;
+	vec3 hand;
+	if(mii
+	   && mii_render_player(mii, mv, head_pitch, head_yaw, foot_angle,
+							arm_angle, arm_right, hand)) {
+		if(held_item_it) {
+			mat4 model;
+			glm_translate_make(model, (vec3) {hand[0] - 2.0F, hand[1], hand[2]});
+			glm_rotate_z(model, glm_rad(-4.0F), model);
+			glm_rotate_x(model, glm_rad(arm_right), model);
+			mat4 mv_item;
+			glm_mat4_mul(mv, model, mv_item);
+			held_item_it->renderItem(held_item_it, held_item, mv_item, true,
+									 R_ITEM_ENV_THIRDPERSON);
+		}
+		return;
+	}
+
+	gfx_bind_texture_virtual(skin ? skin : &texture_mob_char);
 
 	// body
 	render_model_box(mv, (vec3) {0.0F, -4.0F, 0.0F}, (vec3) {4.0F, 12.0F, 2.0F},

@@ -36,6 +36,7 @@
 #include "screen.h"
 #include "creative_inventory_list.h"
 #include "screen_inventory_creative.h"
+#include "../../network/client_interface.h"
 
 // Jede Sektion der PNG ist 390x272 Pixel.
 // Angezeigte GUI-Größe in "virtuellen" Pixeln (halbe Texturauflösung).
@@ -1014,7 +1015,8 @@ static void screen_inventory_creative_render2D(struct screen* s, int width,
 	gfx_write_buffers(true, true, true);
 	struct item_data held_item, helmet, chestplate, leggings, boots;
 	render_model_player(
-		model_view, glm_deg(angle_y * 0.66F * 0.5F), glm_deg(angle_x * 0.5F),
+		model_view, clin_skin_local(gstate_active_player()),
+		clin_mii_local(gstate_active_player()), glm_deg(angle_y * 0.66F * 0.5F), glm_deg(angle_x * 0.5F),
 		0.0F, 0.0F,
 		inventory_get_hotbar_item(inv, &held_item) ? &held_item : NULL,
 		inventory_get_slot(inv, INVENTORY_SLOT_ARMOR + 0, &helmet) ? &helmet : NULL,

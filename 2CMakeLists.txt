@@ -266,6 +266,8 @@ set(CAVEX_SOURCES
 				source/game/gui/screen_assign_players.c
 				source/game/gui/screen_new_player.c
 				source/game/gui/screen_manage_players.c
+				source/game/gui/screen_skin_editor.c
+				source/game/gui/screen_mii_picker.c
 				source/game/gui/screen_new_world.c
 				source/game/gui/screen_inventory.c
 				source/game/gui/screen_iron_chest.c
@@ -285,6 +287,10 @@ set(CAVEX_SOURCES
 				source/game/gui/screen.c
 				source/game/camera.c
 				source/game/game_state.c
+				source/game/skin.c
+				source/game/skin_builder.c
+				source/game/mii_data.c
+				source/game/mii_parts.c
 
 				source/item/window_container.c
 				source/item/inventory.c
@@ -364,6 +370,7 @@ set(CAVEX_SOURCES
 				source/platform/thread.c
 				source/platform/time.c
 				source/platform/texture.c
+				source/platform/mii_render.c
 				source/platform/pc/pc_input.c
 
 				source/chunk_mesher.c
@@ -381,6 +388,8 @@ set(CAVEX_SOURCES
 				source/sound/block_sound.c
 				source/network/wire.c
 				source/network/protocol.c
+				source/network/skin_table.c
+				source/network/client_skins.c
 				source/network/net_socket.c
 				source/network/net_conn.c
 				source/network/server_out.c
@@ -533,6 +542,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/network/test_protocol.c
         source/network/wire.c
         source/network/protocol.c
+        source/network/skin_table.c
         source/network/net_socket.c
         source/network/net_conn.c
         ${CAVEX_TLS_SOURCES}
@@ -554,6 +564,22 @@ if(IS_PC_BUILD AND NOT WIN32)
     set_target_properties(test_players PROPERTIES C_STANDARD 99)
     target_compile_definitions(test_players PRIVATE PLAYERS_TESTING=1 PLATFORM_PC)
     target_link_libraries(test_players m)
+
+    # Player skins: PNG validation, skin files, recipes.
+    add_executable(test_skin
+        source/game/test_skin.c
+        source/game/skin.c
+        source/game/skin_builder.c
+        source/game/mii_data.c
+        source/game/mii_parts.c
+        source/lodepng/lodepng.c
+        source/parson/parson.c
+    )
+    target_include_directories(test_skin PRIVATE source)
+    set_target_properties(test_skin PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_skin PRIVATE SKIN_TESTING=1 PLATFORM_PC
+        LODEPNG_NO_COMPILE_ALLOCATORS)
+    target_link_libraries(test_skin m)
 
     # Reading SNTP answers (time for TLS certificate dates).
     add_executable(test_time
@@ -584,6 +610,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/network/test_tls.c
         source/network/net_conn.c
         source/network/protocol.c
+        source/network/skin_table.c
         source/network/wire.c
         source/network/net_tls.c
         source/network/net_tls_roots.c
@@ -609,8 +636,10 @@ if(IS_PC_BUILD AND NOT WIN32)
     # Network diagnostics: list LAN worlds / join a host as a probe client.
     add_executable(net_probe
         source/network/net_probe.c
+        source/game/mii_parts.c
         source/network/wire.c
         source/network/protocol.c
+        source/network/skin_table.c
         source/network/net_socket.c
         source/network/net_conn.c
         source/network/net_lan.c
@@ -679,9 +708,13 @@ if(IS_PC_BUILD AND NOT WIN32)
     set(CAVEX_LOBBY_SOURCES
         source/lobby/lobby_server.c
         source/lobby/sha256.c
+        source/game/skin.c
+        source/game/mii_data.c
+        source/lodepng/lodepng.c
         source/network/lobby_proto.c
         source/network/wire.c
         source/network/protocol.c
+        source/network/skin_table.c
         source/network/net_socket.c
         source/network/net_conn.c
         ${CAVEX_TLS_SOURCES}

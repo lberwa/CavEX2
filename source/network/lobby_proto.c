@@ -17,6 +17,7 @@
 	along with CavEX.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "lobby_proto.h"
@@ -338,5 +339,74 @@ bool lobby_read_player_result(struct wire_reader* r, uint8_t* request,
 	*request = wire_get_u8(r);
 	wire_get_str(r, id, LOBBY_ID_LEN + 1);
 	*result = wire_get_u8(r);
+	return !r->err;
+}
+
+void lobby_write_skin(struct wire_buf* b, const char* id, uint32_t rev,
+					  const uint8_t* recipe, uint8_t recipe_len,
+					  const uint8_t* png, uint16_t png_len, const uint8_t* mii,
+					  const uint8_t* parts, uint32_t parts_len) {
+	wire_str(b, id);
+	wire_u32(b, rev);
+	wire_u8(b, recipe_len);
+	wire_bytes(b, recipe, recipe_len);
+	wire_u16(b, png_len);
+	wire_bytes(b, png, png_len);
+	wire_u8(b, mii ? LOBBY_SKIN_MII_LEN : 0);
+	if(mii)
+		wire_bytes(b, mii, LOBBY_SKIN_MII_LEN);
+	if(!parts || parts_len > LOBBY_SKIN_PARTS_MAX)
+		parts_len = 0;
+	wire_u32(b, parts_len);
+	if(parts_len)
+		wire_bytes(b, parts, parts_len);
+}
+
+bool lobby_read_skin(struct wire_reader* r, char* id, uint32_t* rev,
+					 uint8_t* recipe, uint8_t* recipe_len, uint8_t* png,
+					 uint16_t* png_len, uint8_t* mii, bool* has_mii,
+					 uint8_t** parts, uint32_t* parts_len) {
+	*parts = NULL;
+	*parts_len = 0;
+	wire_get_str(r, id, LOBBY_ID_LEN + 1);
+	*rev = wire_get_u32(r);
+	*recipe_len = wire_get_u8(r);
+	if(*recipe_len > LOBBY_SKIN_RECIPE_MAX)
+		return false;
+	wire_get_bytes(r, recipe, *recipe_len);
+	*png_len = wire_get_u16(r);
+	if(*png_len > LOBBY_SKIN_PNG_MAX)
+		return false;
+	wire_get_bytes(r, png, *png_len);
+	uint8_t mii_len = wire_get_u8(r);
+	if(mii_len != 0 && mii_len != LOBBY_SKIN_MII_LEN)
+		return false;
+	*has_mii = mii_len != 0;
+	wire_get_bytes(r, mii, mii_len);
+	uint32_t n = wire_get_u32(r);
+	if(r->err || n > LOBBY_SKIN_PARTS_MAX)
+		return false;
+	if(n) {
+		uint8_t* p = malloc(n);
+		if(!p)
+			return false;
+		if(!wire_get_bytes(r, p, n)) {
+			free(p);
+			return false;
+		}
+		*parts = p;
+		*parts_len = n;
+	}
+	return !r->err;
+}
+
+void lobby_write_skin_rev(struct wire_buf* b, const char* id, uint32_t rev) {
+	wire_str(b, id);
+	wire_u32(b, rev);
+}
+
+bool lobby_read_skin_rev(struct wire_reader* r, char* id, uint32_t* rev) {
+	wire_get_str(r, id, LOBBY_ID_LEN + 1);
+	*rev = wire_get_u32(r);
 	return !r->err;
 }

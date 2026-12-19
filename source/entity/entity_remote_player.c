@@ -33,6 +33,7 @@
 #include "../platform/gfx.h"
 #include "../platform/time.h"
 #include "entity.h"
+#include "../network/client_interface.h"
 
 #define EYE_HEIGHT 1.62F
 #define PLAYER_HITBOX_WIDTH 0.6F
@@ -171,7 +172,9 @@ static void render(struct entity* e, mat4 view, float td) {
 		armor[i] = rp->armor[i].id ? &rp->armor[i] : NULL;
 
 	gfx_lighting(false);
-	render_model_player(mv, head_pitch, glm_deg(head_yaw), foot_angle,
+	render_model_player(mv, clin_skin_remote(rp->slot),
+						clin_mii_remote(rp->slot), head_pitch,
+						glm_deg(head_yaw), foot_angle,
 						arm_angle, held, armor[0], armor[1], armor[2],
 						armor[3]);
 	gfx_lighting(true);

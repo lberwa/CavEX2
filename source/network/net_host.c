@@ -32,6 +32,7 @@
 #include "net_lan.h"
 #include "net_socket.h"
 #include "protocol.h"
+#include "skin_table.h"
 #include "server_interface.h"
 #include "server_out.h"
 
@@ -485,11 +486,18 @@ static bool conn_frames(struct host_conn* hc) {
 				bool ok = rpc_allowed(call.type) && conn_owns(hc, net_id);
 				if(call.type == SRPC_LOAD_WORLD)
 					string_clear(call.payload.load_world.name);
-				if(!ok)
+				if(!ok) {
+					if(call.type == SRPC_PLAYER_SKIN)
+						skin_data_free(call.payload.player_skin.skin);
 					break;
+				}
 				call.player_id = (uint8_t)net_id;
-				if(!svin_local_try_send(&call))
+				if(!svin_local_try_send(&call)) {
+					/* the frame is decoded again on the retry */
+					if(call.type == SRPC_PLAYER_SKIN)
+						skin_data_free(call.payload.player_skin.skin);
 					return true; /* inbox full: keep the frame, retry */
+				}
 			} break;
 			case PMSG_PING: {
 				uint32_t t = wire_get_u32(&r);

@@ -259,6 +259,15 @@ void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 	free(img);
 }
 
+void tex_gfx_unload(struct tex_gfx* tex) {
+	assert(tex);
+	if(tex->data) {
+		GX_DrawDone(); /* the GPU may still read the texels */
+		free(tex->data);
+	}
+	memset(tex, 0, sizeof(*tex));
+}
+
 void tex_gfx_wrap_mode(struct tex_gfx* tex, bool repeat) {
 	assert(tex);
 	GX_InitTexObjWrapMode(&tex->obj, repeat ? GX_REPEAT : GX_CLAMP,
