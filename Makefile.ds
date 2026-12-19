@@ -11,7 +11,14 @@ ifeq ($(strip $(DEVKITARM)),)
 $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
 endif
 
+DS_TOP		:=	$(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+
 include $(DEVKITARM)/ds_rules
+
+# our ARM7 core instead of calico's ds7_maine.elf: the same, but the sound
+# server runs below the Wi-Fi threads (ds_network/build_arm7.sh)
+DS_ARM7		:=	$(DS_TOP)ds_network/install/bin/ds7_maine.elf
+_ARM7_ELF	:=	-7 $(DS_ARM7)
 
 #---------------------------------------------------------------------------------
 # TARGET   name of the output (.elf/.nds)
@@ -66,10 +73,10 @@ LDFLAGS		=	-specs=ds_arm9.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) \
 				-Wl,--gc-sections
 
 # mbedTLS 4.0.0 for the ARM9 (same version as the Wii), built from
-# ds_network/mbedtls by ds_network/build_mbedtls.sh; dswifi for the sockets
+# ds_network/mbedtls by ds_network/build_mbedtls.sh
 DS_MBEDTLS	:=	$(CURDIR)/ds_network/install
 LIBS		:=	-lmbedtls -lmbedx509 -lmbedcrypto -ldswifi9 -lnds9 -lfat -lm -lz
-LIBDIRS		:=	$(LIBNDS) $(PORTLIBS) $(DS_MBEDTLS)
+LIBDIRS		:=	$(DS_MBEDTLS) $(LIBNDS) $(PORTLIBS)
 
 #---------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))
@@ -104,13 +111,17 @@ export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 .PHONY: $(BUILD) clean
 
 #---------------------------------------------------------------------------------
-$(BUILD): $(DS_MBEDTLS)/lib/libmbedtls.a
+$(BUILD): $(DS_MBEDTLS)/lib/libmbedtls.a $(DS_ARM7)
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile.ds
 
 $(DS_MBEDTLS)/lib/libmbedtls.a:
 	@echo building mbedTLS for the DS ...
 	@sh $(CURDIR)/ds_network/build_mbedtls.sh
+
+$(DS_ARM7): $(CURDIR)/ds_network/default-arm7/arm7_main.c
+	@echo building the ARM7 core ...
+	@sh $(CURDIR)/ds_network/build_arm7.sh
 
 #---------------------------------------------------------------------------------
 clean:

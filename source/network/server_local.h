@@ -449,6 +449,9 @@ struct entity* server_local_spawn_item(vec3 pos, struct item_data* it,
 struct entity* server_local_spawn_item_velocity(vec3 pos, struct item_data* it,
 											 vec3 velocity,
 											 struct server_local* s);
+/* mob spawner limits: few of the kind nearby, not too many in total */
+bool server_local_spawner_may_spawn(struct server_local* s, int monster_id,
+									vec3 pos);
 struct entity* server_local_spawn_monster(vec3 pos, int monster_id,
 									   struct server_local* s);
 void server_local_spawn_block_drops(struct server_local* s,

@@ -28,6 +28,7 @@
 #include <time.h>
 
 #include <calico/nds/wlmgr.h>
+#include <calico/system/dietprint.h>
 #include <calico/system/tick.h>
 #include <mbedtls/platform.h>
 #include <mbedtls/platform_time.h>
@@ -39,6 +40,8 @@ static volatile bool wifi_ready = false;
 static volatile bool wifi_stop = false;
 static volatile bool wifi_init_failed = false;
 static volatile bool wifi_reconnect = false;
+static bool wifi_started = false;
+static u64 wifi_start_ticks = 0; /* when the Wi-Fi stack was started */
 static char extra_ssid[33] = "";
 
 /* one more connection slot: an open network (no encryption) */
@@ -64,6 +67,51 @@ static void add_open_network(const char* ssid) {
  * and DNS, the lobby and the LAN search died with it. So initialise from a
  * short-lived thread just above the main thread; the IP thread only wakes
  * every 50 ms and costs little up there. */
+/* dswifi and calico report their errors through dietPrint ("[WFC] Out of
+ * netbuf TX mem", DHCP, WPA, disconnects), which normally goes nowhere on
+ * real hardware. Keep the last lines for the diagnostics screen. The
+ * callback runs in whatever thread printed, also dswifi's own ones. */
+#define WIFI_LOG_LINES 8
+#define WIFI_LOG_LEN 40
+static char wifi_log[WIFI_LOG_LINES][WIFI_LOG_LEN];
+static char wifi_log_cur[WIFI_LOG_LEN];
+static unsigned wifi_log_cur_len = 0;
+static volatile unsigned wifi_log_total = 0;
+
+static void wifi_log_putc(char c) {
+	if(c == '\n' || wifi_log_cur_len == WIFI_LOG_LEN - 1) {
+		wifi_log_cur[wifi_log_cur_len] = 0;
+		if(wifi_log_cur_len) {
+			unsigned slot = wifi_log_total % WIFI_LOG_LINES;
+			memcpy(wifi_log[slot], wifi_log_cur, wifi_log_cur_len + 1);
+			wifi_log_total++;
+		}
+		wifi_log_cur_len = 0;
+		if(c == '\n')
+			return;
+	}
+	if(c >= 32 && c < 127)
+		wifi_log_cur[wifi_log_cur_len++] = c;
+}
+
+static void wifi_log_print(const char* buf, size_t size) {
+	ArmIrqState st = armIrqLockByPsr();
+	for(size_t i = 0; i < size; i++)
+		wifi_log_putc(buf ? buf[i] : ' ');
+	armIrqUnlockByPsr(st);
+}
+
+const char* net_ds_wifi_log(int k) {
+	unsigned total = wifi_log_total;
+	if(k < 0 || (unsigned)k >= total || k >= WIFI_LOG_LINES)
+		return NULL;
+	return wifi_log[(total - 1 - (unsigned)k) % WIFI_LOG_LINES];
+}
+
+unsigned net_ds_wifi_log_count(void) {
+	return wifi_log_total;
+}
+
 static int net_ds_init_thread(void* arg) {
 	(void)arg;
 	if(!Wifi_InitDefault(INIT_ONLY))
@@ -72,6 +120,8 @@ static int net_ds_init_thread(void* arg) {
 }
 
 static void net_ds_init_wifi(void) {
+	wifi_start_ticks = tickGetCount();
+	dietPrintSetFunc(wifi_log_print);
 	static Thread init;
 	static u8 init_stack[8 * 1024] __attribute__((aligned(8)));
 	threadPrepare(&init, net_ds_init_thread, NULL,
@@ -132,6 +182,7 @@ void net_ds_start(const char* extra_open_ssid) {
 	started = true;
 	snprintf(extra_ssid, sizeof(extra_ssid), "%s",
 			 extra_open_ssid ? extra_open_ssid : "");
+	wifi_started = true;
 	net_ds_init_wifi();
 	thread_create(&t, net_ds_thread, NULL, 50);
 }
@@ -172,8 +223,11 @@ void net_ds_ip_diag(char* out, size_t size) {
 		if(socketlist[i].flags & SGIP_FLAG_CLOSING)
 			closing++;
 	}
-	snprintf(out, size, "ip clock %lus, slots %d/%d, closing %d",
-			 sgIP_timems / 1000, used, SGIP_SLOTS, closing);
+	unsigned up = (unsigned)((tickGetCount() - wifi_start_ticks) / TICK_FREQ);
+	/* both count from the Wi-Fi start: an ip clock far behind "up" means
+	 * dswifi's IP thread stopped or starved */
+	snprintf(out, size, "ip clock %lus of %us, slots %d/%d, closing %d",
+			 sgIP_timems / 1000, up, used, SGIP_SLOTS, closing);
 }
 
 void net_ds_reconnect(void) {
@@ -199,6 +253,8 @@ const char* net_ds_status(void) {
 }
 
 void net_ds_stop(void) {
+	if(!wifi_started)
+		return; /* settings.ds_wifi = false: nothing to stop */
 	wifi_stop = true;
 	wifi_ready = false;
 	if(wlmgrGetState() == WlMgrState_Stopped)

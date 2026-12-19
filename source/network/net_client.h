@@ -56,6 +56,11 @@ struct net_client_stats {
 	uint32_t chunks_received;
 	uint32_t chunks_imported;
 	uint32_t inbox_full;      /* times the clin inbox was full */
+	/* the three most frequent message types of the last full second
+	 * (enum client_rpc_type) and how many of each arrived */
+	int top_type[3];
+	uint32_t top_count[3];
+	uint32_t msgs_per_s;      /* all messages of the last full second */
 };
 
 /* snapshot for the debug overlay (values written by the network thread) */

@@ -37,6 +37,10 @@ const char* net_ds_status_short(void);
 /* dswifi internals for the diagnostics line: sgIP's clock (stops when its
  * IP thread does not run), socket slots in use and slots still closing */
 void net_ds_ip_diag(char* out, size_t size);
+/* the last messages dswifi/calico printed on the ARM9 (dietPrint): line k
+ * (0 = newest) or NULL, and how many there were in total */
+const char* net_ds_wifi_log(int k);
+unsigned net_ds_wifi_log_count(void);
 /* the network stopped answering (connect or DNS failed): drop the access
  * point and connect again */
 void net_ds_reconnect(void);

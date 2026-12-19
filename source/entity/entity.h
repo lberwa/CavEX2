@@ -210,6 +210,10 @@ struct entity {
 		    bool lit;
 			bool shared;
 			bool shared_now;
+			/* Server: position last sent to the clients and ticks since
+			 * then (monster_send_move) */
+			vec3 sent_pos;
+			int sent_age;
 		} monster;
 		struct entity_minecart {
 			float speed;

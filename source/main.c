@@ -908,9 +908,15 @@ int main(int argc, char **argv)
 	#endif /*PLATFORM_WII*/
 
 #ifdef PLATFORM_DS
-	/* Wi-Fi in the background, with the console's stored access point */
-	net_ds_start(config_read_string(&gstate.config_user,
-									"settings.ds_wifi_ssid", ""));
+	/* Wi-Fi in the background, with the console's stored access point.
+	 * settings.ds_wifi = false leaves it off: melonDS does not emulate the
+	 * DSi's Wi-Fi, its ARM7 crashed there and wrote into the emulated NAND
+	 * (the DSi boot loader, the firmware no longer started). */
+	if(json_object_dotget_boolean(json_object(gstate.config_user.root),
+								  "settings.ds_wifi")
+	   != 0) /* missing (-1) or true */
+		net_ds_start(config_read_string(&gstate.config_user,
+										"settings.ds_wifi_ssid", ""));
 	iprintf("sound_init...\n");
 #endif
 	sound_init();
@@ -1428,6 +1434,33 @@ int main(int argc, char **argv)
 		bool cam_changed = memcmp(cam, last_cam, sizeof(cam)) != 0;
 		memcpy(last_cam, cam, sizeof(cam));
 #ifdef PLATFORM_DS
+		/* a moving entity in view is a change of the scene, too: with only
+		 * the camera checked, another player walking past was not drawn
+		 * until he stopped or the own player moved */
+		{
+			static uint32_t last_entity_sum;
+			uint32_t sum = 0;
+			dict_entity_it_t it;
+			dict_entity_it(it, gstate.entities);
+			while(!dict_entity_end_p(it)) {
+				struct entity* e = dict_entity_ref(it)->value;
+				dict_entity_next(it);
+				if(!e || e == gstate.local_player)
+					continue;
+				float dx = e->pos[0] - gstate.camera.x;
+				float dz = e->pos[2] - gstate.camera.z;
+				if(dx * dx + dz * dz > 48.0F * 48.0F)
+					continue;
+				/* 1/64 block steps are enough to see */
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[0] * 64.0F);
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[1] * 64.0F);
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[2] * 64.0F);
+			}
+			if(sum != last_entity_sum) {
+				last_entity_sum = sum;
+				cam_changed = true;
+			}
+		}
 		/* Both screens (platform/ds/screens.c): a frame is drawn either for
 		 * the top screen (world, render3D) or, when the 2D pass changed, for
 		 * the bottom screen (render2D). With the world in view (ingame) two

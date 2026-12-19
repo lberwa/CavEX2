@@ -147,9 +147,14 @@ static bool fw_solid(int x, int y, int z) {
 	return false;
 }
 
+/* a bed (0.5625 high) at x = -71, y = 64, z = 0 */
 static int fw_boxes(void* ctx, int x, int y, int z, struct AABB* out,
 					int max) {
 	(void)ctx;
+	if(x == -71 && y == 64 && z == 0 && max >= 1) {
+		*out = (struct AABB) {0, 0, 0, 1, 0.5625F, 1};
+		return 1;
+	}
 	if(!fw_solid(x, y, z) || max < 1)
 		return 0;
 	*out = (struct AABB) {0, 0, 0, 1, 1, 1};
@@ -203,6 +208,30 @@ static void walk(float* x, float* feet, float z, float dx, int ticks) {
 
 static void test_move_honest(void) {
 	float x, feet;
+
+	/* jumping onto a bed: the straight line between two samples cuts its
+	 * corner, the client's own path went up first */
+	place(-69.5F, 64, 0.5F);
+	bad = 0;
+	if(step(-69.65F, 64.42F, 0.5F, 50, false, false) != GUARD_OK)
+		bad++;
+	if(step(-69.85F, 64.75F, 0.5F, 50, false, false) != GUARD_OK)
+		bad++;
+	if(step(-70.05F, 64.5625F, 0.5F, 50, false, false) != GUARD_OK)
+		bad++;
+	/* walking on it and stepping down on the far side */
+	x = -70.05F, feet = 64.5625F;
+	walk(&x, &feet, 0.5F, -0.2F, 4);
+	if(step(-71.45F, 64.3F, 0.5F, 50, false, false) != GUARD_OK)
+		bad++;
+	if(step(-71.65F, 64.0F, 0.5F, 50, false, false) != GUARD_OK)
+		bad++;
+	CHECK(bad == 0, "move_bed_ok: %d bad", bad);
+
+	/* but no walking straight through it at floor height */
+	place(-69.5F, 64, 0.5F);
+	CHECK(step(-70.2F, 64, 0.5F, 50, false, false) == GUARD_REJECT,
+		  "move_into_bed_rejected");
 
 	place(0.5F, 64, 0.5F);
 	bad = 0;

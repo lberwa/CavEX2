@@ -171,6 +171,19 @@ static unsigned srv_prof_entities;
 #define ANIMAL_SPAWN_INTERVAL_TICKS 200
 #define ANIMAL_NEARBY_LIMIT 2
 #define ANIMAL_NEARBY_RADIUS 24
+/* Natural spawning stops at these totals per server (all worlds): the
+ * nearby limit alone let mobs pile up, they wander out of its radius and
+ * animals never despawn; a host running for a day had thousands, every one
+ * a position message 20 times a second to each client. */
+#define ANIMAL_TOTAL_LIMIT 40
+#define DARK_MONSTER_TOTAL_LIMIT 30
+/* hostile mobs farther than this from every player are removed */
+#define DARK_MONSTER_DESPAWN_DIST 96.0f
+/* mob spawners: at most this many of their kind within SPAWNER_NEARBY_RADIUS,
+ * and none at all once the server has SPAWNER_TOTAL_LIMIT monsters */
+#define SPAWNER_NEARBY_LIMIT 6
+#define SPAWNER_NEARBY_RADIUS 9.0f
+#define SPAWNER_TOTAL_LIMIT 80
 #define ANIMAL_SPAWN_MIN_DIST 8
 #define ANIMAL_SPAWN_MAX_DIST 18
 #define MONSTER_MAX_TORCH_LIGHT 0
@@ -697,6 +710,56 @@ static bool server_local_find_dark_monster_spawn(struct server_local* s, float p
 	return false;
 }
 
+/* Removes hostile mobs far from every player (they come back by night
+ * spawning near the players). Runs with the spawn attempts. */
+static void server_local_despawn_far_dark_monsters(struct server_local* s) {
+	if(s->world_time % ANIMAL_SPAWN_INTERVAL_TICKS != 0)
+		return;
+	float d2 = DARK_MONSTER_DESPAWN_DIST * DARK_MONSTER_DESPAWN_DIST;
+	dict_entity_it_t it;
+	dict_entity_it(it, s->entities);
+	while(!dict_entity_end_p(it)) {
+		struct entity* e = dict_entity_ref(it)->value;
+		dict_entity_next(it);
+		if(!e || e->type != ENTITY_MONSTER || e->delay_destroy >= 0
+		   || !server_local_is_spawn_dark_monster(e->data.monster.id))
+			continue;
+		bool near = false;
+		for(int i = 0; i < s->players_cap && !near; i++) {
+			struct server_player* p = s->players[i];
+			if(!p->active || !p->has_pos)
+				continue;
+			float dx = e->pos[0] - (float)p->x;
+			float dz = e->pos[2] - (float)p->z;
+			near = dx * dx + dz * dz <= d2;
+		}
+		if(!near)
+			e->delay_destroy = 0; /* removed (and sent) by the next tick */
+	}
+}
+
+bool server_local_spawner_may_spawn(struct server_local* s, int monster_id,
+									vec3 pos) {
+	size_t total = 0, near = 0;
+	float r2 = SPAWNER_NEARBY_RADIUS * SPAWNER_NEARBY_RADIUS;
+	dict_entity_it_t it;
+	dict_entity_it(it, s->entities);
+	while(!dict_entity_end_p(it)) {
+		struct entity* e = dict_entity_ref(it)->value;
+		dict_entity_next(it);
+		if(!e || e->type != ENTITY_MONSTER)
+			continue;
+		total++;
+		if(e->data.monster.id != monster_id)
+			continue;
+		float dx = e->pos[0] - pos[0], dy = e->pos[1] - pos[1],
+			  dz = e->pos[2] - pos[2];
+		if(dx * dx + dy * dy + dz * dz <= r2)
+			near++;
+	}
+	return near < SPAWNER_NEARBY_LIMIT && total < SPAWNER_TOTAL_LIMIT;
+}
+
 static void server_local_try_spawn_nearby_animal(struct server_local* s, float px,
 												 float py, float pz) {
 	assert(s);
@@ -711,7 +774,9 @@ static void server_local_try_spawn_nearby_animal(struct server_local* s, float p
 		return;
 
 	if(server_local_count_nearby_animals(s, px, py, pz, ANIMAL_NEARBY_RADIUS)
-	   >= ANIMAL_NEARBY_LIMIT)
+		   >= ANIMAL_NEARBY_LIMIT
+	   || server_local_count_nearby_animals(s, px, py, pz, 1e15f)
+		   >= ANIMAL_TOTAL_LIMIT)
 		return;
 
 	vec3 spawn_pos;
@@ -737,7 +802,9 @@ static void server_local_try_spawn_nearby_dark_monster(struct server_local* s,
 
 	if(server_local_count_nearby_dark_monsters(
 		   s, px, py, pz, ANIMAL_NEARBY_RADIUS)
-	   >= ANIMAL_NEARBY_LIMIT)
+		   >= ANIMAL_NEARBY_LIMIT
+	   || server_local_count_nearby_dark_monsters(s, px, py, pz, 1e15f)
+		   >= DARK_MONSTER_TOTAL_LIMIT)
 		return;
 
 	vec3 spawn_pos;
@@ -4378,6 +4445,7 @@ static void server_local_update(struct server_local* s) {
 			server_local_try_spawn_nearby_dark_monster(s, player_x, player_y,
 														player_z);
 		}
+		server_local_despawn_far_dark_monsters(s);
 	}
 
 	/* Langsame Erholung: alle 200 Ticks (10 s bei 20 TPS) Sichtweite um 1

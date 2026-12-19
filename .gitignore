@@ -107,3 +107,31 @@ source/recastnavigation/version.h.in
 # mbedTLS for the DS: build output of ds_network/build_mbedtls.sh
 ds_network/build/
 ds_network/install/
+ds_network/nettest/build/
+ds_network/nettest/nettest.elf
+ds_network/nettest/nettest.nds
+ds_network/build-dswifi/
+ds_network/build-calico-armv5te/
+ds_network/build-calico-armv4t/
+ds_network/build-arm7/
+ds_network/calico/
+ds_network/calico-dbg/
+ds_network/build-calico-armv4t-dbg/
+ds_network/build-arm7-dbg/
+ds_network/build-arm7-a/
+ds_network/build-arm7-b/
+ds_network/nettest/nettest_*.nds
+# ARM7 core: only our arm7_main.c is in git, build_arm7.sh fetches the rest
+ds_network/default-arm7/*
+!ds_network/default-arm7/arm7_main.c
+ds_network/build-arm7-game/
+# local debugging tools of the DSi Wi-Fi hunt (calico from source, dswifi
+# with debug messages, ARM7 debug output, nettest), not needed for the game
+ds_network/calico-src/
+ds_network/dswifi/
+ds_network/install-dswifi-dbg/
+ds_network/build_calico.sh
+ds_network/build_dswifi.sh
+ds_network/ds_calico_toolchain.cmake
+ds_network/calico-debug-nonblocking.patch
+ds_network/nettest/

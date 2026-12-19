@@ -989,6 +989,36 @@ static void monster_server_death(struct entity* e, struct server_local* s,
 }
 
 // Server-side creeper logic
+
+/* Tells the clients where the mob is, but only when it moved: every mob
+ * sent its position every tick (20 per second) even while standing still;
+ * with ~100 mobs that was 2000 messages per second, more than a DSi client
+ * can take (its inbox overflowed, everything from the host came seconds
+ * late). Standing mobs now cost nothing; a refresh every 2 s covers a
+ * missed message. */
+#define MONSTER_MOVE_MIN 0.03f
+#define MONSTER_MOVE_REFRESH_TICKS 40
+static void monster_send_move(struct entity* e) {
+    float dx = e->pos[0] - e->data.monster.sent_pos[0];
+    float dy = e->pos[1] - e->data.monster.sent_pos[1];
+    float dz = e->pos[2] - e->data.monster.sent_pos[2];
+    bool moved = dx * dx + dy * dy + dz * dz
+        >= MONSTER_MOVE_MIN * MONSTER_MOVE_MIN;
+    e->data.monster.sent_age++;
+    if(!moved && e->data.monster.sent_age < MONSTER_MOVE_REFRESH_TICKS)
+        return;
+    if(!moved && dx == 0.0f && dy == 0.0f && dz == 0.0f
+       && e->data.monster.sent_age < MONSTER_MOVE_REFRESH_TICKS * 5)
+        return; /* exactly where it was sent: refresh only every 10 s */
+    glm_vec3_copy(e->pos, e->data.monster.sent_pos);
+    e->data.monster.sent_age = 0;
+    svout_rpc_send(&(struct client_rpc){
+        .type = CRPC_ENTITY_MOVE,
+        .payload.entity_move.entity_id = e->id,
+        .payload.entity_move.pos = {e->pos[0], e->pos[1], e->pos[2]}
+    });
+}
+
 static bool server_tick_creeper(struct entity* e, struct server_local* s) {
     assert(e && s);
 
@@ -1258,11 +1288,7 @@ static bool server_tick_creeper(struct entity* e, struct server_local* s) {
 
     mob_apply_gravity_or_swim(e, 1.7f);
 
-    svout_rpc_send(&(struct client_rpc){
-        .type = CRPC_ENTITY_MOVE,
-        .payload.entity_move.entity_id = e->id,
-        .payload.entity_move.pos = {e->pos[0], e->pos[1], e->pos[2]}
-    });
+    monster_send_move(e);
 
     return false;
 }
@@ -1325,11 +1351,7 @@ static bool server_tick_zombie(struct entity* e, struct server_local* s) {
     entity_apply_gravity(e, GRAVITY);
     entity_apply_friction(e, e->on_ground ? 0.6f : 1.0f);
 
-    svout_rpc_send(&(struct client_rpc){
-        .type = CRPC_ENTITY_MOVE,
-        .payload.entity_move.entity_id = e->id,
-        .payload.entity_move.pos = {e->pos[0], e->pos[1], e->pos[2]}
-    });
+    monster_send_move(e);
     return false;
 }
 
@@ -1449,11 +1471,7 @@ static bool server_tick_pig(struct entity* e, struct server_local* s) {
 
     mob_apply_gravity_or_swim(e, 1.2f);
 
-    svout_rpc_send(&(struct client_rpc){
-        .type = CRPC_ENTITY_MOVE,
-        .payload.entity_move.entity_id = e->id,
-        .payload.entity_move.pos = {e->pos[0], e->pos[1], e->pos[2]}
-    });
+    monster_send_move(e);
 
     return false;
 }
@@ -1592,11 +1610,7 @@ static bool server_tick_sheep(struct entity* e, struct server_local* s) {
 
     mob_apply_gravity_or_swim(e, 1.2f);
 
-    svout_rpc_send(&(struct client_rpc){
-        .type = CRPC_ENTITY_MOVE,
-        .payload.entity_move.entity_id = e->id,
-        .payload.entity_move.pos = {e->pos[0], e->pos[1], e->pos[2]}
-    });
+    monster_send_move(e);
 
     return false;
 }
@@ -1814,6 +1828,9 @@ void entity_monster(uint32_t id,
     e->data.monster.flee_time = 0;
     e->data.monster.flee_player_id = -1;
     e->data.monster.direction_time= 0;
+    /* far away: the first server tick sends the position */
+    glm_vec3_copy((vec3){1e9f, 1e9f, 1e9f}, e->data.monster.sent_pos);
+    e->data.monster.sent_age = 0;
     e->data.monster.frame = 0;
     e->data.monster.frame_time_left = 1;
     glm_vec3_copy(e->pos, e->network_pos);

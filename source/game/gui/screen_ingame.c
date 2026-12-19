@@ -923,6 +923,34 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         CHUNK_MESHER_QLENGTH);
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 8, str, GFX_GUI_SCALE * 8, true);
 
+#ifdef PLATFORM_DS
+	{
+		/* short enough for the 256 pixel screen; to: swap waits timed out
+		 * (8 VBlanks each), inbox: times the client inbox was full */
+		unsigned to, st, sk;
+		gfx_ds_sync_stats(&to, &st, &sk);
+		struct net_client_stats ncs;
+		net_client_get_stats(&ncs);
+		/* line 10 (free unless in a portal): messages per second and the
+		 * three most frequent types (enum client_rpc_type numbers) */
+		if(ncs.active) {
+			char mstr[64];
+			snprintf(mstr, sizeof(mstr), "msg %u/s: #%d %u, #%d %u, #%d %u",
+					 (unsigned)ncs.msgs_per_s, ncs.top_type[0],
+					 (unsigned)ncs.top_count[0], ncs.top_type[1],
+					 (unsigned)ncs.top_count[1], ncs.top_type[2],
+					 (unsigned)ncs.top_count[2]);
+			gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 10, mstr,
+					   GFX_GUI_SCALE * 8, true);
+		}
+		snprintf(str, sizeof(str),
+				 "prof cl%.0f t%.0f r%.0f g%.0f f%.0f to%u in%u",
+				 gstate.stats.prof_clin_ms, gstate.stats.prof_tick_ms,
+				 gstate.stats.prof_render_ms, gstate.stats.prof_gui_ms,
+				 gstate.stats.prof_finish_ms, to,
+				 (unsigned)ncs.inbox_full);
+	}
+#else
 	snprintf(str, sizeof(str),
 	         "prof: clin %.1f  tick %.1f  render %.1f  gui %.1f  finish %.1f ms",
 	         gstate.stats.prof_clin_ms,
@@ -930,6 +958,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         gstate.stats.prof_render_ms,
 	         gstate.stats.prof_gui_ms,
 	         gstate.stats.prof_finish_ms);
+#endif
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 9, str, GFX_GUI_SCALE * 8, true);
 
 	/* Portal-Teleport-Zähler: zeigt Sekunden im Portal (1..4), bei 4s Teleport */

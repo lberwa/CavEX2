@@ -159,6 +159,16 @@ static void screen_friends_render2D(struct screen* s, int width, int height) {
 		char ipdiag[64];
 		net_ds_ip_diag(ipdiag, sizeof(ipdiag));
 		gutil_text_fit(vw / 2, vh - 32, ipdiag, 14, vw - 20);
+		/* what dswifi itself reported last (newest at the bottom) */
+		char head[32];
+		snprintf(head, sizeof(head), "dswifi log (%u):",
+				 net_ds_wifi_log_count());
+		gutil_text_fit(vw / 2, 190, head, 14, vw - 20);
+		for(int k = 3; k >= 0; k--) {
+			const char* l = net_ds_wifi_log(k);
+			if(l)
+				gutil_text_fit(vw / 2, 210 + (3 - k) * 20, l, 14, vw - 20);
+		}
 	}
 #endif
 

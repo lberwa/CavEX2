@@ -138,7 +138,39 @@ void net_client_chunk_imported(void) {
 
 static volatile struct net_client_stats stats;
 
+/* messages per type: counted by the network thread, a snapshot of the last
+ * full second for the debug overlay */
+#define RPC_TYPE_SLOTS 64
+static uint32_t rpc_count[RPC_TYPE_SLOTS], rpc_last[RPC_TYPE_SLOTS];
+static uint32_t rpc_second_start;
+
+static void count_rpc(int type, uint32_t now) {
+	if(type >= 0 && type < RPC_TYPE_SLOTS)
+		rpc_count[type]++;
+	if(now - rpc_second_start >= 1000) {
+		memcpy(rpc_last, rpc_count, sizeof(rpc_last));
+		memset(rpc_count, 0, sizeof(rpc_count));
+		rpc_second_start = now;
+	}
+}
+
 void net_client_get_stats(struct net_client_stats* out) {
+	uint32_t last[RPC_TYPE_SLOTS];
+	memcpy(last, rpc_last, sizeof(last));
+	out->msgs_per_s = 0;
+	for(int t = 0; t < RPC_TYPE_SLOTS; t++)
+		out->msgs_per_s += last[t];
+	for(int k = 0; k < 3; k++) {
+		int best = -1;
+		for(int t = 0; t < RPC_TYPE_SLOTS; t++)
+			if(last[t] && (best < 0 || last[t] > last[best]))
+				best = t;
+		out->top_type[k] = best;
+		out->top_count[k] = best >= 0 ? last[best] : 0;
+		if(best >= 0)
+			last[best] = 0;
+	}
+
 	out->active = net_client_active();
 	out->rtt_ms = stats.rtt_ms;
 	out->recv_backlog = stats.recv_backlog;
@@ -227,6 +259,7 @@ static bool client_frames(struct net_conn* c) {
 					return false;
 				}
 				client_fix_ids(&call, net_id);
+				count_rpc((int)call.type, client_now());
 				if(call.type == CRPC_CHUNK)
 					stats.chunks_received++;
 				net_conn_pop(c);

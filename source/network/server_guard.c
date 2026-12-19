@@ -183,7 +183,7 @@ static bool on_ground(const struct guard_world* w, const float eye[3]) {
 }
 
 /* is the straight way from `from` to `to` free of solid blocks? */
-static bool path_free(const struct guard_world* w, const float from[3],
+static bool line_free(const struct guard_world* w, const float from[3],
 					  const float to[3]) {
 	float d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
 	float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -200,6 +200,23 @@ static bool path_free(const struct guard_world* w, const float from[3],
 			return false;
 	}
 	return true;
+}
+
+/* Is there a way from `from` to `to`: the straight line, or vertical then
+ * horizontal (stepping up), or horizontal then vertical (stepping down)?
+ * The client moves the axes one after the other; between two samples the
+ * straight line cut the corner of a bed, slab or stair the player had
+ * jumped onto, an honest player walking on a bed got kicked. A wall stays
+ * a wall: it blocks all three ways. */
+static bool path_free(const struct guard_world* w, const float from[3],
+					  const float to[3]) {
+	if(line_free(w, from, to))
+		return true;
+	float up_first[3] = {from[0], to[1], from[2]};
+	if(line_free(w, from, up_first) && line_free(w, up_first, to))
+		return true;
+	float across_first[3] = {to[0], from[1], to[2]};
+	return line_free(w, from, across_first) && line_free(w, across_first, to);
 }
 
 static float dist3(const float a[3], const float b[3]) {
