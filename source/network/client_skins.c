@@ -41,8 +41,9 @@ struct skin_tex {
 };
 
 static struct skin_tex local_skins[LOCAL_MAX];
-static struct skin_tex* remote_skins; /* by server slot */
-static size_t remote_cap;
+/* by server slot, each malloc'd once: a loaded tex_gfx must never move
+ * (the DS texture cache keeps pointers to it) */
+static struct skin_tex* remote_skins[SKIN_TABLE_MAX_SLOTS];
 
 static void skin_tex_free(struct skin_tex* t) {
 	if(t->ok)
@@ -102,30 +103,23 @@ void clin_skins_world_loaded(void) {
 void clin_skins_remote(uint16_t slot) {
 	if(slot >= SKIN_TABLE_MAX_SLOTS)
 		return;
-	if(slot >= remote_cap) {
-		size_t cap = slot + 1u < 16 ? 16 : slot + 1u;
-		struct skin_tex* t = realloc(remote_skins, cap * sizeof(*t));
-		if(!t)
+	if(!remote_skins[slot]) {
+		remote_skins[slot] = calloc(1, sizeof(struct skin_tex));
+		if(!remote_skins[slot])
 			return;
-		memset(t + remote_cap, 0, (cap - remote_cap) * sizeof(*t));
-		remote_skins = t;
-		remote_cap = cap;
 	}
 	uint8_t mii[SKIN_MII_LEN];
 	uint8_t* png = malloc(SKIN_PNG_MAX);
 	size_t len = png ? skin_table_get(slot, png, mii) : 0;
-	skin_tex_set(remote_skins + slot, png, len);
+	skin_tex_set(remote_skins[slot], png, len);
 	free(png);
 }
 
-void clin_skins_reset_remote(void) {
-	for(size_t k = 0; k < remote_cap; k++)
-		skin_tex_free(remote_skins + k);
-}
-
 struct tex_gfx* clin_skin_remote(uint16_t slot) {
-	return slot < remote_cap && remote_skins[slot].ok ? &remote_skins[slot].tex
-													  : NULL;
+	return slot < SKIN_TABLE_MAX_SLOTS && remote_skins[slot]
+			&& remote_skins[slot]->ok
+		? &remote_skins[slot]->tex
+		: NULL;
 }
 
 struct tex_gfx* clin_skin_local(int index) {
