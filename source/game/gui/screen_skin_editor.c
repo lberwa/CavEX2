@@ -208,10 +208,14 @@ static void render_preview(int ox, int oy) {
 	glm_rotate_y(view, glm_rad(yaw), view);
 	glm_translate(view, (vec3) {0.0F, 10.0F, 0.0F});
 
+	/* a depth range of its own in front: on the Wii the depth buffer still
+	 * holds the background panorama, which hid parts of the model */
+	gfx_depth_range(0.0F, 0.1F);
 	gfx_write_buffers(true, true, true);
 	render_model_player(view, preview_ok ? &preview : NULL, 0.0F, 0.0F, 0.0F,
 						0.0F, NULL, NULL, NULL, NULL, NULL);
 	gfx_write_buffers(true, false, false);
+	gfx_depth_range(0.0F, 1.0F);
 	gfx_matrix_modelview(GLM_MAT4_IDENTITY);
 #endif
 }
