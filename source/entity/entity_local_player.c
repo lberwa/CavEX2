@@ -36,6 +36,7 @@
 #include "../sound/block_sound.h"
 #include "../item/inventory.h"
 #include "entity.h"
+#include "../network/client_interface.h"
 
 #define SNEAK_HEIGHT 0.30F
 #define EYE_HEIGHT (1.62F - (e->sneak ? SNEAK_HEIGHT : 0.0F))
@@ -271,7 +272,8 @@ static void entity_render(struct entity* e, mat4 view, float td) {
 	}
 
 	gfx_lighting(false);
-	render_model_player(mv, head_pitch, glm_deg(head_yaw), foot_angle,
+	render_model_player(mv, clin_skin_local(player_index), head_pitch,
+						glm_deg(head_yaw), foot_angle,
 	                    arm_angle, held_ptr, helmet_ptr, chest_ptr, legs_ptr,
 	                    boots_ptr);
 	gfx_lighting(true);

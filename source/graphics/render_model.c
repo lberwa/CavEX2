@@ -156,7 +156,8 @@ void render_model_box(mat4 view, vec3 position, vec3 pivot, vec3 rotation,
 		});
 }
 
-void render_model_player(mat4 mv, float head_pitch, float head_yaw,
+void render_model_player(mat4 mv, struct tex_gfx* skin, float head_pitch,
+						 float head_yaw,
 						 float foot_angle, float arm_angle,
 						 struct item_data* held_item, struct item_data* helmet,
 						 struct item_data* chestplate,
@@ -169,7 +170,7 @@ void render_model_player(mat4 mv, float head_pitch, float head_yaw,
 	struct item* leggings_it = leggings ? item_get(leggings) : NULL;
 	struct item* boots_it = boots ? item_get(boots) : NULL;
 
-	gfx_bind_texture_virtual(&texture_mob_char);
+	gfx_bind_texture_virtual(skin ? skin : &texture_mob_char);
 
 	// body
 	render_model_box(mv, (vec3) {0.0F, -4.0F, 0.0F}, (vec3) {4.0F, 12.0F, 2.0F},

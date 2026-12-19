@@ -52,6 +52,7 @@
 #include "../game_state.h"
 #include "../../daytime.h"
 #include "screen_inventory_creative.h"
+#include "../../network/client_interface.h"
 
 #include <malloc.h>
 #ifdef PLATFORM_WII
@@ -317,7 +318,8 @@ static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 		glm_rotate_z(model, glm_rad(-sinHalfCircleWeird * 20.0F), model);
 
 		gfx_lighting(false);
-		gfx_bind_texture_virtual(&texture_mob_char);
+		struct tex_gfx* skin = clin_skin_local(gstate_active_player());
+		gfx_bind_texture_virtual(skin ? skin : &texture_mob_char);
 
 		glm_translate(model, (vec3) {-1.0F, 3.6F, 3.5F});
 		glm_rotate_z(model, glm_rad(120.0F), model);

@@ -2928,11 +2928,9 @@ static void server_local_sync_players(struct server_local* s) {
 			memcpy(call.payload.spawn_player.name, p->name,
 				   sizeof(call.payload.spawn_player.name));
 			svout_rpc_send(&call);
-			uint8_t mii[SKIN_MII_LEN];
-			uint8_t* png = malloc(SKIN_PNG_MAX);
-			if(png && skin_table_get((uint16_t)i, png, mii))
-				server_local_send_skin(i);
-			free(png);
+			/* also without a skin: the slot may have shown another
+			 * player's skin before */
+			server_local_send_skin(i);
 			p->vis_spawned = true;
 			p->vis_dim = p->dimension;
 			memset(p->vis_equip, 0xFF, sizeof(p->vis_equip)); /* resend */

@@ -26,7 +26,9 @@
 void render_model_box(mat4 view, vec3 position, vec3 pivot, vec3 rotation,
 					  ivec2 origin, ivec3 box, float padding, bool mirror,
 					  float brightness);
-void render_model_player(mat4 mv, float head_pitch, float head_yaw,
+/* skin: texture of the player, NULL = the default skin (mob/char.png) */
+void render_model_player(mat4 mv, struct tex_gfx* skin, float head_pitch,
+						 float head_yaw,
 						 float foot_angle, float arm_angle,
 						 struct item_data* held_item, struct item_data* helmet,
 						 struct item_data* chestplate,

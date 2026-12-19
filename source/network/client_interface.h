@@ -286,6 +286,16 @@ bool clin_rpc_try_send(struct client_rpc* call);
  * 80K-Block (ids|metadata|sky|torch), der Client gibt ihn nach dem Import via
  * ids-Zeiger zurueck. take() liefert NULL, wenn der Pool gerade leer ist. */
 void clin_chunk_pool_init(void);
+/* player skins (client_skins.c, main thread) */
+/* loads the local players' skins and sends them to the server */
+void clin_skins_world_loaded(void);
+/* CRPC_PLAYER_SKIN: (re)load the skin of server slot `slot` */
+void clin_skins_remote(uint16_t slot);
+/* texture of server slot `slot` (other players), NULL = default skin */
+struct tex_gfx* clin_skin_remote(uint16_t slot);
+/* texture of local player `index` (split screen), NULL = default skin */
+struct tex_gfx* clin_skin_local(int index);
+
 uint8_t* clin_chunk_buf_take(void);
 void clin_chunk_buf_return(uint8_t* b);
 

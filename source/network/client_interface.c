@@ -379,6 +379,7 @@ void clin_process(struct client_rpc* call) {
 		case CRPC_WORLD_LOADED:
 			DLOG("cli: world loaded");
 			gstate.world_loaded = true;
+			clin_skins_world_loaded();
 			break;
 		case CRPC_PORTAL_LOADING:
 			gstate.portal_loading[pid] = true;
@@ -804,6 +805,10 @@ void clin_process(struct client_rpc* call) {
 				}
 			}
 		} break;
+		case CRPC_PLAYER_SKIN:
+			if(clin_local_index(call->payload.player_skin.slot) == 0xFF)
+				clin_skins_remote(call->payload.player_skin.slot);
+			break;
 		case CRPC_PLAYER_EQUIP: {
 			struct entity** eptr = dict_entity_get(
 				gstate.entities, call->payload.player_equip.entity_id);

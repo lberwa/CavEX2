@@ -93,6 +93,8 @@
 #include "cNBT/nbt.h"
 #include "cglm/cglm.h"
 #include "lodepng/lodepng.h"
+#include "game/skin.h"
+#include "network/skin_table.h"
 
 #if 1
   #define CAVEX_DEBUG_PRINTF(...) printf(__VA_ARGS__)
@@ -854,6 +856,14 @@ int main(int argc, char **argv)
 		gstate.windows_by_player[0][k] = NULL;
 #endif
 
+	skin_table_init();
+	{
+		char dir[256];
+		snprintf(dir, sizeof(dir), "%s/skins",
+				 config_read_string(&gstate.config_user, "paths.worlds",
+									"saves"));
+		skin_set_dir(dir);
+	}
 	BOOT_LOG("clin_init...\n");
 	clin_init();
 	BOOT_LOG("svin_init...\n");

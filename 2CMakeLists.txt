@@ -384,6 +384,7 @@ set(CAVEX_SOURCES
 				source/network/wire.c
 				source/network/protocol.c
 				source/network/skin_table.c
+				source/network/client_skins.c
 				source/network/net_socket.c
 				source/network/net_conn.c
 				source/network/server_out.c
