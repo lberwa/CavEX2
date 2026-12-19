@@ -135,6 +135,12 @@ void screen_skin_editor_open(const char* id, const char* name,
 
 /* from the Mii picker */
 static void mii_chosen(const uint8_t* mii, const char* name) {
+	if(mii && !skin_mii_valid(mii)) {
+		snprintf(message, sizeof(message), "%s cannot be used: %s", name,
+				 skin_mii_problem(mii));
+		return;
+	}
+	message[0] = 0;
 	has_mii = mii != NULL;
 	if(has_mii) {
 		memcpy(mii_data, mii, SKIN_MII_LEN);

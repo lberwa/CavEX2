@@ -141,6 +141,11 @@ bool mii_render_player(const uint8_t* key, float mv[4][4], float head_pitch,
 	mii_model* model = model_for(key);
 	if(!model)
 		return false;
+	static bool told;
+	if(!told) {
+		told = true;
+		printf("[mii] drawing round Miis\n");
+	}
 
 	/* every Mii as tall as the player model, feet on its feet */
 	float top, half_width;

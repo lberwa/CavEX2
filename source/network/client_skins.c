@@ -22,6 +22,7 @@
  *   sent to the server, which shows them to the other consoles;
  * - other players: from the skin table, when CRPC_PLAYER_SKIN arrives. */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -73,6 +74,8 @@ static void skin_tex_set(struct skin_tex* t, const uint8_t* png, size_t len,
 		memcpy(t->mii, mii, SKIN_MII_LEN);
 		t->has_mii = true;
 		mii_render_prepare(t->mii);
+	} else if(mii) {
+		printf("[mii] skin's Mii refused: %s\n", skin_mii_problem(mii));
 	}
 }
 

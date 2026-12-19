@@ -238,11 +238,18 @@ bool skin_mark_synced(const char* player_id, uint32_t rev) {
 }
 
 bool skin_mii_valid(const uint8_t* raw) {
+	return !skin_mii_problem(raw)[0];
+}
+
+const char* skin_mii_problem(const uint8_t* raw) {
 	if(mii_empty(raw))
-		return false;
+		return "no Mii";
 	mii m;
 	mii_unpack(raw, &m);
-	return mii_check(&m, NULL) == MII_OK;
+	const char* why = NULL;
+	if(mii_check(&m, &why) == MII_OK)
+		return "";
+	return why ? why : "invalid";
 }
 
 bool skin_load_mii(const char* player_id, uint8_t mii[SKIN_MII_LEN]) {

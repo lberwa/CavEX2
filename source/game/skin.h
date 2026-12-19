@@ -72,6 +72,8 @@ bool skin_save(const char* player_id, const uint8_t* rgba,
 			   const struct skin_recipe* r, const uint8_t* mii);
 /* a Mii the Wii would accept (MiiKit's mii_check); all zero is none */
 bool skin_mii_valid(const uint8_t* mii);
+/* why skin_mii_valid refuses it ("" if it does not) */
+const char* skin_mii_problem(const uint8_t* mii);
 /* the Mii of the skin; false if it has none (all zero counts as none) */
 bool skin_load_mii(const char* player_id, uint8_t mii[SKIN_MII_LEN]);
 /* false (and r untouched) if there is no readable recipe */

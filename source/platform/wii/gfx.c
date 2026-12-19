@@ -688,8 +688,18 @@ void gfx_matrix_projection(mat4 proj, bool is_perspective) {
 	assert(proj);
 
 	mat4 convert;
-	glm_translate_make(convert, (vec3) {0, 0, -1});
-	convert[3][3] = 2.0F;
+	if(is_perspective) {
+		glm_translate_make(convert, (vec3) {0, 0, -1});
+		convert[3][3] = 2.0F;
+	} else {
+		/* OpenGL's depth -1..1 to GX's -1..0: z' = z / 2 - 1 / 2. GX ignores
+		 * w in an orthographic projection, so the perspective's conversion
+		 * above gave -2..0 here: everything in front of z = 0 was cut off
+		 * (the front half of the skin editor's preview) */
+		glm_mat4_identity(convert);
+		convert[2][2] = 0.5F;
+		convert[3][2] = -0.5F;
+	}
 	glm_mat4_mul(convert, proj, convert);
 	glm_mat4_transpose(convert);
 
