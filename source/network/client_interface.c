@@ -17,6 +17,7 @@
 	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include "../platform/debug_log.h"
 #ifdef PLATFORM_PC
 #include "../particle.h"
 #endif
@@ -41,12 +42,22 @@
 #include "../particle.h"
 #include "../platform/thread.h"
 #include "../sound/sound.h"
+#include "../sound/block_sound.h"
 #include "server_interface.h"
 #include "server_local.h"
+#include "identity.h"
+#include "net_client.h"
+#include "server_out.h"
 
 #define CHUNK_STREAM_LOG(...) ((void)0)
 
+/* calico-Mailboxen (DS) fassen max. 255 Eintraege; mit 256 blockiert das
+ * Vorbefuellen der Leer-Queue in *_init() beim 256. Senden endlos. */
+#ifdef PLATFORM_DS
+#define RPC_INBOX_SIZE 255
+#else
 #define RPC_INBOX_SIZE 256
+#endif
 static struct client_rpc rpc_msg[RPC_INBOX_SIZE];
 static struct thread_channel clin_inbox;
 static struct thread_channel clin_empty_msg;
@@ -162,6 +173,102 @@ void clin_chunk(w_coord_t x, w_coord_t y, w_coord_t z, w_coord_t sx,
 	clin_chunk_buf_return(ids);
 }
 
+/* vehicle (boat/minecart) ridden by local player lp, or NULL */
+static struct entity* clin_ridden_vehicle(const struct entity* lp) {
+	if(!lp)
+		return NULL;
+	dict_entity_it_t it;
+	for(dict_entity_it(it, gstate.entities); !dict_entity_end_p(it);
+		dict_entity_next(it)) {
+		struct entity* e = dict_entity_ref(it)->value;
+		if(e->type == ENTITY_BOAT && e->data.boat.passenger_id == lp->id + 1)
+			return e;
+		if(e->type == ENTITY_MINECART && e->data.minecart.occupied
+		   && e->data.minecart.occupant_id == (uint8_t)lp->id)
+			return e;
+	}
+	return NULL;
+}
+
+static bool clin_is_local_rider(const struct entity* vehicle) {
+#ifdef SPLITSCREEN
+	for(int i = 0; i < 4; i++)
+		if(gstate.local_players[i]
+		   && clin_ridden_vehicle(gstate.local_players[i]) == vehicle)
+			return true;
+	return false;
+#else
+	return clin_ridden_vehicle(gstate.local_player) == vehicle;
+#endif
+}
+
+/* The rider is authoritative for its vehicle: report it so other consoles
+ * can show it moving (they cannot simulate it without the rider's input). */
+static void clin_send_vehicle(int player_index, struct entity* lp) {
+	static uint32_t last_vehicle[4];
+	if(player_index < 0 || player_index >= 4)
+		return;
+	struct entity* v = clin_ridden_vehicle(lp);
+	if(v) {
+		svin_rpc_try_send(&(struct server_rpc) {
+			RPC_PLAYER_ID(player_index)
+			.type = SRPC_VEHICLE_STATE,
+			.payload.vehicle_state.entity_id = v->id,
+			.payload.vehicle_state.pos = {v->pos[0], v->pos[1], v->pos[2]},
+			.payload.vehicle_state.yaw
+				= v->type == ENTITY_BOAT ? v->data.boat.yaw : v->orient[0],
+			.payload.vehicle_state.ridden = true,
+			.payload.vehicle_state.rider_off = {lp->pos[0] - v->pos[0],
+												lp->pos[1] - v->pos[1],
+												lp->pos[2] - v->pos[2]},
+		});
+		last_vehicle[player_index] = v->id + 1;
+	} else if(last_vehicle[player_index]) {
+		/* just got off: tell the others where it stopped */
+		struct entity** eptr = dict_entity_get(gstate.entities,
+											   last_vehicle[player_index] - 1);
+		if(eptr && *eptr) {
+			struct entity* e = *eptr;
+			svin_rpc_try_send(&(struct server_rpc) {
+				RPC_PLAYER_ID(player_index)
+				.type = SRPC_VEHICLE_STATE,
+				.payload.vehicle_state.entity_id = e->id,
+				.payload.vehicle_state.pos = {e->pos[0], e->pos[1], e->pos[2]},
+				.payload.vehicle_state.yaw = e->type == ENTITY_BOAT
+					? e->data.boat.yaw
+					: e->orient[0],
+				.payload.vehicle_state.ridden = false,
+			});
+		}
+		last_vehicle[player_index] = 0;
+	}
+}
+
+/* local split-screen slot of a server slot, 0xFF = another console's */
+static uint8_t clin_local_index(uint16_t slot) {
+	if(net_client_active())
+		return net_client_local_index(slot);
+	return slot < SVOUT_LOCAL_SLOTS ? (uint8_t)slot : 0xFF;
+}
+
+/* arm swing of another player's model */
+static void clin_remote_punch(uint16_t slot, bool place) {
+	struct entity** eptr = dict_entity_get(gstate.entities,
+										   PLAYER_ENTITY_ID(slot));
+	if(eptr && *eptr && (*eptr)->type == ENTITY_REMOTE_PLAYER) {
+		(*eptr)->data.remote_player.punch_start = time_get();
+		(*eptr)->data.remote_player.punch_active = true;
+		(*eptr)->data.remote_player.punch_place = place;
+	}
+}
+
+/* server look angles (degrees, see SRPC_PLAYER_POS) -> entity orientation */
+static void clin_remote_look(struct entity* e, float yaw, float pitch) {
+	e->data.remote_player.network_orient[0] = glm_rad(-yaw);
+	e->data.remote_player.network_orient[1]
+		= glm_rad(glm_clamp(pitch + 90.0F, 0.0F, 180.0F));
+}
+
 void clin_process(struct client_rpc* call) {
 	assert(call);
 
@@ -180,6 +287,8 @@ void clin_process(struct client_rpc* call) {
 					   call->payload.chunk.lighting_sky,
 					   call->payload.chunk.lighting_torch,
 					   call->payload.chunk.dimension);
+			if(net_client_active())
+				net_client_chunk_imported();
 			break;
 		case CRPC_UNLOAD_CHUNK:
 			world_unload_section(world_for_dim(call->payload.unload_chunk.dimension),
@@ -268,6 +377,7 @@ void clin_process(struct client_rpc* call) {
 		}
 			break;
 		case CRPC_WORLD_LOADED:
+			DLOG("cli: world loaded");
 			gstate.world_loaded = true;
 			break;
 		case CRPC_PORTAL_LOADING:
@@ -465,15 +575,31 @@ void clin_process(struct client_rpc* call) {
 			break;
 		case CRPC_SET_BLOCK:
 		{
+			/* A remote client only holds the chunks near its own players; a
+			 * block change elsewhere must not create an empty chunk. */
+			if(net_client_active()) {
+				struct world* rw = world_for_dim(call->payload.set_block.dimension);
+				if(!dict_wsection_get(rw->sections, SECTION_TO_ID(
+					   WCOORD_CHUNK_OFFSET(call->payload.set_block.x),
+					   WCOORD_CHUNK_OFFSET(call->payload.set_block.z))))
+					break;
+			}
 			/* A successful placement is broadcast with the originating player.
 			 * Start that player's third-person arm animation on every client, so
 			 * split-screen observers see the same motion as the placing player. */
 			if(call->payload.set_block.placement_id != 0
 			   && call->payload.set_block.placement_player_id < 4) {
-				struct held_anim* anim = &gstate.held_item_animations[
-					call->payload.set_block.placement_player_id];
+				struct held_anim* anim = &gstate.held_item_animations
+#ifdef SPLITSCREEN
+				[call->payload.set_block.placement_player_id]
+#endif
+				;
 				anim->punch.start = time_get();
 				anim->punch.place = true;
+			} else if(call->payload.set_block.placement_id != 0
+					  && call->payload.set_block.placement_player_id != 0xFF) {
+				clin_remote_punch(call->payload.set_block.placement_player_id,
+								  true);
 			}
 			if(call->payload.set_block.placement_id != 0)
 				BLOCK_PLACE_CLIENT_PRINTF(
@@ -590,15 +716,105 @@ void clin_process(struct client_rpc* call) {
 							call->payload.set_block.block, true);
 		}
 			break;
-		case CRPC_PLAYER_ANIMATION:
-			if(call->payload.player_animation.player_id < 4
-			   && call->payload.player_animation.digging) {
-				struct held_anim* anim = &gstate.held_item_animations[
-					call->payload.player_animation.player_id];
+		case CRPC_PLAYER_ANIMATION: {
+			if(!call->payload.player_animation.digging)
+				break;
+			uint16_t slot = call->payload.player_animation.player_id;
+			uint8_t li = clin_local_index(slot);
+			if(li != 0xFF) {
+				struct held_anim* anim = &gstate.held_item_animations
+#ifdef SPLITSCREEN
+				[li]
+#endif
+				;
 				anim->punch.start = time_get();
 				anim->punch.place = false;
+			} else {
+				clin_remote_punch(slot, false);
 			}
-			break;
+		} break;
+		case CRPC_SPAWN_PLAYER: {
+			uint16_t slot = call->payload.spawn_player.slot;
+			if(clin_local_index(slot) != 0xFF)
+				break; /* one of our own players */
+			uint32_t id = call->payload.spawn_player.entity_id;
+			struct world* w = world_for_dim(call->payload.spawn_player.dimension);
+			struct entity** eptr = dict_entity_get(gstate.entities, id);
+			struct entity* e = eptr ? *eptr : NULL;
+			if(!e) {
+				e = malloc(sizeof(struct entity));
+				if(!e)
+					break;
+				entity_remote_player(id, e, w, slot,
+									 call->payload.spawn_player.name);
+				dict_entity_set_at(gstate.entities, id, e);
+			}
+			e->world = w; /* also handles a dimension change */
+			e->teleport(e, call->payload.spawn_player.pos);
+			clin_remote_look(e, call->payload.spawn_player.yaw,
+							 call->payload.spawn_player.pitch);
+			glm_vec2_copy(e->data.remote_player.network_orient, e->orient);
+			glm_vec2_copy(e->orient, e->orient_old);
+			e->data.remote_player.body_yaw = e->orient[0];
+			e->data.remote_player.body_yaw_old = e->orient[0];
+		} break;
+		case CRPC_PLAYER_MOVE: {
+			struct entity** eptr = dict_entity_get(
+				gstate.entities, call->payload.player_move.entity_id);
+			struct entity* e = eptr ? *eptr : NULL;
+			if(e && e->type == ENTITY_REMOTE_PLAYER) {
+				/* while riding, the position comes from the vehicle */
+				if(!e->data.remote_player.vehicle_id)
+					glm_vec3_copy(call->payload.player_move.pos, e->network_pos);
+				clin_remote_look(e, call->payload.player_move.yaw,
+								 call->payload.player_move.pitch);
+			}
+		} break;
+		case CRPC_VEHICLE_STATE: {
+			struct entity** eptr = dict_entity_get(
+				gstate.entities, call->payload.vehicle_state.entity_id);
+			struct entity* e = eptr ? *eptr : NULL;
+			if(!e || (e->type != ENTITY_BOAT && e->type != ENTITY_MINECART)
+			   || clin_is_local_rider(e))
+				break;
+			glm_vec3_copy(call->payload.vehicle_state.pos, e->network_pos);
+			if(e->type == ENTITY_BOAT)
+				e->data.boat.yaw = call->payload.vehicle_state.yaw;
+			else
+				e->orient[0] = call->payload.vehicle_state.yaw;
+			/* keep following a bit longer than the 10 Hz update interval;
+			 * after the rider got off, glide in and simulate again */
+			e->net_follow = call->payload.vehicle_state.ridden ? 10 : 4;
+
+			/* glue the rider's model to the vehicle (player positions arrive
+			 * on a slower path and would trail behind) */
+			uint16_t rs = call->payload.vehicle_state.rider_slot;
+			if(clin_local_index(rs) == 0xFF) {
+				struct entity** rptr
+					= dict_entity_get(gstate.entities, PLAYER_ENTITY_ID(rs));
+				struct entity* rider = rptr ? *rptr : NULL;
+				if(rider && rider->type == ENTITY_REMOTE_PLAYER) {
+					if(call->payload.vehicle_state.ridden) {
+						rider->data.remote_player.vehicle_id = e->id + 1;
+						glm_vec3_copy(call->payload.vehicle_state.rider_off,
+									  rider->data.remote_player.rider_off);
+					} else {
+						rider->data.remote_player.vehicle_id = 0;
+					}
+				}
+			}
+		} break;
+		case CRPC_PLAYER_EQUIP: {
+			struct entity** eptr = dict_entity_get(
+				gstate.entities, call->payload.player_equip.entity_id);
+			struct entity* e = eptr ? *eptr : NULL;
+			if(e && e->type == ENTITY_REMOTE_PLAYER) {
+				e->data.remote_player.held = call->payload.player_equip.held;
+				memcpy(e->data.remote_player.armor,
+					   call->payload.player_equip.armor,
+					   sizeof(e->data.remote_player.armor));
+			}
+		} break;
 		case CRPC_PLAYER_KNOCKBACK: {
 #ifdef SPLITSCREEN
 			struct entity* lp = gstate.local_players[pid];
@@ -612,6 +828,66 @@ void clin_process(struct client_rpc* call) {
 				lp->vel[2] += call->payload.player_knockback.vel[2];
 				lp->on_ground = false;
 			}
+		} break;
+		case CRPC_PLAY_SOUND: {
+			float* sp = call->payload.play_sound.pos;
+			float vol = call->payload.play_sound.volume;
+			enum block_type bt = (enum block_type)call->payload.play_sound.id;
+			switch(call->payload.play_sound.kind) {
+				case SOUND_EVENT_PCM:
+					if(call->payload.play_sound.positional)
+						sound_play_at_vol(
+							(enum pcm_sound)call->payload.play_sound.id,
+							sp[0], sp[1], sp[2], vol);
+					else
+						sound_play((enum pcm_sound)call->payload.play_sound.id);
+					break;
+				case SOUND_EVENT_BLOCK_DIG:
+					play_dig_sound_at(bt, sp[0], sp[1], sp[2], vol);
+					break;
+				case SOUND_EVENT_BLOCK_PLACE:
+					play_place_sound_at(bt, sp[0], sp[1], sp[2], vol);
+					break;
+				case SOUND_EVENT_BLOCK_STEP:
+					play_step_sound_at(bt, sp[0], sp[1], sp[2], vol);
+					break;
+			}
+		} break;
+		case CRPC_PORTAL_TICKS:
+			if(pid < 4)
+				gstate.portal_ticks_display[pid]
+					= call->payload.portal_ticks.ticks;
+			break;
+		case CRPC_ENTITY_DEATH: {
+			struct entity** eptr = dict_entity_get(
+				gstate.entities, call->payload.entity_death.entity_id);
+			if(eptr && *eptr && (*eptr)->type == ENTITY_MONSTER)
+				(*eptr)->data.monster.death_time = DEATH_TOTAL_TICKS;
+		} break;
+		case CRPC_PARTICLES:
+			particle_spawn_dim = call->payload.particles.dimension;
+			switch(call->payload.particles.kind) {
+				case PARTICLE_EVENT_SMOKE:
+					particle_generate_smoke(call->payload.particles.pos,
+											call->payload.particles.intensity);
+					break;
+				case PARTICLE_EVENT_EXPLOSION_SMOKE:
+					particle_generate_explosion_smoke(
+						call->payload.particles.pos,
+						call->payload.particles.intensity);
+					break;
+				case PARTICLE_EVENT_EXPLOSION_FLASH:
+					particle_generate_explosion_flash(
+						call->payload.particles.pos,
+						call->payload.particles.intensity);
+					break;
+			}
+			break;
+		case CRPC_ENTITY_HURT: {
+			struct entity** eptr = dict_entity_get(
+				gstate.entities, call->payload.entity_hurt.entity_id);
+			if(eptr && *eptr && (*eptr)->type == ENTITY_MONSTER)
+				(*eptr)->data.monster.hurt_time = HURT_FLASH_TICKS;
 		} break;
 		case CRPC_SPAWN_ITEM: {
 			struct entity** e_ptr = dict_entity_safe_get(
@@ -841,13 +1117,22 @@ void clin_chunk_buf_return(uint8_t* b) {
 }
 
 void clin_init() {
+#ifdef PLATFORM_DS
+	iprintf(" clin: chunk_pool\n");
+#endif
 	clin_chunk_pool_init();
 
+#ifdef PLATFORM_DS
+	iprintf(" clin: tchannels (%d)\n", RPC_INBOX_SIZE);
+#endif
 	tchannel_init(&clin_inbox, RPC_INBOX_SIZE);
 	tchannel_init(&clin_empty_msg, RPC_INBOX_SIZE);
 
 	for(int k = 0; k < RPC_INBOX_SIZE; k++)
 		tchannel_send(&clin_empty_msg, rpc_msg + k, true);
+#ifdef PLATFORM_DS
+	iprintf(" clin: msgs filled\n");
+#endif
 
 	last_pos_update = time_get();
 #ifdef SPLITSCREEN
@@ -855,8 +1140,68 @@ void clin_init() {
 #endif
 }
 
+/* Report client settings the server needs (view distance, player count, debug
+ * flags) whenever they change. Not sent again until something changes; a full
+ * queue just retries next frame. */
+static int last_vd = -1, last_count = -1;
+static bool last_no_damage = false;
+static char last_names[4][17];
+
+void clin_settings_invalidate(void) {
+	last_vd = -1;
+	last_count = -1;
+	memset(last_names, 0, sizeof(last_names));
+}
+
+static void clin_send_settings(void) {
+	int vd = gstate.settings.view_distance;
+#ifdef SPLITSCREEN
+	int count = splitscreen_player_count();
+#else
+	int count = 1;
+#endif
+#ifdef FAST_MOVING
+	bool no_damage = gstate.fast_moving;
+#else
+	bool no_damage = false;
+#endif
+	/* the names of the players picked for the slots */
+	char names[4][17];
+	bool names_same = true;
+	for(int i = 0; i < 4; i++) {
+		identity_local_name(i, names[i], sizeof(names[i]));
+		if(strcmp(names[i], last_names[i]))
+			names_same = false;
+	}
+	if(vd == last_vd && count == last_count && no_damage == last_no_damage
+	   && names_same)
+		return;
+
+	for(int i = 0; i < count; i++) {
+		struct server_rpc call = {
+			RPC_PLAYER_ID(i)
+			.type = SRPC_CLIENT_SETTINGS,
+			.payload.client_settings.view_distance = (uint8_t)vd,
+			.payload.client_settings.num_local_players = (uint8_t)count,
+			.payload.client_settings.no_damage = no_damage,
+		};
+		/* same naming as the network handshake */
+		snprintf(call.payload.client_settings.name,
+				 sizeof(call.payload.client_settings.name), "%s",
+				 i < 4 ? names[i] : "Player");
+		if(!svin_rpc_try_send(&call))
+			return; /* retry everything next frame */
+	}
+
+	last_vd = vd;
+	last_count = count;
+	last_no_damage = no_damage;
+	memcpy(last_names, names, sizeof(last_names));
+}
+
 void clin_update() {
 	void* call;
+	clin_send_settings();
 	ptime_t update_start = time_get();
 	bool processed = false;
 	while(tchannel_receive(&clin_inbox, &call, false)) {
@@ -877,6 +1222,8 @@ void clin_update() {
 			for(int i = 0; i < splitscreen_player_count(); i++) {
 				struct camera* cam = &gstate.cameras[i];
 				struct entity* player = gstate.local_players[i];
+				if(player)
+					clin_send_vehicle(i, player);
 				if(player) {
 					svin_rpc_try_send(&(struct server_rpc) {
 						RPC_PLAYER_ID(i)
@@ -899,6 +1246,8 @@ void clin_update() {
 		{
 			struct camera* cam = &gstate.camera;
 			struct entity* player = gstate.local_player;
+			if(player)
+				clin_send_vehicle(0, player);
 			if(player) {
 				svin_rpc_try_send(&(struct server_rpc) {
 					RPC_PLAYER_ID(0)

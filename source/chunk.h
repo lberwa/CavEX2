@@ -52,6 +52,8 @@ struct chunk {
 	struct displaylist mesh[13];
 	bool has_displist[13];
 	bool rebuild_displist;
+	/* a block was changed here (dig/place): mesh before other chunks */
+	bool rebuild_priority;
 	bool rebuild_displist_deferred;
 	ptime_t rebuild_displist_deferred_at;
 	bool has_spawner;
@@ -67,7 +69,14 @@ struct chunk {
 	 * on destroy) instead of a direct malloc fallback. Avoids the malloc/free
 	 * churn of the 10KB block buffer per load/unload that fragments the heap. */
 	bool blocks_pooled;
+	/* c->blocks is the shared read-only all-air buffer (see chunk_share_air):
+	 * the chunk holds only air with full sky light, has no geometry and is
+	 * never meshed. The first write gives it its own buffer. */
+	bool blocks_shared;
 	bool has_fog;
+	/* DS: chosen to be drawn this frame, opaque and translucent pass alike
+	 * (see world_render) */
+	bool ds_in_budget;
 	struct chunk_step {
 		uint32_t visit_stamp;
 		enum side from;
@@ -94,6 +103,9 @@ struct block_data chunk_lookup_block(struct chunk* c, w_coord_t x, w_coord_t y,
 									 w_coord_t z);
 void chunk_set_block(struct chunk* c, c_coord_t x, c_coord_t y, c_coord_t z,
 					 struct block_data blk);
+/* Replaces the chunk's block buffer by the shared all-air one. Only for a
+ * chunk whose blocks are all air with sky light 15 and no torch light. */
+bool chunk_share_air(struct chunk* c);
 void chunk_set_block_deferred(struct chunk* c, c_coord_t x, c_coord_t y,
 							  c_coord_t z, struct block_data blk,
 							  unsigned int delay_ms);
@@ -104,5 +116,10 @@ void chunk_set_light(struct chunk* c, c_coord_t x, c_coord_t y, c_coord_t z,
 					 uint8_t light);
 void chunk_render(struct chunk* c, bool pass, float x, float y, float z);
 void chunk_pre_render(struct chunk* c, mat4 view, bool has_fog);
+#ifdef PLATFORM_DS
+/* Starts the opaque pass of a frame: forgets the translucent geometry
+ * promised to the chunks of the previous frame (see chunk_render). */
+void chunk_ds_frame_begin(void);
+#endif
 
 #endif

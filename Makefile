@@ -97,7 +97,7 @@ endif
 nropt       ?=  $(shell nproc)
 SOURCES		:=	source source/block source/entity source/graphics source/network \
 				source/game source/game/gui source/platform source/item source/item/items \
-				source/cNBT source/parson source/cubiomes source/boot \
+				source/cNBT source/parson source/qrcodegen source/cubiomes source/boot \
 				source/sound source/sound/mp3 source/sound/mp3/FileOperations \
 				source/sound/mp3/Tools \
 				source/recastnavigation/Recast/Source \
@@ -160,6 +160,14 @@ CFLAGS		+=	-Ofast -g -std=c99 -pedantic -Wextra -Wno-unused-parameter -Wall \
 				$(PY_INCLUDE) $(MACHDEP) $(INCLUDE) -DWITH_PYTHON -DUSLEEP \
 
 LDFLAGS	+=	$(MACHDEP) -Wl,-Map,$(notdir $@).map
+
+# FD_TRACE=1: report every file/socket/directory open and close through
+# SYS_Report (Dolphin log, OSREPORT) to hunt handle leaks; see
+# source/platform/fd_trace.c. Off by default.
+ifeq ($(FD_TRACE),1)
+CFLAGS  += -DFD_TRACE
+LDFLAGS += $(foreach f,fopen fclose fread fwrite open close socket accept opendir closedir,-Wl,--wrap=$(f))
+endif
 LDFLAGS += -L$(MAKEFILE_DIR)
 LDFLAGS += -Wl,--allow-multiple-definition
 
@@ -224,6 +232,9 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 					-I$(LIBOGC_INC)
 # Zusätzliche Include-Pfade für parson und lodepng
 export INCLUDE += -I/opt/devkitpro/portlibs/wii/include
+# mbedtls 4.0 headers that belong to the libmbedtls.a Python/curl link (TLS
+# to the lobby, source/network/net_tls.c)
+export INCLUDE += -I$(DEVKITPRO)/portlibs/ppc/include
 
 #---------------------------------------------------------------------------------
 # build a list of library paths
@@ -235,7 +246,7 @@ export LIBPATHS += $(PY_LIBDIRS)
 
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
 .PHONY: $(BUILD) clean
-.PHONY: wii pc pc-clean win win-clean win-run mac mac-clean mac-run uninstall
+.PHONY: wii ds ds-clean pc pc-clean win win-clean win-run mac mac-clean mac-run uninstall
 
 #---------------------------------------------------------------------------------
 pc:
@@ -331,6 +342,8 @@ mac-clean:
 	@echo "cleaning ..."
 	@rm -rf $(MAC_BUILD)
 
+# Builds only the game client (cavex2); "make pc" builds the server, lobby and
+# tests as well.
 pc-just-make:
 	@[ -d $(PC_BUILD) ] || mkdir -p $(PC_BUILD)
 	@[ -d $(PC_BUILD)/tmp ] || mkdir -p $(PC_BUILD)/tmp
@@ -341,7 +354,7 @@ pc-just-make:
 	@cp $(CURDIR)/2CMakeLists.txt $(PC_BUILD)/CMakeLists.txt
 
 	@cd $(PC_BUILD) && unset CC CXX CPPFLAGS CFLAGS CXXFLAGS LDFLAGS && TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" cmake -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF .
-	@cd $(PC_BUILD) && env TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" $(MAKE) -j$(nropt)
+	@cd $(PC_BUILD) && env TMPDIR="$(CURDIR)/$(PC_BUILD)/tmp" $(MAKE) -j$(nropt) cavex2
 
 config:
 	@jq --arg home "$(HOME_PATH)" \
@@ -409,6 +422,14 @@ pc-clean:
 	
 wii: $(BUILD) #server-client
 
+# Nintendo DS: separate toolchain (devkitARM), so it lives in Makefile.ds and
+# builds into build-ds/.  Variables exported for the Wii build (CC, LD,
+# OFILES, VPATH, ...) are redefined there and do not leak into the DS build.
+ds:
+	@$(MAKE) --no-print-directory -f $(CURDIR)/Makefile.ds
+
+ds-clean:
+	@$(MAKE) --no-print-directory -f $(CURDIR)/Makefile.ds clean
 
 #---------------------------------------------------------------------------------
 $(BUILD):
@@ -416,8 +437,6 @@ $(BUILD):
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 	cp build/boot.dol boot.dol
 	cp build/boot.elf boot.elf
-#	cp boot.dol ready_wii/
-#	cp boot.elf ready_wii/
 
 #---------------------------------------------------------------------------------
 clean:

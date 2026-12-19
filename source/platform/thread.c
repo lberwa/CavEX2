@@ -231,23 +231,51 @@ bool tchannel_send(struct thread_channel* c, void* msg, bool block) {
 	return true;
 }
 
+void thread_mutex_init(struct thread_mutex* m) {
+	pthread_mutex_init(&m->native, NULL);
+}
+
+void thread_mutex_lock(struct thread_mutex* m) {
+	pthread_mutex_lock(&m->native);
+}
+
+void thread_mutex_unlock(struct thread_mutex* m) {
+	pthread_mutex_unlock(&m->native);
+}
+
 #endif
 
 #ifdef PLATFORM_WII
+#include <malloc.h>
 #include <ogc/video.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 void thread_create(struct thread* t, void* (*entry)(void* arg), void* arg,
 				   uint8_t priority) {
 	assert(t && entry);
+	t->stack = NULL;
 	LWP_CreateThread(&t->native, entry, arg, NULL, 0, priority);
 }
 
 void thread_create_stack(struct thread* t, void* (*entry)(void* arg), void* arg,
 						 uint8_t priority, size_t stack_size) {
 	assert(t && entry);
-	/* stackbase NULL -> libogc alloziert einen Stack der gegebenen Größe */
-	LWP_CreateThread(&t->native, entry, arg, NULL, stack_size, priority);
+	/* libogc takes stacks from a fixed 1 MB kernel heap shared by every
+	 * thread; big stacks come from the normal heap instead */
+	t->stack = stack_size ? memalign(32, stack_size) : NULL;
+	if(t->stack
+	   && LWP_CreateThread(&t->native, entry, arg, t->stack, stack_size,
+						   priority)
+		   == 0)
+		return;
+	free(t->stack);
+	t->stack = NULL;
+	printf("[thread] no %u byte stack, using the default\n",
+		   (unsigned)stack_size);
+	if(LWP_CreateThread(&t->native, entry, arg, NULL, 0, priority) != 0)
+		printf("[thread] cannot create a thread\n");
 }
 
 void thread_join(struct thread* t) {
@@ -255,6 +283,8 @@ void thread_join(struct thread* t) {
 
 	void* unused;
 	LWP_JoinThread(t->native, &unused);
+	free(t->stack);
+	t->stack = NULL;
 }
 
 void thread_msleep(size_t ms) {
@@ -287,4 +317,149 @@ bool tchannel_send(struct thread_channel* c, void* msg, bool block) {
 	return MQ_Send(c->native, msg, block ? MQ_MSG_BLOCK : MQ_MSG_NOBLOCK);
 }
 
+void thread_mutex_init(struct thread_mutex* m) {
+	LWP_MutexInit(&m->native, false);
+}
+
+void thread_mutex_lock(struct thread_mutex* m) {
+	LWP_MutexLock(m->native);
+}
+
+void thread_mutex_unlock(struct thread_mutex* m) {
+	LWP_MutexUnlock(m->native);
+}
+
+#endif
+
+#ifdef PLATFORM_DS
+#include <malloc.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+/* Default stack for thread_create(); RAM is scarce (4 MiB), so keep it small
+ * and let deep threads ask for more via thread_create_stack(). */
+#define DS_THREAD_DEFAULT_STACK (16 * 1024)
+
+/* libogc priorities run 0..127 with higher = more important and the main
+ * thread at 64. calico uses THREAD_MAX_PRIO (0, most important) ..
+ * THREAD_MIN_PRIO (0x3f) with the main thread at MAIN_THREAD_PRIO. */
+/* libogc priorities (0..127, higher = more important) mapped below the main
+ * thread: calico does not time-slice threads of equal priority, so a worker
+ * at MAIN_THREAD_PRIO (the mesher, the sound loader) kept the main thread
+ * waiting until it blocked, long after the VBlank it was waiting for. All
+ * workers run only while the main thread waits; their order is kept. */
+static u8 ds_thread_priority(uint8_t ogc_priority) {
+	int prio = MAIN_THREAD_PRIO + 1 + (127 - (int)ogc_priority) / 8;
+	if(prio < THREAD_MAX_PRIO)
+		prio = THREAD_MAX_PRIO;
+	if(prio > THREAD_MIN_PRIO)
+		prio = THREAD_MIN_PRIO;
+	return (u8)prio;
+}
+
+static int ds_thread_entry(void* user) {
+	struct thread* t = user;
+	t->entry(t->arg);
+	return 0;
+}
+
+void thread_create_stack(struct thread* t, void* (*entry)(void* arg), void* arg,
+						 uint8_t priority, size_t stack_size) {
+	assert(t && entry);
+
+	if(stack_size == 0)
+		stack_size = DS_THREAD_DEFAULT_STACK;
+	stack_size = (stack_size + 7) & ~(size_t)7;
+
+	t->entry = entry;
+	t->arg = arg;
+	t->stack = memalign(8, stack_size);
+	if(!t->stack)
+		return;
+
+	threadPrepare(&t->native, ds_thread_entry, t,
+				  (uint8_t*)t->stack + stack_size,
+				  ds_thread_priority(priority));
+	/* NULL: newlib's thread-local state is carved from the thread stack */
+	threadAttachLocalStorage(&t->native, NULL);
+	threadStart(&t->native);
+}
+
+void thread_create(struct thread* t, void* (*entry)(void* arg), void* arg,
+				   uint8_t priority) {
+	thread_create_stack(t, entry, arg, priority, 0);
+}
+
+void thread_join(struct thread* t) {
+	assert(t);
+
+	if(!t->stack)
+		return;
+
+	threadJoin(&t->native);
+	free(t->stack);
+	t->stack = NULL;
+}
+
+void thread_mutex_init(struct thread_mutex* m) {
+	m->native = (Mutex) {0};
+}
+
+void thread_mutex_lock(struct thread_mutex* m) {
+	mutexLock(&m->native);
+}
+
+void thread_mutex_unlock(struct thread_mutex* m) {
+	mutexUnlock(&m->native);
+}
+
+void thread_msleep(size_t ms) {
+	threadSleep((u32)ms * 1000);
+}
+
+void tchannel_init(struct thread_channel* c, size_t count) {
+	assert(c && count > 0);
+	/* Mailbox counts its slots in a u8 */
+	if(count > 255)
+		count = 255;
+	c->slots = malloc(count * sizeof(u32));
+	mailboxPrepare(&c->native, c->slots, c->slots ? count : 0);
+}
+
+void tchannel_close(struct thread_channel* c) {
+	assert(c);
+	free(c->slots);
+	c->slots = NULL;
+}
+
+/* Pointers fit into the 32 bit mailbox messages on the ARM9. */
+bool tchannel_receive(struct thread_channel* c, void** msg, bool block) {
+	assert(c && msg);
+
+	if(block) {
+		*msg = (void*)(uintptr_t)mailboxRecv(&c->native);
+		return true;
+	}
+
+	u32 value;
+	if(!mailboxTryRecv(&c->native, &value))
+		return false;
+
+	*msg = (void*)(uintptr_t)value;
+	return true;
+}
+
+bool tchannel_send(struct thread_channel* c, void* msg, bool block) {
+	assert(c);
+
+	/* calico has no blocking send; sleep instead of threadYield(), which
+	 * would never hand the CPU to a lower-priority receiver */
+	while(!mailboxTrySend(&c->native, (u32)(uintptr_t)msg)) {
+		if(!block)
+			return false;
+		threadSleep(1000);
+	}
+
+	return true;
+}
 #endif

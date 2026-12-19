@@ -59,7 +59,8 @@ static void controller_menu_select(int option) {
                 all_filled = false;
         if(all_filled) {
             sound_play(pcm_click);
-            menu_screen_set(&screen_select_world);
+            /* next: every local player says who they are */
+            menu_screen_set(&screen_profiles);
         }
         return;
     }
@@ -129,9 +130,18 @@ static int propo(int x, int y, int sx) {
 // -------------------------
 // Render2D-Funktion
 // -------------------------
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, the buttons on the bottom one */
+static void screen_controllerauswahl_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
+
 static void screen_controllerauswahl_render2D(struct screen* s, int width, int height) {
     gutil_bg();
-    gutil_bg_panorama();
+    #ifndef PLATFORM_DS
+	gutil_bg_panorama();
+#endif
 
     int button_width = 300;
     int button_height = 40;
@@ -294,7 +304,11 @@ struct screen screen_controllerauswahl = {
     .reset = screen_controllerauswahl_reset,
     .update = screen_controllerauswahl_update,
     .render2D = screen_controllerauswahl_render2D,
-    .render3D = NULL,
+    #ifdef PLATFORM_DS
+	.render3D = screen_controllerauswahl_render3D,
+#else
+	.render3D = NULL,
+#endif
     .render_world = false,
 };
 //#endif /*PLATFORM_WII*/

@@ -30,6 +30,13 @@
 #include "../../graphics/gfx_settings.h"
 #include "../../network/level_archive.h"
 #include "../../network/server_interface.h"
+#include "../../network/identity.h"
+#include "../../network/deleted_players.h"
+#include "../../network/legacy_players.h"
+#include "../../network/lobby_client.h"
+#include "../../network/players.h"
+#include "../../platform/time.h"
+#include "../../network/net_world.h"
 #include "../../platform/gfx.h"
 #include "../../platform/input.h"
 #include "../../stack.h"
@@ -67,6 +74,96 @@ struct world_option {
 	int64_t last_access;
 	int64_t byte_size;
 };
+
+/* the world being opened while its old player data is assigned */
+static char pending_path[512];
+static char pending_name[96];
+
+static void sworld_load(const char* path, const char* name) {
+	struct server_rpc rpc = {0};
+	rpc.type = SRPC_LOAD_WORLD;
+#ifdef SPLITSCREEN
+	rpc.player_id = 0;
+	rpc.payload.load_world.num_players = (uint8_t)splitscreen_player_count();
+#endif
+	for(int i = 0; i < SRPC_LOCAL_SLOTS; i++)
+		identity_player_key(i, rpc.payload.load_world.player_keys[i],
+							SRPC_PLAYER_KEY_LEN);
+	string_init_set_str(rpc.payload.load_world.name, path);
+	net_world_loading(path, name);
+	svin_rpc_send(&rpc);
+	net_world_loaded();
+	screen_set(&screen_load_world);
+}
+
+/* --- before a world opens: saves of deleted players are cleaned up --- */
+
+#define CHECK_TIMEOUT_MS 3000
+
+static bool checking;      /* waiting for the lobby's tombstones */
+static bool resume_open;   /* back from the assign screen: open the world */
+static ptime_t check_start;
+static char check_ids[LOBBY_MAX_QUERY][LOBBY_ID_LEN + 1];
+static int check_count;
+
+static bool account_linked(const char* account_id) {
+	const struct lobby_accounts* acc = lobby_client_accounts();
+	for(int i = 0; i < acc->count; i++)
+		if(!strcmp(acc->entries[i].id, account_id))
+			return true;
+	return false;
+}
+
+/* decide for every save, apply, then open the world. hits: the lobby's
+ * tombstones (none when offline) */
+static void sworld_cleanup_and_load(int hit_count,
+									const struct lobby_deleted* hits) {
+	enum deleted_action actions[LOBBY_MAX_QUERY];
+	for(int i = 0; i < check_count; i++) {
+		const struct lobby_deleted* hit = NULL;
+		for(int k = 0; k < hit_count && !hit; k++)
+			if(!strcmp(hits[k].id, check_ids[i]))
+				hit = hits + k;
+		actions[i] = deleted_players_decide(
+			players_find(check_ids[i]) != NULL,
+			players_is_deleted_local(check_ids[i]), hit,
+			hit && account_linked(hit->account));
+	}
+	deleted_players_apply(pending_path, check_count,
+						  (const char(*)[LOBBY_ID_LEN + 1])check_ids, actions);
+	sworld_load(pending_path, pending_name);
+}
+
+/* open the world in pending_path: ask the lobby about its player saves
+ * first (when online), the answer arrives in update */
+static void sworld_open(void) {
+	check_count = deleted_players_scan(pending_path, check_ids, LOBBY_MAX_QUERY);
+	if(check_count > 0 && lobby_client_state() == LOBBYC_ONLINE
+	   && lobby_client_deleted_query(check_count,
+									 (const char(*)[LOBBY_ID_LEN + 1])check_ids)) {
+		checking = true;
+		check_start = time_get();
+		return;
+	}
+	sworld_cleanup_and_load(0, NULL);
+}
+
+static void sworld_poll_check(void) {
+	static struct lobby_deleted hits[LOBBY_MAX_QUERY];
+	int count = 0;
+	int r = lobby_client_deleted_poll(&count, hits, LOBBY_MAX_QUERY);
+	bool late = time_diff_ms(check_start, time_get()) > CHECK_TIMEOUT_MS;
+	if(r == 0 && !late)
+		return;
+	checking = false;
+	sworld_cleanup_and_load(r == 1 ? count : 0, hits);
+}
+
+static void sworld_assigned(bool ok) {
+	/* the world opens from the world list (which shows the wait) */
+	resume_open = ok;
+	screen_set(&screen_select_world);
+}
 
 static int sworld_compare_last_access(const void* lhs, const void* rhs) {
 	const struct world_option* left = lhs;
@@ -185,9 +282,18 @@ static void screen_sworld_reset(struct screen* s, int width, int height) {
 	scroll_offset = side_padding;
 	sworld_layout(height);
 
+	checking = false;
+	if(resume_open) {
+		resume_open = false;
+		sworld_open();
+	}
 }
 
 static void screen_sworld_update(struct screen* s, float dt) {
+	if(checking) {
+		sworld_poll_check();
+		return;
+	}
 	int view_w, view_h;
 	screen_viewport_size(0, &view_w, &view_h);
 	sworld_layout(view_h);
@@ -216,16 +322,18 @@ static void screen_sworld_update(struct screen* s, float dt) {
 			sound_play(pcm_click);
 			struct world_option opt;
 			stack_at(worlds, &opt, gui_selection);
+			snprintf(pending_path, sizeof(pending_path), "%s",
+					 string_get_cstr(opt.path));
+			snprintf(pending_name, sizeof(pending_name), "%s",
+					 string_get_cstr(opt.name));
 
-			struct server_rpc rpc = {0};
-			rpc.type = SRPC_LOAD_WORLD;
-#ifdef SPLITSCREEN
-			rpc.player_id = 0;
-#endif
-			string_init_set(rpc.payload.load_world.name, opt.path);
-			svin_rpc_send(&rpc);
-
-			screen_set(&screen_load_world);
+			/* a world from a release: whose is its old player data? */
+			bool present[LEGACY_SOURCES];
+			if(legacy_players_pending(pending_path, present))
+				screen_assign_players_open(pending_path, pending_name,
+										   sworld_assigned);
+			else
+				sworld_open();
 		}
 	}
 
@@ -234,6 +342,13 @@ static void screen_sworld_update(struct screen* s, float dt) {
 		sound_play(pcm_click);
 	}
 }
+
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, this screen on the bottom one */
+static void screen_sworld_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
 
 static void screen_sworld_render2D(struct screen* s, int width, int height) {
 	sworld_layout(height);
@@ -304,12 +419,22 @@ static void screen_sworld_render2D(struct screen* s, int width, int height) {
 	icon_offset += gutil_control_icon(icon_offset, IB_GUI_UP, "Change selection");
 	icon_offset += gutil_control_icon(icon_offset, IB_GUI_CLICK, "Play world");
 	icon_offset += gutil_control_icon(icon_offset, IB_HOME, "Quit");
+
+	if(checking) {
+		const char* wait = "Checking players ...";
+		gutil_text((width - gutil_font_width(wait, 8 * GFX_GUI_SCALE)) / 2,
+				   height / 2, wait, 8 * GFX_GUI_SCALE, true);
+	}
 }
 
 struct screen screen_select_world = {
 	.reset = screen_sworld_reset,
 	.update = screen_sworld_update,
 	.render2D = screen_sworld_render2D,
+#ifdef PLATFORM_DS
+	.render3D = screen_sworld_render3D,
+#else
 	.render3D = NULL,
+#endif
 	.render_world = false,
 };

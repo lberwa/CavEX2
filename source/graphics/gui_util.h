@@ -55,6 +55,16 @@ void gutil_texquad_rt(int x, int y, int tx, int ty, int sx, int sy, int width,
 					  int height);
 void gutil_texquad_rt_any(int x, int y, float angle, int tx, int ty, int sx,
 						  int sy, float width, float height);
+/* centred text line of at most max_width pixels: drawn smaller if needed,
+ * cut with ".." if it still does not fit */
+void gutil_text_fit(int center_x, int y, const char* str, int scale,
+					int max_width);
+/* solid rectangle (no texture) */
+void gutil_rect(int x, int y, int width, int height, uint8_t r, uint8_t g,
+				uint8_t b, uint8_t a);
+/* QR code of text with its white border, at most max_size pixels wide;
+ * returns the drawn size (0 if the text does not fit a QR code) */
+int gutil_qr(int x, int y, int max_size, const char* text);
 void gutil_bg(void);
 void gutil_bg_block(int texat_id);
 void gutil_bg_panorama(void);
@@ -95,5 +105,19 @@ float gutil_fit_begin(int width, int height, int design_w, int design_h,
 /* Convert a pointer position from viewport space into the fitted layout space. */
 void gutil_fit_pointer(float* x, float* y);
 void gutil_fit_end(int width, int height);
+
+/* DS: GUI drawn between begin and end (the debug overlay) changes all the
+ * time and does not count as a change of the bottom screen (see
+ * gfx_ds_gui_hash_pause); the bottom screen redraws it once per second.
+ * No-ops elsewhere. */
+#ifdef PLATFORM_DS
+void gutil_text_redirect_begin(bool first);
+void gutil_text_redirect_end(bool last);
+#define GUTIL_TEXT_REDIRECT_BEGIN(first) gutil_text_redirect_begin(first)
+#define GUTIL_TEXT_REDIRECT_END(last) gutil_text_redirect_end(last)
+#else
+#define GUTIL_TEXT_REDIRECT_BEGIN(first) ((void)0)
+#define GUTIL_TEXT_REDIRECT_END(last) ((void)0)
+#endif
 
 #endif

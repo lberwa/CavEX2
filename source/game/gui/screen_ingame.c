@@ -33,13 +33,17 @@
 #endif
 
 #include "../../block/blocks.h"
+#include "../../platform/debug_log.h"
 #include "../../graphics/gfx_util.h"
 #include "../../graphics/gfx_settings.h"
 #include "../../graphics/gui_util.h"
 #include "../../graphics/render_model.h"
 #include "../../network/server_interface.h"
 #include "../../network/server_local.h"
+#include "../../network/net_client.h"
+#include "../../network/net_host.h"
 #include "../../sound/sound.h"
+#include "../../sound/block_sound.h"
 #include "../../chunk_mesher.h"
 #include "../../world.h"
 #include "../../particle.h"
@@ -57,6 +61,32 @@
 static bool quick_preset_active[4];
 static bool quick_preset_save[4];
 static unsigned quick_preset_row[4];
+
+/* Switches the hotbar from slot to next_slot (held item animation, digging
+ * restart, server notification). */
+static void ingame_select_hotbar(size_t slot, size_t next_slot,
+								 bool old_item_exists) {
+	inventory_set_hotbar(
+		windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
+	bool new_item_exists = inventory_get_hotbar_item(
+		windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
+
+	if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
+		   >= 0.15F
+	   && (old_item_exists || new_item_exists)) {
+		gstate.held_item_animation.switch_item.start = time_get();
+		gstate.held_item_animation.switch_item.old_slot = slot;
+	}
+
+	if(gstate.digging.active)
+		gstate.digging.start = time_get();
+
+	svin_rpc_try_send(&(struct server_rpc) {
+		RPC_PLAYER_ID(gstate_active_player())
+		.type = SRPC_HOTBAR_SLOT,
+		.payload.hotbar_slot.slot = next_slot,
+	});
+}
 
 static void quick_preset_begin(int player, bool save) {
 	if(player < 0 || player >= 4)
@@ -124,7 +154,36 @@ static bool digging_partner(struct block_data block, w_coord_t x, w_coord_t y,
 	return false;
 }
 
+static void screen_ingame_render3D_scene(struct screen* s, mat4 view);
+
 void screen_ingame_render3D(struct screen* s, mat4 view) {
+	screen_ingame_render3D_scene(s, view);
+#ifdef PLATFORM_DS
+	/* The crosshair belongs to the top screen with the world (render2D goes
+	 * to the bottom one), not to the inventories reusing this function. The
+	 * 1 texel wide lines of the crosshair texture get lost when gui_2.png is
+	 * scaled down, and the DS cannot invert the colours behind it: a
+	 * translucent white plus from two bars, one screen pixel (two GUI units)
+	 * thick. */
+	if(s == &screen_ingame) {
+		int len = 10 * GFX_GUI_SCALE;
+		int thick = 2;
+		int mx = gfx_width() / 2;
+		int my = gfx_height() / 2;
+		gfx_mode_gui();
+		gfx_blending(MODE_BLEND);
+		gfx_texture(false);
+		gutil_texquad_col(mx - len / 2, my - thick / 2, 0, 0, 0, 0, len, thick,
+						  255, 255, 255, 200);
+		gutil_texquad_col(mx - thick / 2, my - len / 2, 0, 0, 0, 0, thick, len,
+						  255, 255, 255, 200);
+		gfx_texture(true);
+		gfx_blending(MODE_OFF);
+	}
+#endif
+}
+
+static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 	if(!active_inventory_window())
 		return;
 	
@@ -570,7 +629,11 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 					gstate.camera_hit.y + oy, gstate.camera_hit.z + oz);
 			}
 
-			particle_spawn_dim = gstate.player_dims[gstate_active_player()];
+			particle_spawn_dim = gstate.player_dims
+#ifdef SPLITSCREEN
+			[gstate_active_player()]
+#endif
+			;
 			particle_generate_side(
 				&(struct block_info) {.block = &blk,
 									  .neighbours = neighbours,
@@ -590,56 +653,44 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 #ifdef PLATFORM_PC
 	mouse_wheel = input_mouse_wheel_delta();
 #endif
-	if(input_pressed(IB_SCROLL_LEFT, gstate_active_player()) || mouse_wheel < 0) {
-		size_t next_slot = (slot == 0) ? INVENTORY_SIZE_HOTBAR - 1 : slot - 1;
-		inventory_set_hotbar(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
-		bool new_item_exists = inventory_get_hotbar_item(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
-
-		if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
-			   >= 0.15F
-		   && (old_item_exists || new_item_exists)) {
-			gstate.held_item_animation.switch_item.start = time_get();
-			gstate.held_item_animation.switch_item.old_slot = slot;
-		}
-
-		if(gstate.digging.active)
-			gstate.digging.start = time_get();
-
-		svin_rpc_try_send(&(struct server_rpc) {
-			RPC_PLAYER_ID(gstate_active_player())
-			.type = SRPC_HOTBAR_SLOT,
-			.payload.hotbar_slot.slot = next_slot,
-		});
-	}
+	if(input_pressed(IB_SCROLL_LEFT, gstate_active_player()) || mouse_wheel < 0)
+		ingame_select_hotbar(slot,
+							 (slot == 0) ? INVENTORY_SIZE_HOTBAR - 1 : slot - 1,
+							 old_item_exists);
 
 	if(input_pressed(IB_SCROLL_RIGHT, gstate_active_player()) || mouse_wheel > 0) {
 #ifdef FAST_MOVING
 		gstate.fast_moving = gstate.fast_moving ? false : true;
 #endif
-		size_t next_slot = (slot == INVENTORY_SIZE_HOTBAR - 1) ? 0 : slot + 1;
-		inventory_set_hotbar(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), next_slot);
-		bool new_item_exists = inventory_get_hotbar_item(
-			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), NULL);
-
-		if(time_diff_s(gstate.held_item_animation.switch_item.start, time_get())
-			   >= 0.15F
-		   && (old_item_exists || new_item_exists)) {
-			gstate.held_item_animation.switch_item.start = time_get();
-			gstate.held_item_animation.switch_item.old_slot = slot;
-		}
-
-		if(gstate.digging.active)
-			gstate.digging.start = time_get();
-
-		svin_rpc_try_send(&(struct server_rpc) {
-			RPC_PLAYER_ID(gstate_active_player())
-			.type = SRPC_HOTBAR_SLOT,
-			.payload.hotbar_slot.slot = next_slot,
-		});
+		ingame_select_hotbar(slot,
+							 (slot == INVENTORY_SIZE_HOTBAR - 1) ? 0 : slot + 1,
+							 old_item_exists);
 	}
+
+#ifdef PLATFORM_DS
+	/* touch screen: the GUI is on the bottom screen. A drag that starts
+	 * above the hotbar turns the camera, a tap on a hotbar slot selects it
+	 * (same layout as the hotbar in screen_ingame_render2D) */
+	{
+		int hud_gap = (GFX_GUI_SCALE * 16) * 8 / 5;
+		int hx = (gfx_width() - 182 * GFX_GUI_SCALE) / 2;
+		int hy = gfx_height() - hud_gap - 22 * GFX_GUI_SCALE;
+		bool ingame = screen_get_player(gstate_active_player())
+			== &screen_ingame;
+		input_ds_set_camera_area(ingame ? hy : 0);
+		int tx, ty;
+		if(ingame && input_ds_tap(&tx, &ty) && tx >= hx && tx < hx + 182 * GFX_GUI_SCALE
+		   && ty >= hy && ty < hy + 22 * GFX_GUI_SCALE) {
+			int k = (tx - hx - GFX_GUI_SCALE) / (20 * GFX_GUI_SCALE);
+			if(k < 0)
+				k = 0;
+			if(k > INVENTORY_SIZE_HOTBAR - 1)
+				k = INVENTORY_SIZE_HOTBAR - 1;
+			if((size_t)k != slot)
+				ingame_select_hotbar(slot, (size_t)k, old_item_exists);
+		}
+	}
+#endif
 
 	if(input_pressed(IB_INVENTORY, gstate_active_player()))
 		screen_set_player(gstate_active_player(),
@@ -717,13 +768,63 @@ static int camera_hit_quadrant(const struct camera_ray_result* hit,
 	return 4;
 }
 
+/* Name tags of other players: project the point above the head with the
+ * active camera and draw the name there (no 3D text renderer needed). */
+#define NAME_TAG_RANGE 48.0F
+
+static void render_name_tags(int width, int height) {
+	struct camera* cam = &gstate.camera;
+#ifdef SPLITSCREEN
+	struct world* own_world = gstate_player_world(gstate_active_player());
+#else
+	struct world* own_world = &gstate.world;
+#endif
+	mat4 view_proj;
+	glm_mat4_mul(cam->projection, cam->view, view_proj);
+	int size = GFX_GUI_SCALE * 8;
+
+	dict_entity_it_t it;
+	for(dict_entity_it(it, gstate.entities); !dict_entity_end_p(it);
+		dict_entity_next(it)) {
+		struct entity* e = dict_entity_ref(it)->value;
+		if(e->type != ENTITY_REMOTE_PLAYER || e->world != own_world
+		   || !e->data.remote_player.name[0])
+			continue;
+
+		float dx = e->pos[0] - cam->x, dy = e->pos[1] - cam->y,
+			  dz = e->pos[2] - cam->z;
+		if(dx * dx + dy * dy + dz * dz > NAME_TAG_RANGE * NAME_TAG_RANGE)
+			continue;
+
+		/* eye position + a bit above the head */
+		vec4 world_pos = {e->pos[0], e->pos[1] + 0.55F, e->pos[2], 1.0F};
+		vec4 clip;
+		glm_mat4_mulv(view_proj, world_pos, clip);
+		if(clip[3] < 0.1F)
+			continue; /* behind the camera */
+		float nx = clip[0] / clip[3], ny = clip[1] / clip[3];
+		if(nx < -1.2F || nx > 1.2F || ny < -1.2F || ny > 1.2F)
+			continue;
+
+		const char* name = e->data.remote_player.name;
+		int sx = (int)((nx * 0.5F + 0.5F) * (float)width);
+		int sy = (int)((0.5F - ny * 0.5F) * (float)height);
+		gutil_text(sx - gutil_font_width(name, size) / 2, sy - size, name, size,
+				   true);
+	}
+}
+
 static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	char str[128];
 	if(!active_inventory_window())
 		return;
+
+	render_name_tags(width, height);
 	
    if (gstate.settings.debug) 
    {
+	/* DS: the overlay text goes to the bottom screen console */
+	GUTIL_TEXT_REDIRECT_BEGIN(true);
 	snprintf(str, sizeof(str),
 	         GAME_NAME " Alpha %i.%i.%i_f%i (impl. B1.7.3)",
 	         VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, VERSION_FORK);
@@ -734,7 +835,30 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         gstate.stats.fps, gstate.stats.dt * 1000.0F);
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 1, str, GFX_GUI_SCALE * 8, true);
 
+#ifdef PLATFORM_DS
+	/* gui: frames drawn for the bottom screen per second (main.c) */
+	extern unsigned ds_gui_frames_per_s;
+	/* sync: swap waits timed out / polygons counted at the start of a world
+	 * frame / world draws skipped in one frame (gfx_ds_sync_stats) */
+	unsigned sync_to, sync_start, sync_skip;
+	gfx_ds_sync_stats(&sync_to, &sync_start, &sync_skip);
+	snprintf(str, sizeof(str), "%zu chunks, gui %u/s, sync %u/%u/%u",
+			 gstate.stats.chunks_rendered, ds_gui_frames_per_s, sync_to,
+			 sync_start, sync_skip);
+	{
+		/* first skipped draw of that frame: polygons, vertices, vertices
+		 * asked for, GUI reserve; polygons when the chunks started */
+		char dstr[64];
+		unsigned d[5];
+		gfx_ds_sync_detail(d);
+		snprintf(dstr, sizeof(dstr), "skip p%u v%u q%u r%u c%u", d[0], d[1],
+				 d[2], d[3], d[4]);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 13, dstr,
+				   GFX_GUI_SCALE * 8, true);
+	}
+#else
 	snprintf(str, sizeof(str), "%zu chunks", gstate.stats.chunks_rendered);
+#endif
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 2, str, GFX_GUI_SCALE * 8, true);
 
 	snprintf(str, sizeof(str), "(%0.1f, %0.1f, %0.1f) (%0.1f, %0.1f)",
@@ -789,7 +913,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	}
 
 	snprintf(str, sizeof(str), "server: %.1f TPS, tick %.1f ms (target 20 / 50)",
-	         gstate.stats.server_tps, gstate.stats.server_tick_ms);
+	         server_stats.tps, server_stats.tick_ms);
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 7, str, GFX_GUI_SCALE * 8, true);
 
 	snprintf(str, sizeof(str), "mesher: %.0f builds/s, %.1f ms/build, queue %d/%d",
@@ -799,6 +923,34 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         CHUNK_MESHER_QLENGTH);
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 8, str, GFX_GUI_SCALE * 8, true);
 
+#ifdef PLATFORM_DS
+	{
+		/* short enough for the 256 pixel screen; to: swap waits timed out
+		 * (8 VBlanks each), inbox: times the client inbox was full */
+		unsigned to, st, sk;
+		gfx_ds_sync_stats(&to, &st, &sk);
+		struct net_client_stats ncs;
+		net_client_get_stats(&ncs);
+		/* line 10 (free unless in a portal): messages per second and the
+		 * three most frequent types (enum client_rpc_type numbers) */
+		if(ncs.active) {
+			char mstr[64];
+			snprintf(mstr, sizeof(mstr), "msg %u/s: #%d %u, #%d %u, #%d %u",
+					 (unsigned)ncs.msgs_per_s, ncs.top_type[0],
+					 (unsigned)ncs.top_count[0], ncs.top_type[1],
+					 (unsigned)ncs.top_count[1], ncs.top_type[2],
+					 (unsigned)ncs.top_count[2]);
+			gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 10, mstr,
+					   GFX_GUI_SCALE * 8, true);
+		}
+		snprintf(str, sizeof(str),
+				 "prof cl%.0f t%.0f r%.0f g%.0f f%.0f to%u in%u",
+				 gstate.stats.prof_clin_ms, gstate.stats.prof_tick_ms,
+				 gstate.stats.prof_render_ms, gstate.stats.prof_gui_ms,
+				 gstate.stats.prof_finish_ms, to,
+				 (unsigned)ncs.inbox_full);
+	}
+#else
 	snprintf(str, sizeof(str),
 	         "prof: clin %.1f  tick %.1f  render %.1f  gui %.1f  finish %.1f ms",
 	         gstate.stats.prof_clin_ms,
@@ -806,6 +958,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	         gstate.stats.prof_render_ms,
 	         gstate.stats.prof_gui_ms,
 	         gstate.stats.prof_finish_ms);
+#endif
 	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 9, str, GFX_GUI_SCALE * 8, true);
 
 	/* Portal-Teleport-Zähler: zeigt Sekunden im Portal (1..4), bei 4s Teleport */
@@ -821,6 +974,89 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 11, "CREATIVE", GFX_GUI_SCALE * 8, true);
 	if(gstate.local_player && gstate.local_player->data.local_player.flying)
 		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 12, "FLYING (Sneak=down, double Jump=off)", GFX_GUI_SCALE * 8, true);
+
+	/* multiplayer: a backlog that keeps growing shows up here long before
+	 * it turns into noticeable lag */
+	struct net_host_stats nh;
+	net_host_get_stats(&nh);
+	if(nh.active) {
+		snprintf(str, sizeof(str),
+				 "net host: %d conn, queue %u msg, unsent %u KB, rtt %u ms, "
+				 "chunks in flight %d",
+				 nh.connections, (unsigned)nh.queued,
+				 (unsigned)(nh.max_unsent / 1024), (unsigned)nh.max_rtt_ms,
+				 server_stats.remote_chunks_in_flight);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 13, str,
+				   GFX_GUI_SCALE * 8, true);
+		/* is the host's network thread running and reachable? */
+		snprintf(str, sizeof(str),
+				 "net host thread: %u rounds, %u accepted, lan sent %u "
+				 "failed %u (err %d, subnet err %d, via %d), fd %d/%d",
+				 (unsigned)nh.loops, (unsigned)nh.accepted,
+				 (unsigned)nh.announce_ok, (unsigned)nh.announce_fail,
+				 nh.lan_err, nh.lan_err_subnet, nh.lan_via, nh.listen_fd,
+				 nh.lan_fd);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 17, str,
+				   GFX_GUI_SCALE * 8, true);
+		/* where do chunk frames get corrupt? */
+		snprintf(str, sizeof(str),
+				 "chunk check: %u ok, bad after encode %u, after copy %u; "
+				 "as sent %u ok, %u bad",
+				 (unsigned)nh.chk_ok, (unsigned)nh.chk_bad_encode,
+				 (unsigned)nh.chk_bad_copy, (unsigned)nh.chk_sent_ok,
+				 (unsigned)nh.chk_bad_sent);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 18, str,
+				   GFX_GUI_SCALE * 8, true);
+	}
+	struct net_client_stats nc;
+	net_client_get_stats(&nc);
+	if(nc.active) {
+		snprintf(str, sizeof(str),
+				 "net client: rtt %u ms, recv backlog %u KB, unsent %u KB, "
+				 "chunks %u/%u, inbox full %u",
+				 (unsigned)nc.rtt_ms, (unsigned)(nc.recv_backlog / 1024),
+				 (unsigned)(nc.send_backlog / 1024),
+				 (unsigned)nc.chunks_imported, (unsigned)nc.chunks_received,
+				 (unsigned)nc.inbox_full);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 14, str,
+				   GFX_GUI_SCALE * 8, true);
+	}
+
+	/* why chunks are (not) loading: "chunk_cap" = memory limit reached,
+	 * "no_candidate" = everything in range is loaded */
+	if(server_stats.chunks.free_mb >= 0)
+		snprintf(str, sizeof(str),
+				 "chunks: %d / cap %d, view %d, free %d MB, stop: %s",
+				 server_stats.chunks.loaded, server_stats.chunks.cap,
+				 server_stats.chunks.view_distance,
+				 server_stats.chunks.free_mb,
+				 server_stats.chunks.stop ? server_stats.chunks.stop : "-");
+	else
+		snprintf(str, sizeof(str), "chunks: %d, view %d, stop: %s",
+				 server_stats.chunks.loaded,
+				 server_stats.chunks.view_distance,
+				 server_stats.chunks.stop ? server_stats.chunks.stop : "-");
+	gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 15, str, GFX_GUI_SCALE * 8,
+			   true);
+	if(server_stats.chunks.corrupt || server_stats.chunks.no_memory) {
+		if(server_stats.chunks.corrupt)
+			snprintf(str, sizeof(str),
+					 "!! %lu chunk(s) unreadable (%lu tries), last (%d, %d): "
+					 "%s; out of memory %lu x",
+					 server_stats.chunks.corrupt,
+					 server_stats.chunks.read_failures,
+					 server_stats.chunks.bad_x, server_stats.chunks.bad_z,
+					 server_stats.chunks.bad_reason
+						 ? server_stats.chunks.bad_reason
+						 : "?",
+					 server_stats.chunks.no_memory);
+		else
+			snprintf(str, sizeof(str), "!! chunk load out of memory %lu x",
+					 server_stats.chunks.no_memory);
+		gutil_text(4, 4 + (GFX_GUI_SCALE * 8 + 1) * 16, str,
+				   GFX_GUI_SCALE * 8, true);
+	}
+	GUTIL_TEXT_REDIRECT_END(false);
    }
 
 	int icon_offset = GFX_GUI_SCALE * 16;
@@ -907,15 +1143,27 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		deferred = !splitscreen_enabled();
 #endif
 #endif
+#ifdef PLATFORM_DS
+		/* on the top screen: drawn by screen_ingame_render3D */
+		(void)deferred;
+		if(false) {
+#else
 		if(deferred) {
+#endif
 			/* drawn on top of the composited image so the colour inversion
 			 * sees the 3D scene behind it (separate GUI FBO otherwise) */
 			gfx_crosshair(&texture_gui2, cx, cy, 0, 229, 16, 16, cs, cs);
 		} else {
+#ifndef PLATFORM_DS
 			gfx_blending(MODE_INVERT);
 			gfx_bind_texture(&texture_gui2);
 			gutil_texquad(cx, cy, 0, 229, 16, 16, cs, cs);
 			gfx_blending(MODE_OFF);
+#else
+			(void)cx;
+			(void)cy;
+			(void)cs;
+#endif
 		}
 	}
 
@@ -1072,15 +1320,16 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 	if(gstate.settings.debug) {
 		int sc = GFX_GUI_SCALE;
 		char gstr[96];
-		if(gstate.gen_debug.active) {
+		GUTIL_TEXT_REDIRECT_BEGIN(false);
+		if(server_stats.gen.active) {
 			snprintf(gstr, sizeof(gstr), "gen %d%% (%d, %d) %.1f c/s built %lu",
-					 gstate.gen_debug.percent, gstate.gen_debug.chunk_x,
-					 gstate.gen_debug.chunk_z, gstate.gen_debug.chunks_per_sec,
-					 gstate.gen_debug.built);
+					 server_stats.gen.percent, server_stats.gen.chunk_x,
+					 server_stats.gen.chunk_z, server_stats.gen.chunks_per_sec,
+					 server_stats.gen.built);
 			//CAVEX_DEBUG_PRINTF(gstr); CAVEX_DEBUG_PRINTF("\n");
 		} else
 			snprintf(gstr, sizeof(gstr), "gen idle %.1f c/s built %lu",
-					 gstate.gen_debug.chunks_per_sec, gstate.gen_debug.built);
+					 server_stats.gen.chunks_per_sec, server_stats.gen.built);
 
 		int tw = gutil_font_width(gstr, 8 * sc);
 		int gx = width - tw - 4 * sc;
@@ -1105,8 +1354,8 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		int bh = 2 * sc;
 		int bx = gx;
 		int by = gy + 9 * sc;
-		int fill = gstate.gen_debug.active
-			? bw * gstate.gen_debug.percent / 100
+		int fill = server_stats.gen.active
+			? bw * server_stats.gen.percent / 100
 			: 0;
 		gfx_texture(false);
 		gutil_texquad_col(bx, by, 0, 0, 0, 0, bw, bh, 64, 64, 64, 255);
@@ -1114,6 +1363,7 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 			gutil_texquad_col(bx, by, 0, 0, 0, 0, fill, bh, 128, 255, 128,
 							  255);
 		gfx_texture(true);
+		GUTIL_TEXT_REDIRECT_END(true);
 	}
 
 #ifdef PLATFORM_WII
@@ -1171,6 +1421,44 @@ static void screen_ingame_render2D(struct screen* s, int width, int height) {
 		if(fill2 > 0)
 			gutil_texquad_col(bar_x, by2, 0,0,0,0, fill2, bar_h, 0,0xCC,0,220);
 		gfx_texture(true);
+	}
+#endif
+#ifdef PLATFORM_DS
+	{
+		GUTIL_TEXT_REDIRECT_BEGIN(false);
+		/* free heap memory: free list plus the part of the heap that was never
+		 * handed out (the DSi has 16 MiB main RAM, about 12 MiB of it heap) */
+		unsigned free_kib, total_kib;
+		debug_log_heap_free(&free_kib, &total_kib);
+		int pct = total_kib ? (int)((unsigned long long)free_kib * 100 / total_kib) : 0;
+		if(pct > 100)
+			pct = 100;
+
+		int sc = GFX_GUI_SCALE;
+		int bar_w = 80 * sc;
+		int bar_h = 4 * sc;
+		int bar_x = width - bar_w - 4 * sc;
+		int bar_y = gstate.settings.debug
+			? 4 * sc + (8 * sc + 1) * 2 + 8 * sc + 6 * sc
+			: 4 * sc;
+
+		int fill = bar_w * pct / 100;
+		/* little free = red, a lot free = green */
+		uint8_t r = pct < 50 ? 0xFF : 0x00;
+		uint8_t g = pct < 25 ? 0x30 : (pct < 50 ? 0xAA : 0xCC);
+		char s[24];
+		snprintf(s, sizeof(s), "FREI %u.%uMB", free_kib / 1024,
+				 (free_kib % 1024) * 10 / 1024);
+		int tw = gutil_font_width(s, 8 * sc);
+		gutil_text(width - tw - 4 * sc, bar_y + bar_h + sc, s, 8 * sc, true);
+		gfx_texture(false);
+		gutil_texquad_col(bar_x - 1, bar_y - 1, 0, 0, 0, 0, bar_w + 2,
+						  bar_h + 2, 0, 0, 0, 180);
+		if(fill > 0)
+			gutil_texquad_col(bar_x, bar_y, 0, 0, 0, 0, fill, bar_h, r, g, 0,
+							  220);
+		gfx_texture(true);
+		GUTIL_TEXT_REDIRECT_END(true);
 	}
 #endif
 }

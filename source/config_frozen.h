@@ -59,6 +59,48 @@ static const char* FROZEN_CONFIG_WII =
 	"\n";
 #endif
 
+#ifdef PLATFORM_DS
+/* Key numbers: see the PLATFORM_DS section of platform/input.c
+   (0-3 D-pad up/down/left/right, 4 A, 5 B, 6 X, 7 Y, 8 L, 9 R, 10 START,
+   11 SELECT, 12 touch screen tap). Camera look: drag on the touch screen. */
+static const char* FROZEN_CONFIG_DS =
+	"{\n"
+	"\t\"paths\": {\n"
+	"\t\t\"texturepack\": \"assets\",\n"
+	"\t\t\"worlds\": \"saves\",\n"
+	"\t\t\"MP3\": \"assets/sound\",\n"
+	"\t\t\"sounds\": \"assets/sound/sound\",\n"
+	"\t\t\"tmp\": \"tmp\"\n"
+	"\t},\n"
+	"\t\"input\": {\n"
+	"\t\t\"player_forward\": [0],\n"
+	"\t\t\"player_backward\": [1],\n"
+	"\t\t\"player_left\": [2],\n"
+	"\t\t\"player_right\": [3],\n"
+	"\t\t\"player_jump\": [5],\n"
+	"\t\t\"player_sneak\": [11],\n"
+	"\t\t\"item_action_left\": [8],\n"
+	"\t\t\"item_action_right\": [9],\n"
+	"\t\t\"scroll_left\": [7],\n"
+	"\t\t\"scroll_right\": [4],\n"
+	"\t\t\"inventory\": [6],\n"
+	"\t\t\"open_menu\": [10],\n"
+	"\t\t\"gui_up\": [0],\n"
+	"\t\t\"gui_down\": [1],\n"
+	"\t\t\"gui_left\": [2],\n"
+	"\t\t\"gui_right\": [3],\n"
+	"\t\t\"gui_click\": [4, 12],\n"
+	"\t\t\"gui_click_alt\": [7],\n"
+	"\t\t\"gui_back\": [5],\n"
+	"\t\t\"any_button\": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]\n"
+	"\t},\n"
+	"\t\"server\": {\n"
+	"\t\t\"wii_id\": [100]\n"
+	"\t}\n"
+	"}\n"
+	"\n";
+#endif
+
 #ifdef PLATFORM_PC
 static const char* FROZEN_CONFIG_PC =
 	"{\n"

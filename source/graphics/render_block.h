@@ -128,6 +128,12 @@ size_t render_block_fluid(struct displaylist* d, struct block_info* this,
 size_t render_block_full(struct displaylist* d, struct block_info* this,
 						 enum side side, struct block_info* it,
 						 uint8_t* vertex_light, bool count_only);
+void render_block_full_rect(struct displaylist* d, int bx, int by, int bz,
+							enum side side, int w, int h, uint16_t tex,
+							uint8_t luminance, const uint8_t* vertex_light);
+void render_block_full_poly(struct displaylist* d, enum side side, int p,
+							const int16_t (*uv)[2], uint16_t tex,
+							uint8_t luminance, uint8_t light);
 
 size_t render_block_chest(struct displaylist* d, struct block_info* this,
 						  enum side side, struct block_info* it,

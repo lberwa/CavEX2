@@ -22,7 +22,7 @@
 
 #include <stdint.h>
 
-#ifdef PLATFORM_WII
+#if defined(PLATFORM_WII) || defined(PLATFORM_DS)
 typedef uint64_t ptime_t;
 #endif
 

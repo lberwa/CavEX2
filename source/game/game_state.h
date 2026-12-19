@@ -20,9 +20,9 @@
 #ifndef GAME_STATE_H
 #define GAME_STATE_H
 
-#ifndef SPLITSCREEN
-#define SPLITSCREEN 2
-#endif
+//#ifndef SPLITSCREEN
+//#define SPLITSCREEN 2
+//#endif
 
 // #define FAST_MOVING
 
@@ -46,6 +46,9 @@ struct game_state {
 #endif
 	bool reboot;
 	bool network;
+	/* main menu "Multiplayer": the player/controller screens lead to the LAN
+	 * world list instead of the local world selection */
+	bool multiplayer_join;
 	int gerenderte_splitscreen_anzahl; 
 	int height2_icon;
 	bool game_run;
@@ -70,17 +73,14 @@ struct game_state {
 		float dig_volume;
 		bool bg_music_enabled;
 		bool creative_all_items;
+		/* online friends service, "host[:port]"; empty = offline */
+		char lobby_server[64];
+		/* player (local or account) picked per local player slot; the
+		 * name is kept for display */
+		char profile_id[4][17];
+		char profile_name[4][17];
 		bool sneaking_held;
 	} settings;
-	/* live chunk generation status, updated by the server thread for the debug
-	 * overlay (screen_ingame). */
-	struct {
-		bool active;       /* a chunk is currently being generated */
-		int percent;       /* progress 0..100 of the current chunk */
-		int chunk_x, chunk_z;
-		unsigned long built; /* chunks finished this session */
-		float chunks_per_sec; /* generated chunks/s while generator is busy */
-	} gen_debug;
 	sig_atomic_t quit;
 	struct random_gen rand_src;
 	struct config config_user;
@@ -88,10 +88,6 @@ struct game_state {
 		float dt, fps;
 		float dt_gpu, dt_vsync;
 		size_t chunks_rendered;
-		/* server-thread pacing (debug): work time of the last game tick and the
-		 * smoothed effective tick rate. On the Wii a tick > 50ms drops below the
-		 * 20 TPS target -> water/mobs run slow. Written from server_local_thread. */
-		float server_tick_ms, server_tps;
 		/* chunk-mesher-thread stats (debug). Written from chunk_mesher_local_thread. */
 		float mesher_ms_per_build;   /* geglättete ms pro Mesh-Build */
 		float mesher_builds_per_sec; /* geglättete Builds/s */
@@ -168,6 +164,8 @@ struct game_state {
 	/* Dimension, in der sich jeder Spieler aktuell befindet. */
 	enum world_dim player_dims[4];
 #else
+	enum world_dim player_dims;
+	struct held_anim held_item_animations;
 #endif
 };
 
@@ -232,6 +230,15 @@ static inline void gstate_set_capture_input_player(int player, bool enable) {
 #else
 static inline struct window_container** gstate_windows(void) {
 	return gstate.windows;
+}
+
+static inline struct world* gstate_player_world(int p) {
+	return (gstate.player_dims == WORLD_DIM_NETHER)
+	       ? &gstate.world_nether : &gstate.world;
+}
+
+static inline int splitscreen_player_count(void) {
+	return 1;
 }
 
 static inline int gstate_active_player(void) {

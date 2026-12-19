@@ -65,9 +65,18 @@ dtNodePool::dtNodePool(int maxNodes, int hashSize) :
 	m_next = (dtNodeIndex*)dtAlloc(sizeof(dtNodeIndex)*m_maxNodes, DT_ALLOC_PERM);
 	m_first = (dtNodeIndex*)dtAlloc(sizeof(dtNodeIndex)*hashSize, DT_ALLOC_PERM);
 
-	dtAssert(m_nodes);
-	dtAssert(m_next);
-	dtAssert(m_first);
+	// CavEX2: out of memory is reported through isValid() instead of an
+	// assert (the DS runs out of memory with many mobs at night).
+	if (!m_nodes || !m_next || !m_first)
+	{
+		dtFree(m_nodes);
+		dtFree(m_next);
+		dtFree(m_first);
+		m_nodes = 0;
+		m_next = 0;
+		m_first = 0;
+		return;
+	}
 
 	memset(m_first, 0xff, sizeof(dtNodeIndex)*m_hashSize);
 	memset(m_next, 0xff, sizeof(dtNodeIndex)*m_maxNodes);
@@ -160,8 +169,8 @@ dtNodeQueue::dtNodeQueue(int n) :
 {
 	dtAssert(m_capacity > 0);
 	
+	// CavEX2: out of memory is reported through isValid()
 	m_heap = (dtNode**)dtAlloc(sizeof(dtNode*)*(m_capacity+1), DT_ALLOC_PERM);
-	dtAssert(m_heap);
 }
 
 dtNodeQueue::~dtNodeQueue()

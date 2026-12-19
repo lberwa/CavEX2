@@ -39,6 +39,10 @@ struct thread_channel {
 	size_t length;
 };
 
+struct thread_mutex {
+	pthread_mutex_t native;
+};
+
 #endif
 
 #ifdef PLATFORM_WII
@@ -46,10 +50,39 @@ struct thread_channel {
 
 struct thread {
 	lwp_t native;
+	void* stack; /* own stack from thread_create_stack, freed by join */
 };
 
 struct thread_channel {
 	mqbox_t native;
+};
+
+struct thread_mutex {
+	mutex_t native;
+};
+#endif
+
+#ifdef PLATFORM_DS
+#include <calico/system/thread.h>
+#include <calico/system/mailbox.h>
+#include <calico/system/mutex.h>
+
+/* calico keeps the scheduler state inside Thread, so a struct thread must not
+ * move while the thread is running. */
+struct thread {
+	Thread native;
+	void* stack;               /* malloc'd, freed in thread_join */
+	void* (*entry)(void* arg); /* calico expects int (*)(void*) -> wrapped */
+	void* arg;
+};
+
+struct thread_channel {
+	Mailbox native;
+	u32* slots;                /* message storage, malloc'd in tchannel_init */
+};
+
+struct thread_mutex {
+	Mutex native;
 };
 #endif
 
@@ -67,5 +100,10 @@ void tchannel_init(struct thread_channel* c, size_t count);
 void tchannel_close(struct thread_channel* c);
 bool tchannel_receive(struct thread_channel* c, void** msg, bool block);
 bool tchannel_send(struct thread_channel* c, void* msg, bool block);
+
+/* plain mutex (not recursive) */
+void thread_mutex_init(struct thread_mutex* m);
+void thread_mutex_lock(struct thread_mutex* m);
+void thread_mutex_unlock(struct thread_mutex* m);
 
 #endif

@@ -33,6 +33,24 @@ struct displaylist {
 #ifdef PLATFORM_PC
 	int vbo;
 #endif
+#ifdef PLATFORM_DS
+	/* packed geometry command list built from data (see ds/displaylist.c):
+	 * word 0 = number of command words, then the commands */
+	uint32_t* ds_cmds;
+	size_t ds_capacity;    /* words allocated in ds_cmds */
+	bool ds_valid;         /* ds_cmds matches data and the stamps below */
+	bool ds_no_mem;        /* last build ran out of memory */
+	uint32_t ds_light;     /* light table stamp the colors were baked with */
+	int32_t ds_fs, ds_ft;  /* texture coordinate factors baked in */
+	/* color parameters of ds_cmds: (word offset << 8) | light index */
+	uint32_t* ds_patch;
+	size_t ds_patch_count, ds_patch_capacity;
+	size_t ds_vertices;    /* vertices in ds_cmds */
+	/* set by the chunk mesher: block atlas quads that use the block tiles
+	 * (repeating textures, see ds/displaylist.c) */
+	bool ds_tiled;
+	bool ds_tiles_used;    /* ds_cmds switch the texture (tile params) */
+#endif
 };
 
 void displaylist_init(struct displaylist* l, size_t vertices,
@@ -46,5 +64,10 @@ void displaylist_render_immediate(struct displaylist* l, uint16_t vtxcnt);
 void displaylist_pos(struct displaylist* l, int16_t x, int16_t y, int16_t z);
 void displaylist_color(struct displaylist* l, uint8_t index);
 void displaylist_texcoord(struct displaylist* l, uint16_t s, uint16_t t);
+
+#ifdef PLATFORM_DS
+/* vertices drawn by a finished list (DS geometry budget) */
+size_t displaylist_ds_vertex_count(struct displaylist* l);
+#endif
 
 #endif

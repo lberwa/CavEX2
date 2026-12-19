@@ -32,6 +32,7 @@
 #include "blocks_data.h"
 #include "face_occlusion.h"
 
+
 struct block {
 	char name[32];
 	enum block_material (*getMaterial)(struct block_info*);

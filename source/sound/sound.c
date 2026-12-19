@@ -17,15 +17,276 @@
 	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "sound.h"
+#include "config.h"
+#include "game/game_state.h"
+
+/* ======================================================================
+ * Shared by all platforms: sound file names and positional volume
+ * ====================================================================== */
+
+#define PCM_COUNT ((int)(pcm_orb) + 1)
+
+/* Wii and DS play raw 16 bit little-endian stereo PCM at 44.1 kHz, the PC
+ * decodes WAV files. The file names are the same. */
+#ifdef PLATFORM_PC
+#define SOUND_PCM_EXT "wav"
+#else
+#define SOUND_PCM_EXT "pcm"
+#endif
+
+/* File name of every effect, relative to paths.sounds, without extension. */
+static const char* const pcm_names[PCM_COUNT] = {
+	[pcm_click]            = "random/click",
+	[pcm_chest_close]      = "random/chestclosed",
+	[pcm_chest_open]       = "random/chestopen",
+	[pcm_door_close]       = "random/door_close",
+	[pcm_door_open]        = "random/door_open",
+	[pcm_drink]            = "random/drink",
+	[pcm_eat1]             = "random/eat1",
+	[pcm_eat2]             = "random/eat2",
+	[pcm_eat3]             = "random/eat3",
+	[pcm_fuse]             = "random/fuse",
+	[pcm_enderman_portal]  = "mob/endermen/portal",
+	[pcm_sheep_say2]       = "mob/sheep/say2",
+	[pcm_villager_idle2]   = "mob/villager/idle2",
+	[pcm_zombie_say3]      = "mob/zombie/say3",
+	[pcm_dig_sand1]        = "dig/sand1",
+	[pcm_dig_stone3]       = "dig/stone3",
+	[pcm_dig_wood2]        = "dig/wood2",
+	[pcm_mob_hit2]         = "damage/hit2",
+	[pcm_cave1]            = "ambient/cave/cave1",
+	[pcm_piston_out]       = "tile/piston/out",
+	[pcm_piston_in]        = "tile/piston/in",
+	[pcm_note_harp]        = "note/harp",
+	[pcm_note_pling]       = "note/pling",
+	[pcm_note_bass]        = "note/bass",
+	[pcm_mob_hit1]         = "damage/hit1",
+	[pcm_mob_hit3]         = "damage/hit3",
+	[pcm_fall_big]         = "damage/fallbig",
+	[pcm_fall_small]       = "damage/fallsmall",
+	[pcm_dig_grass1]       = "dig/grass1",
+	[pcm_dig_grass2]       = "dig/grass2",
+	[pcm_dig_grass3]       = "dig/grass3",
+	[pcm_dig_grass4]       = "dig/grass4",
+	[pcm_dig_cloth1]       = "dig/cloth1",
+	[pcm_dig_cloth2]       = "dig/cloth2",
+	[pcm_dig_cloth3]       = "dig/cloth3",
+	[pcm_dig_cloth4]       = "dig/cloth4",
+	[pcm_dig_gravel1]      = "dig/gravel1",
+	[pcm_dig_gravel2]      = "dig/gravel2",
+	[pcm_dig_gravel3]      = "dig/gravel3",
+	[pcm_dig_gravel4]      = "dig/gravel4",
+	[pcm_dig_wood1]        = "dig/wood1",
+	[pcm_dig_wood3]        = "dig/wood3",
+	[pcm_dig_wood4]        = "dig/wood4",
+	[pcm_dig_stone1]       = "dig/stone1",
+	[pcm_dig_stone2]       = "dig/stone2",
+	[pcm_dig_stone4]       = "dig/stone4",
+	[pcm_step_grass1]      = "step/grass1",
+	[pcm_step_grass2]      = "step/grass2",
+	[pcm_step_grass3]      = "step/grass3",
+	[pcm_step_grass4]      = "step/grass4",
+	[pcm_step_cloth1]      = "step/cloth1",
+	[pcm_step_cloth2]      = "step/cloth2",
+	[pcm_step_cloth3]      = "step/cloth3",
+	[pcm_step_cloth4]      = "step/cloth4",
+	[pcm_step_gravel1]     = "step/gravel1",
+	[pcm_step_gravel2]     = "step/gravel2",
+	[pcm_step_gravel3]     = "step/gravel3",
+	[pcm_step_gravel4]     = "step/gravel4",
+	[pcm_step_sand1]       = "step/sand1",
+	[pcm_step_sand2]       = "step/sand2",
+	[pcm_step_sand3]       = "step/sand3",
+	[pcm_step_sand4]       = "step/sand4",
+	[pcm_step_stone1]      = "step/stone1",
+	[pcm_step_stone2]      = "step/stone2",
+	[pcm_step_stone3]      = "step/stone3",
+	[pcm_step_stone4]      = "step/stone4",
+	[pcm_step_snow1]       = "step/snow1",
+	[pcm_step_snow2]       = "step/snow2",
+	[pcm_step_snow3]       = "step/snow3",
+	[pcm_step_snow4]       = "step/snow4",
+	[pcm_step_wood1]       = "step/wood1",
+	[pcm_step_wood2]       = "step/wood2",
+	[pcm_step_wood3]       = "step/wood3",
+	[pcm_step_wood4]       = "step/wood4",
+	[pcm_fire]             = "fire/fire",
+	[pcm_sheep_say1]       = "mob/sheep/say1",
+	[pcm_sheep_say3]       = "mob/sheep/say3",
+	[pcm_creeper_death]    = "mob/creeper/death",
+	[pcm_portal]           = "portal/portal",
+	[pcm_portal_trigger]   = "portal/trigger",
+	[pcm_portal_travel]    = "portal/travel",
+	[pcm_cave2]            = "ambient/cave/cave2",
+	[pcm_cave3]            = "ambient/cave/cave3",
+	[pcm_cave4]            = "ambient/cave/cave4",
+	[pcm_cave5]            = "ambient/cave/cave5",
+	[pcm_cave6]            = "ambient/cave/cave6",
+	[pcm_cave7]            = "ambient/cave/cave7",
+	[pcm_cave8]            = "ambient/cave/cave8",
+	[pcm_cave9]            = "ambient/cave/cave9",
+	[pcm_cave10]           = "ambient/cave/cave10",
+	[pcm_cave11]           = "ambient/cave/cave11",
+	[pcm_cave12]           = "ambient/cave/cave12",
+	[pcm_cave13]           = "ambient/cave/cave13",
+	[pcm_rain1]            = "ambient/weather/rain1",
+	[pcm_rain2]            = "ambient/weather/rain2",
+	[pcm_rain3]            = "ambient/weather/rain3",
+	[pcm_rain4]            = "ambient/weather/rain4",
+	[pcm_thunder1]         = "ambient/weather/thunder1",
+	[pcm_thunder2]         = "ambient/weather/thunder2",
+	[pcm_thunder3]         = "ambient/weather/thunder3",
+	[pcm_splash]           = "liquid/splash",
+	[pcm_splash2]          = "liquid/splash2",
+	[pcm_water]            = "liquid/water",
+	[pcm_explode1]         = "random/explode1",
+	[pcm_explode2]         = "random/explode2",
+	[pcm_explode3]         = "random/explode3",
+	[pcm_explode4]         = "random/explode4",
+	[pcm_bowhit1]          = "random/bowhit1",
+	[pcm_bowhit2]          = "random/bowhit2",
+	[pcm_bowhit3]          = "random/bowhit3",
+	[pcm_bowhit4]          = "random/bowhit4",
+	[pcm_pop]              = "random/pop",
+	[pcm_levelup]          = "random/levelup",
+	[pcm_glass1]           = "random/glass1",
+	[pcm_glass2]           = "random/glass2",
+	[pcm_glass3]           = "random/glass3",
+	[pcm_successful_hit]   = "random/successful_hit",
+	[pcm_classic_hurt]     = "random/classic_hurt",
+	[pcm_wood_click]       = "random/wood_click",
+	[pcm_fizz]             = "random/fizz",
+	[pcm_orb]              = "random/orb",
+};
+
+static const char* sound_get_pcm_path(enum pcm_sound sound) {
+	static char fullpath[256];
+
+	if((unsigned)sound >= (unsigned)PCM_COUNT || !pcm_names[sound])
+		return NULL;
+
+	const char* base = config_read_string(&gstate.config_user, "paths.sounds",
+										  "assets/sound/sound");
+	if(!base)
+		return NULL;
+
+	snprintf(fullpath, sizeof(fullpath), "%s/%s." SOUND_PCM_EXT, base,
+			 pcm_names[sound]);
+	return fullpath;
+}
+
+#ifndef PLATFORM_DS /* no music on the DS */
+/* mp3_bg1 -> bg/bg1.mp3, mp3_bg2 -> bg/bg2.mp3, ... */
+static const char* sound_get_bg_mp3_path(enum mp3_sound sound) {
+	static char fullpath[256];
+
+	const char* base
+		= config_read_string(&gstate.config_user, "paths.MP3", "assets/sound");
+	if(!base)
+		return NULL;
+
+	snprintf(fullpath, sizeof(fullpath), "%s/bg/bg%d.mp3", base,
+			 (int)sound + 1);
+	return fullpath;
+}
+#endif
+
+#define SOUND_MAX_DIST 16.0f
+
+/* Left/right volume (0..1) of a source at (sx, sy, sz) heard from cam. */
+static void sound_calc_spatial(float sx, float sy, float sz, struct camera* cam,
+							   float* out_L, float* out_R) {
+	float dx = sx - cam->x;
+	float dy = sy - cam->y;
+	float dz = sz - cam->z;
+	float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+
+	bool runtime_split = false;
+#ifdef SPLITSCREEN
+	runtime_split = splitscreen_enabled() && splitscreen_player_count() > 1;
+#endif
+	float vol;
+	if(runtime_split)
+		vol = 1.0f - dist / SOUND_MAX_DIST;
+	else
+		/* Keep a block-sized source at full volume when the player stands
+		 * beside it, and fade linearly to silence at SOUND_MAX_DIST. */
+		vol = 1.0f - fmaxf(0.0f, dist - 1.0f) / (SOUND_MAX_DIST - 1.0f);
+	if(vol < 0.0f)
+		vol = 0.0f;
+
+	float pan = 0.0f;
+	float hd = sqrtf(dx * dx + dz * dz);
+	if(hd > 0.001f) {
+		float rx = cosf(cam->rx);
+		float rz = -sinf(cam->rx);
+		pan = (dx * rx + dz * rz) / hd;
+		if(pan > 1.0f)
+			pan = 1.0f;
+		if(pan < -1.0f)
+			pan = -1.0f;
+	}
+
+	float fL = 1.0f - pan;
+	if(fL > 1.0f) fL = 1.0f;
+	if(fL < 0.0f) fL = 0.0f;
+	float fR = 1.0f + pan;
+	if(fR > 1.0f) fR = 1.0f;
+	if(fR < 0.0f) fR = 0.0f;
+	*out_L = vol * fL;
+	*out_R = vol * fR;
+}
+
+/* Positional volume for all local players: the loudest player wins per ear. */
+static void sound_spatial_lr(float wx, float wy, float wz, float* out_L,
+							 float* out_R) {
+	*out_L = 0.0f;
+	*out_R = 0.0f;
+#ifdef SPLITSCREEN
+	if(splitscreen_enabled() && splitscreen_player_count() > 1) {
+		int cnt = splitscreen_player_count();
+		int actual = 0;
+		for(int i = 0; i < cnt; i++) {
+			if(!gstate.local_players[i])
+				continue;
+			struct camera* cam = (i == gstate.active_player) ?
+				&gstate.camera :
+				&gstate.cameras[i];
+			float pL, pR;
+			sound_calc_spatial(wx, wy, wz, cam, &pL, &pR);
+			if(pL > *out_L) *out_L = pL;
+			if(pR > *out_R) *out_R = pR;
+			actual++;
+		}
+		if(actual == 0) {
+			*out_L = 1.0f;
+			*out_R = 1.0f;
+		}
+		return;
+	}
+#endif
+	sound_calc_spatial(wx, wy, wz, &gstate.camera, out_L, out_R);
+}
+
+/* ======================================================================
+ * Wii and DS: cached effects loaded by a worker thread. Only the voice
+ * backend (snd_backend_*) and the file loader differ.
+ * ====================================================================== */
+#if defined(PLATFORM_WII) || defined(PLATFORM_DS)
+
 #ifdef PLATFORM_WII
 #include <ogc/audio.h>
 #include <ogc/cache.h>
 #include <asndlib.h>
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
 #include <malloc.h>
-#include <math.h>
 
 #ifdef __XSI_VISIBLE
  #undef __XSI_VISIBLE
@@ -39,18 +300,20 @@
 #include <unistd.h>
 #include <time.h>
 
-#include "sound.h"
-#include "config.h"
-#include "game/game_state.h"
-
 #include "network/server_comunication.h"
-#include "platform/thread.h"
 #include "sound/mp3/play_sound.h"
+#endif
+
+#ifdef PLATFORM_DS
+#include <nds.h>
+#endif
+
+#include "platform/thread.h"
 
 /* ---- SOUND DEBUG ---- Auf 1 setzen, neu kompilieren ---- */
 #define SOUND_DEBUG 1
 /* -------------------------------------------------------- */
-#if SOUND_DEBUG
+#if SOUND_DEBUG && defined(PLATFORM_WII)
 #include <stdarg.h>
 static void _sdbg(const char* fmt, ...) {
     char buf[192];
@@ -71,8 +334,11 @@ typedef struct {
 } wav_t;
 
 // ── Sound-Cache ───────────────────────────────────────────────────────────────
-#define PCM_COUNT ((int)(pcm_orb) + 1)
+#ifdef PLATFORM_DS
+#define CACHE_MAX (256 * 1024) /* 4 MiB main RAM */
+#else
 #define CACHE_MAX (1400 * 1024)
+#endif
 
 typedef struct {
     u8  *data;
@@ -91,6 +357,7 @@ typedef struct {
     int voice;
     int sound_id;
     u8 *anon_data;
+    u32 start_tick;
 } voice_slot_t;
 
 static voice_slot_t voices[MAX_VOICES];
@@ -122,13 +389,22 @@ static struct thread_channel snd_req_chan;
 static struct thread_channel snd_res_chan;
 
 static float global_volume = 1.0f;
+#ifdef PLATFORM_WII
 static enum mp3_sound bg_playlist[16];
 static int bg_playlist_num = 0;
+#endif
 static bool music_run = false;
 
-//--------------------------------
-//paths
-//--------------------------------
+/* ---- voice backend ---------------------------------------------------- */
+
+static int snd_vol_clamp(float v, int max) {
+    int i = (int)(v * (float)max);
+    if(i < 0)   i = 0;
+    if(i > max) i = max;
+    return i;
+}
+
+#ifdef PLATFORM_WII
 static wav_t load_file(const char *path) {
     wav_t w = {0};
     if(!path) return w;
@@ -138,7 +414,6 @@ static wav_t load_file(const char *path) {
         return w;
     }
 
-    
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     rewind(f);
@@ -150,465 +425,115 @@ static wav_t load_file(const char *path) {
     DCFlushRange(w.data, w.size);
     fclose(f);
 
-
     return w;
 }
 
-static const char* sound_get_pcm_path(enum pcm_sound sound) {
-    static char fullpath[256];
-
-    // Basis-Pfad aus der Config
-    const char* base = config_read_string(&gstate.config_user, "paths.sounds", "assets/sound/sound");
-    if(!base) return NULL;
-
-    switch(sound) {
-        case pcm_click:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/click.pcm", base);
-            return fullpath;
-
-        case pcm_chest_close:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/chestclosed.pcm", base);
-            return fullpath;
-
-        case pcm_chest_open:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/chestopen.pcm", base);
-            return fullpath;
-
-        case pcm_door_close:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/door_close.pcm", base);
-            return fullpath;
-
-        case pcm_door_open:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/door_open.pcm", base);
-            return fullpath;
-
-        case pcm_drink:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/drink.pcm", base);
-            return fullpath;
-
-        case pcm_eat1:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/eat1.pcm", base);
-            return fullpath;
-
-        case pcm_eat2:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/eat2.pcm", base);
-            return fullpath;
-
-        case pcm_eat3:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/eat3.pcm", base);
-            return fullpath;
-
-        case pcm_fuse:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/fuse.pcm", base);
-            return fullpath;
-
-        case pcm_enderman_portal:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/endermen/portal.pcm", base);
-            return fullpath;
-
-        case pcm_sheep_say2:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/sheep/say2.pcm", base);
-            return fullpath;
-
-        case pcm_villager_idle2:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/villager/idle2.pcm", base);
-            return fullpath;
-
-        case pcm_zombie_say3:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/zombie/say3.pcm", base);
-            return fullpath;
-
-        case pcm_dig_sand1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/sand1.pcm", base);
-            return fullpath;
-
-        case pcm_dig_stone3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/stone3.pcm", base);
-            return fullpath;
-
-        case pcm_dig_wood2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/wood2.pcm", base);
-            return fullpath;
-
-        case pcm_mob_hit2:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/hit2.pcm", base);
-            return fullpath;
-
-        case pcm_cave1:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave1.pcm", base);
-            return fullpath;
-
-        // tile
-        case pcm_piston_out:
-            snprintf(fullpath, sizeof(fullpath), "%s/tile/piston/out.pcm", base);
-            return fullpath;
-        case pcm_piston_in:
-            snprintf(fullpath, sizeof(fullpath), "%s/tile/piston/in.pcm", base);
-            return fullpath;
-
-        // note
-        case pcm_note_harp:
-            snprintf(fullpath, sizeof(fullpath), "%s/note/harp.pcm", base);
-            return fullpath;
-        case pcm_note_pling:
-            snprintf(fullpath, sizeof(fullpath), "%s/note/pling.pcm", base);
-            return fullpath;
-        case pcm_note_bass:
-            snprintf(fullpath, sizeof(fullpath), "%s/note/bass.pcm", base);
-            return fullpath;
-
-        // damage
-        case pcm_mob_hit1:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/hit1.pcm", base);
-            return fullpath;
-        case pcm_mob_hit3:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/hit3.pcm", base);
-            return fullpath;
-        case pcm_fall_big:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/fallbig.pcm", base);
-            return fullpath;
-        case pcm_fall_small:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/fallsmall.pcm", base);
-            return fullpath;
-
-        // dig
-        case pcm_dig_grass1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/grass1.pcm", base);
-            return fullpath;
-        case pcm_dig_grass2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/grass2.pcm", base);
-            return fullpath;
-        case pcm_dig_grass3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/grass3.pcm", base);
-            return fullpath;
-        case pcm_dig_grass4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/grass4.pcm", base);
-            return fullpath;
-        case pcm_dig_cloth1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/cloth1.pcm", base);
-            return fullpath;
-        case pcm_dig_cloth2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/cloth2.pcm", base);
-            return fullpath;
-        case pcm_dig_cloth3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/cloth3.pcm", base);
-            return fullpath;
-        case pcm_dig_cloth4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/cloth4.pcm", base);
-            return fullpath;
-        case pcm_dig_gravel1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/gravel1.pcm", base);
-            return fullpath;
-        case pcm_dig_gravel2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/gravel2.pcm", base);
-            return fullpath;
-        case pcm_dig_gravel3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/gravel3.pcm", base);
-            return fullpath;
-        case pcm_dig_gravel4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/gravel4.pcm", base);
-            return fullpath;
-        case pcm_dig_wood1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/wood1.pcm", base);
-            return fullpath;
-        case pcm_dig_wood3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/wood3.pcm", base);
-            return fullpath;
-        case pcm_dig_wood4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/wood4.pcm", base);
-            return fullpath;
-        case pcm_dig_stone1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/stone1.pcm", base);
-            return fullpath;
-        case pcm_dig_stone2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/stone2.pcm", base);
-            return fullpath;
-        case pcm_dig_stone4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/stone4.pcm", base);
-            return fullpath;
-
-        // step
-        case pcm_step_grass1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/grass1.pcm", base);
-            return fullpath;
-        case pcm_step_grass2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/grass2.pcm", base);
-            return fullpath;
-        case pcm_step_grass3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/grass3.pcm", base);
-            return fullpath;
-        case pcm_step_grass4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/grass4.pcm", base);
-            return fullpath;
-        case pcm_step_cloth1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/cloth1.pcm", base);
-            return fullpath;
-        case pcm_step_cloth2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/cloth2.pcm", base);
-            return fullpath;
-        case pcm_step_cloth3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/cloth3.pcm", base);
-            return fullpath;
-        case pcm_step_cloth4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/cloth4.pcm", base);
-            return fullpath;
-        case pcm_step_gravel1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/gravel1.pcm", base);
-            return fullpath;
-        case pcm_step_gravel2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/gravel2.pcm", base);
-            return fullpath;
-        case pcm_step_gravel3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/gravel3.pcm", base);
-            return fullpath;
-        case pcm_step_gravel4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/gravel4.pcm", base);
-            return fullpath;
-        case pcm_step_sand1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/sand1.pcm", base);
-            return fullpath;
-        case pcm_step_sand2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/sand2.pcm", base);
-            return fullpath;
-        case pcm_step_sand3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/sand3.pcm", base);
-            return fullpath;
-        case pcm_step_sand4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/sand4.pcm", base);
-            return fullpath;
-        case pcm_step_stone1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/stone1.pcm", base);
-            return fullpath;
-        case pcm_step_stone2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/stone2.pcm", base);
-            return fullpath;
-        case pcm_step_stone3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/stone3.pcm", base);
-            return fullpath;
-        case pcm_step_stone4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/stone4.pcm", base);
-            return fullpath;
-        case pcm_step_snow1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/snow1.pcm", base);
-            return fullpath;
-        case pcm_step_snow2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/snow2.pcm", base);
-            return fullpath;
-        case pcm_step_snow3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/snow3.pcm", base);
-            return fullpath;
-        case pcm_step_snow4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/snow4.pcm", base);
-            return fullpath;
-        case pcm_step_wood1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/wood1.pcm", base);
-            return fullpath;
-        case pcm_step_wood2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/wood2.pcm", base);
-            return fullpath;
-        case pcm_step_wood3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/wood3.pcm", base);
-            return fullpath;
-        case pcm_step_wood4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/wood4.pcm", base);
-            return fullpath;
-
-        // fire
-        case pcm_fire:
-            snprintf(fullpath, sizeof(fullpath), "%s/fire/fire.pcm", base);
-            return fullpath;
-
-        // mob
-        case pcm_sheep_say1:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/sheep/say1.pcm", base);
-            return fullpath;
-        case pcm_sheep_say3:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/sheep/say3.pcm", base);
-            return fullpath;
-        case pcm_creeper_death:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/creeper/death.pcm", base);
-            return fullpath;
-
-        // portal
-        case pcm_portal:
-            snprintf(fullpath, sizeof(fullpath), "%s/portal/portal.pcm", base);
-            return fullpath;
-        case pcm_portal_trigger:
-            snprintf(fullpath, sizeof(fullpath), "%s/portal/trigger.pcm", base);
-            return fullpath;
-        case pcm_portal_travel:
-            snprintf(fullpath, sizeof(fullpath), "%s/portal/travel.pcm", base);
-            return fullpath;
-
-        // cave
-        case pcm_cave2:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave2.pcm", base);
-            return fullpath;
-        case pcm_cave3:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave3.pcm", base);
-            return fullpath;
-        case pcm_cave4:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave4.pcm", base);
-            return fullpath;
-        case pcm_cave5:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave5.pcm", base);
-            return fullpath;
-        case pcm_cave6:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave6.pcm", base);
-            return fullpath;
-        case pcm_cave7:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave7.pcm", base);
-            return fullpath;
-        case pcm_cave8:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave8.pcm", base);
-            return fullpath;
-        case pcm_cave9:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave9.pcm", base);
-            return fullpath;
-        case pcm_cave10:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave10.pcm", base);
-            return fullpath;
-        case pcm_cave11:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave11.pcm", base);
-            return fullpath;
-        case pcm_cave12:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave12.pcm", base);
-            return fullpath;
-        case pcm_cave13:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave13.pcm", base);
-            return fullpath;
-
-        // weather
-        case pcm_rain1:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/rain1.pcm", base);
-            return fullpath;
-        case pcm_rain2:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/rain2.pcm", base);
-            return fullpath;
-        case pcm_rain3:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/rain3.pcm", base);
-            return fullpath;
-        case pcm_rain4:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/rain4.pcm", base);
-            return fullpath;
-        case pcm_thunder1:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/thunder1.pcm", base);
-            return fullpath;
-        case pcm_thunder2:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/thunder2.pcm", base);
-            return fullpath;
-        case pcm_thunder3:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/thunder3.pcm", base);
-            return fullpath;
-
-        // liquid
-        case pcm_splash:
-            snprintf(fullpath, sizeof(fullpath), "%s/liquid/splash.pcm", base);
-            return fullpath;
-        case pcm_splash2:
-            snprintf(fullpath, sizeof(fullpath), "%s/liquid/splash2.pcm", base);
-            return fullpath;
-        case pcm_water:
-            snprintf(fullpath, sizeof(fullpath), "%s/liquid/water.pcm", base);
-            return fullpath;
-
-        // random
-        case pcm_explode1:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/explode1.pcm", base);
-            return fullpath;
-        case pcm_explode2:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/explode2.pcm", base);
-            return fullpath;
-        case pcm_explode3:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/explode3.pcm", base);
-            return fullpath;
-        case pcm_explode4:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/explode4.pcm", base);
-            return fullpath;
-        case pcm_bowhit1:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/bowhit1.pcm", base);
-            return fullpath;
-        case pcm_bowhit2:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/bowhit2.pcm", base);
-            return fullpath;
-        case pcm_bowhit3:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/bowhit3.pcm", base);
-            return fullpath;
-        case pcm_bowhit4:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/bowhit4.pcm", base);
-            return fullpath;
-        case pcm_pop:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/pop.pcm", base);
-            return fullpath;
-        case pcm_levelup:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/levelup.pcm", base);
-            return fullpath;
-        case pcm_glass1:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/glass1.pcm", base);
-            return fullpath;
-        case pcm_glass2:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/glass2.pcm", base);
-            return fullpath;
-        case pcm_glass3:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/glass3.pcm", base);
-            return fullpath;
-        case pcm_successful_hit:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/successful_hit.pcm", base);
-            return fullpath;
-        case pcm_classic_hurt:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/classic_hurt.pcm", base);
-            return fullpath;
-        case pcm_wood_click:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/wood_click.pcm", base);
-            return fullpath;
-        case pcm_fizz:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/fizz.pcm", base);
-            return fullpath;
-        case pcm_orb:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/orb.pcm", base);
-            return fullpath;
-
-        default:
-            return NULL;
-    }
+static void snd_backend_init(void) {
+    soundhandler_init();
+    ASND_Init();
+    ASND_Pause(0);
+    SND_Init(INIT_RATE_48000);
+    SND_Pause(0);
 }
 
-static const char* sound_get_mp3_path(enum mp3_sound sound) {
-    static char fullpath[256];
-
-    // Basis-Pfad aus der Config
-    const char* base = config_read_string(&gstate.config_user, "paths.MP3", "assets/sound");
-    if(!base) return NULL;
-
-    switch(sound) {
-        case mp3_bg1:
-            snprintf(fullpath, sizeof(fullpath), "%s/bg/bg1.mp3", base);
-            return fullpath;
-        case mp3_bg2:
-            snprintf(fullpath, sizeof(fullpath), "%s/bg/bg2.mp3", base);
-            return fullpath;
-        case mp3_bg3:
-            snprintf(fullpath, sizeof(fullpath), "%s/bg/bg3.mp3", base);
-            return fullpath;
-        case mp3_bg4:
-            snprintf(fullpath, sizeof(fullpath), "%s/bg/bg4.mp3", base);
-            return fullpath;
-        case mp3_bg5:
-            snprintf(fullpath, sizeof(fullpath), "%s/bg/bg5.mp3", base);
-            return fullpath;
-        case mp3_bg6:
-            snprintf(fullpath, sizeof(fullpath), "%s/bg/bg6.mp3", base);
-            return fullpath;
-        case mp3_bg7:
-            snprintf(fullpath, sizeof(fullpath), "%s/bg/bg7.mp3", base);
-            return fullpath;
-        case mp3_bg8:
-            snprintf(fullpath, sizeof(fullpath), "%s/bg/bg8.mp3", base);
-            return fullpath;
-        default:
-            return NULL;
+/* SoundHandler streams the background music on ASND voice 0. The generic
+ * first-free lookup does not know about that decoder and could reuse voice 0
+ * for an effect, making the music quiet or stopping it. Keep voice 0
+ * reserved even before music starts: music can be started while a short
+ * effect is already playing. */
+static int snd_backend_voice_play(u8 *data, u32 size, float vol_L,
+                                  float vol_R) {
+    int voice = SND_INVALID;
+    for(int candidate = 1; candidate < MAX_SND_VOICES; candidate++) {
+        if(ASND_StatusVoice(candidate) == SND_UNUSED) {
+            voice = candidate;
+            break;
+        }
     }
+    if(voice < 0)
+        return -1;
+
+    SND_SetVoice(voice, VOICE_STEREO_16BIT_LE, 44100, 0, data, size,
+                 snd_vol_clamp(vol_L, 255), snd_vol_clamp(vol_R, 255), NULL);
+    return voice;
 }
+
+static bool snd_backend_voice_active(int voice) {
+    return ASND_StatusVoice(voice) != 0;
+}
+
+static void snd_backend_voice_stop(int voice) {
+    ASND_StopVoice(voice);
+}
+#endif
+
+#ifdef PLATFORM_DS
+/* The .pcm files are stereo; DS channels are mono, so mix both channels
+ * down while loading (halves the memory, too). */
+static wav_t load_file(const char *path) {
+    wav_t w = {0};
+    if(!path) return w;
+
+    FILE *f = fopen(path, "rb");
+    if(!f)
+        return w;
+
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    rewind(f);
+    if(sz < 4) { fclose(f); return w; }
+
+    size_t frames = (size_t)sz / 4;
+    int16_t *stereo = malloc(frames * 4);
+    int16_t *mono = malloc(frames * 2);
+    if(!stereo || !mono) {
+        free(stereo);
+        free(mono);
+        fclose(f);
+        return w;
+    }
+    frames = fread(stereo, 4, frames, f);
+    fclose(f);
+
+    for(size_t k = 0; k < frames; k++)
+        mono[k] = (int16_t)(((int32_t)stereo[k * 2] + stereo[k * 2 + 1]) / 2);
+    free(stereo);
+
+    w.data = (u8 *)mono;
+    w.size = frames * 2;
+    /* the ARM7 reads the samples from main RAM */
+    DC_FlushRange(w.data, w.size);
+    return w;
+}
+
+static void snd_backend_init(void) {
+    soundEnable();
+    /* keep soundGetActiveChannels() cheap: no synchronous ARM7 round trip */
+    soundSetAutoUpdate(true);
+}
+
+static int snd_backend_voice_play(u8 *data, u32 size, float vol_L,
+                                  float vol_R) {
+    float vol = fmaxf(vol_L, vol_R);
+    int pan = 64;
+    if(vol > 0.001f)
+        pan = 64 + (int)((vol_R - vol_L) / vol * 63.0f);
+    if(pan < 0)   pan = 0;
+    if(pan > 127) pan = 127;
+
+    int ch = soundPlaySample(data, SoundFormat_16Bit, size, 44100,
+                             snd_vol_clamp(vol, 127), pan, false, 0);
+    return ch >= 0 ? ch : -1;
+}
+
+static bool snd_backend_voice_active(int voice) {
+    return (soundGetActiveChannels() & (1u << voice)) != 0;
+}
+
+static void snd_backend_voice_stop(int voice) {
+    soundKill(voice);
+}
+#endif
 
 // ── Loader-Thread ─────────────────────────────────────────────────────────────
 static void* snd_loader_worker(void *arg) {
@@ -673,14 +598,11 @@ void sound_init() {
     tchannel_init(&snd_res_chan, 32);
     thread_create(&snd_loader_thread, snd_loader_worker, NULL, 64);
 
-    soundhandler_init();
-    ASND_Init();
-    ASND_Pause(0);
-    SND_Init(INIT_RATE_48000);
-    SND_Pause(0);
+    snd_backend_init();
 }
 
-/* ── Hintergrundmusik via SoundHandler (MP3-Streaming) ──────────────────── */
+/* ── Hintergrundmusik via SoundHandler (MP3-Streaming, nur Wii) ─────────── */
+#ifdef PLATFORM_WII
 #define BG_MUSIC
 #define BG_VOICE 0   /* ASND-Voice-Slot für BG-Musik */
 
@@ -688,23 +610,26 @@ static bool bg_pending = false;  /* Decoder geladen, warte auf ersten Puffer */
 static int  bg_vol     = 200;    /* Lautstärke 0-255 */
 
 static bool st_sound_play_bg(enum mp3_sound sound) {
-    const char *path = sound_get_mp3_path(sound);
+    const char *path = sound_get_bg_mp3_path(sound);
     if (!path) return false;
     soundhandler_stop(BG_VOICE);
     soundhandler_add_file(BG_VOICE, path);
     bg_pending = true;
     return true;
 }
+#endif
 
 void sound_stop_bg() {
+#ifdef BG_MUSIC
     soundhandler_stop(BG_VOICE);
-    music_run  = false;
     bg_pending = false;
+#endif
+    music_run  = false;
 }
 
 void sound_stop_effects(void) {
     for(int i = 0; i < voices_n; i++) {
-        ASND_StopVoice(voices[i].voice);
+        snd_backend_voice_stop(voices[i].voice);
         if(voices[i].sound_id >= 0 && voices[i].sound_id < PCM_COUNT)
             snd_cache[voices[i].sound_id].ref_count--;
         else if(voices[i].anon_data)
@@ -730,13 +655,16 @@ void sound_set_volume_bg(float volume) {
     global_volume = volume;
     bg_vol = (int)(volume * 255.0f);
 }
+#else
+void sound_set_volume_bg(float volume) {
+    if (volume < 0.0f) volume = 0.0f;
+    if (volume > 1.0f) volume = 1.0f;
+    global_volume = volume;
+}
 #endif
 
 
-static void sound_calc_spatial_wii(float sx, float sy, float sz, struct camera *cam,
-                                    float *out_L, float *out_R);
-static int  wii_vol_clamp(float v);
-static void do_play_wii(int sound_id, u8 *data, u32 size,
+static void do_play(int sound_id, u8 *data, u32 size,
                         bool has_pos, float wx, float wy, float wz,
                         float vol_scale, bool anon);
 
@@ -759,14 +687,14 @@ void sound_update() {
                 cache_used += res->size;
 
                 if (pending[id].valid && voices_n < MAX_VOICES)
-                    do_play_wii(id, res->data, res->size,
+                    do_play(id, res->data, res->size,
                                 pending[id].has_pos,
                                 pending[id].wx, pending[id].wy, pending[id].wz,
                                 pending[id].vol_scale, false);
             } else {
                 // Kein Platz im Cache → Sound einmalig ohne Caching abspielen
                 if (pending[id].valid && voices_n < MAX_VOICES)
-                    do_play_wii(id, res->data, res->size,
+                    do_play(id, res->data, res->size,
                                 pending[id].has_pos,
                                 pending[id].wx, pending[id].wy, pending[id].wz,
                                 pending[id].vol_scale, true);
@@ -780,7 +708,9 @@ void sound_update() {
 
     // Fertig abgespielte Stimmen bereinigen und ref_count dekrementieren
     for (int i = 0; i < voices_n; ) {
-        if (!ASND_StatusVoice(voices[i].voice)) {
+        /* a voice that was just started may not report as active yet */
+        if (frame_tick - voices[i].start_tick > 2
+            && !snd_backend_voice_active(voices[i].voice)) {
             int sid = voices[i].sound_id;
             if (sid >= 0 && sid < PCM_COUNT)
                 snd_cache[sid].ref_count--;
@@ -792,6 +722,7 @@ void sound_update() {
         }
     }
 
+#ifdef BG_MUSIC
     if (music_run) {
         if (bg_pending) {
             /* Noch nicht fertig dekodiert — jeden Frame prüfen */
@@ -805,6 +736,7 @@ void sound_update() {
             st_sound_play_bg(bg_playlist[bg_playlist_num]);
         }
     }
+#endif
 }
 
 
@@ -820,107 +752,29 @@ bool sound_play_bg(enum mp3_sound sound[16]) {
 #endif
 }
 
-static void sound_calc_spatial_wii(float sx, float sy, float sz, struct camera *cam,
-                                    float *out_L, float *out_R) {
-    float dx = sx - cam->x;
-    float dy = sy - cam->y;
-    float dz = sz - cam->z;
-    float dist = sqrtf(dx*dx + dy*dy + dz*dz);
-
-    bool runtime_split = false;
-#ifdef SPLITSCREEN
-    runtime_split = splitscreen_enabled() && splitscreen_player_count() > 1;
-#endif
-    float vol;
-    if(runtime_split)
-        vol = 1.0f - dist / 16.0f;
-    else
-    /* In single-player, next to a block is full volume and 16 blocks away is
-     * silent. Keep the existing split-screen attenuation unchanged. */
-        vol = 1.0f - fmaxf(0.0f, dist - 1.0f) / 15.0f;
-    if(vol < 0.0f) vol = 0.0f;
-
-    float pan = 0.0f;
-    float hd = sqrtf(dx*dx + dz*dz);
-    if(hd > 0.001f) {
-        float rx = cosf(cam->rx);
-        float rz = -sinf(cam->rx);
-        pan = (dx * rx + dz * rz) / hd;
-        if(pan >  1.0f) pan =  1.0f;
-        if(pan < -1.0f) pan = -1.0f;
-    }
-
-    float fL = 1.0f - pan; if(fL > 1.0f) fL = 1.0f; if(fL < 0.0f) fL = 0.0f;
-    float fR = 1.0f + pan; if(fR > 1.0f) fR = 1.0f; if(fR < 0.0f) fR = 0.0f;
-    *out_L = vol * fL;
-    *out_R = vol * fR;
-}
-
-static int wii_vol_clamp(float v) {
-    int i = (int)(v * 255.0f);
-    if(i < 0)   i = 0;
-    if(i > 255) i = 255;
-    return i;
-}
-
 // Interne Hilfsfunktion: Stimme starten (Puffer muss bereits im Speicher sein)
-static void do_play_wii(int sound_id, u8 *data, u32 size,
-                        bool has_pos, float wx, float wy, float wz,
-                        float vol_scale, bool anon) {
+static void do_play(int sound_id, u8 *data, u32 size,
+                    bool has_pos, float wx, float wy, float wz,
+                    float vol_scale, bool anon) {
     if (voices_n >= MAX_VOICES) return;
 
-    float vol_L = 1.0f, vol_R = 1.0f;
+    float vol_L, vol_R;
+    float mv = gstate.settings.max_volume * (has_pos ? vol_scale : 1.0f);
+    if (mv > 1.0f) mv = 1.0f;
     if (has_pos) {
-        vol_L = 0.0f; vol_R = 0.0f;
-        //int actual = 0;
-#ifdef SPLITSCREEN
-        if(splitscreen_enabled() && splitscreen_player_count() > 1) {
-            int cnt = splitscreen_player_count();
-            for (int i = 0; i < cnt; i++) {
-                if (!gstate.local_players[i]) continue;
-                struct camera *cam = (i == gstate.active_player)
-                    ? &gstate.camera : &gstate.cameras[i];
-                float pL, pR;
-                sound_calc_spatial_wii(wx, wy, wz, cam, &pL, &pR);
-                if (pL > vol_L) vol_L = pL;
-                if (pR > vol_R) vol_R = pR;
-                //actual++;
-            }
-        } else {
-            sound_calc_spatial_wii(wx, wy, wz, &gstate.camera, &vol_L, &vol_R);
-        }
-#else
-        sound_calc_spatial_wii(wx, wy, wz, &gstate.camera, &vol_L, &vol_R);
-#endif
-        float mv = gstate.settings.max_volume * vol_scale;
-        if (mv > 1.0f) mv = 1.0f;
+        sound_spatial_lr(wx, wy, wz, &vol_L, &vol_R);
         vol_L *= mv; vol_R *= mv;
     } else {
-        float mv = gstate.settings.max_volume;
-        if (mv > 1.0f) mv = 1.0f;
         vol_L = mv; vol_R = mv;
     }
 
-    /* SoundHandler streams the background music on ASND voice 0.  The
-     * generic first-free lookup does not know about that decoder and could
-     * therefore reuse voice 0 for an effect, making the music quiet or
-     * stopping it on Wii.  Reserve that voice while music is active. */
-    int voice = SND_INVALID;
-    /* Keep voice 0 reserved even before music starts: music can be started
-     * while a short effect is already playing. */
-    int first_voice = 1;
-    for(int candidate = first_voice; candidate < MAX_SND_VOICES;
-        candidate++) {
-        if(ASND_StatusVoice(candidate) == SND_UNUSED) {
-            voice = candidate;
-            break;
-        }
-    }
+    int voice = snd_backend_voice_play(data, size, vol_L, vol_R);
     if(voice < 0)
         return;
-    voices[voices_n].voice     = voice;
-    voices[voices_n].sound_id  = anon ? -1 : sound_id;
-    voices[voices_n].anon_data = anon ? data : NULL;
+    voices[voices_n].voice      = voice;
+    voices[voices_n].sound_id   = anon ? -1 : sound_id;
+    voices[voices_n].anon_data  = anon ? data : NULL;
+    voices[voices_n].start_tick = frame_tick;
     voices_n++;
 
     if (!anon && sound_id >= 0 && sound_id < PCM_COUNT) {
@@ -929,10 +783,7 @@ static void do_play_wii(int sound_id, u8 *data, u32 size,
     }
 
     SDBG("[SND] play id=%d anon=%d L=%d R=%d", sound_id, (int)anon,
-         wii_vol_clamp(vol_L), wii_vol_clamp(vol_R));
-    SND_SetVoice(voice, VOICE_STEREO_16BIT_LE, 44100, 0,
-                 data, size,
-                 wii_vol_clamp(vol_L), wii_vol_clamp(vol_R), NULL);
+         snd_vol_clamp(vol_L, 255), snd_vol_clamp(vol_R, 255));
 }
 
 bool sound_play(enum pcm_sound sound) {
@@ -940,7 +791,7 @@ bool sound_play(enum pcm_sound sound) {
     if (id < 0 || id >= PCM_COUNT || voices_n >= MAX_VOICES) return false;
 
     if (snd_cache[id].data) {
-        do_play_wii(id, snd_cache[id].data, snd_cache[id].size,
+        do_play(id, snd_cache[id].data, snd_cache[id].size,
                     false, 0, 0, 0, 1.0f, false);
         return true;
     }
@@ -975,7 +826,7 @@ bool sound_play_at_vol(enum pcm_sound sound, float wx, float wy, float wz,
     if (id < 0 || id >= PCM_COUNT || voices_n >= MAX_VOICES) return false;
 
     if (snd_cache[id].data) {
-        do_play_wii(id, snd_cache[id].data, snd_cache[id].size,
+        do_play(id, snd_cache[id].data, snd_cache[id].size,
                     true, wx, wy, wz, vol_scale, false);
         return true;
     }
@@ -1021,8 +872,12 @@ bool sound_play_at(enum pcm_sound sound, float wx, float wy, float wz) {
 }
 
 
-#endif
 
+#endif /* PLATFORM_WII || PLATFORM_DS */
+
+/* ======================================================================
+ * PC: PortAudio mixer
+ * ====================================================================== */
 #ifdef PLATFORM_PC
 #include <stdio.h>
 #include <stdlib.h>
@@ -1169,435 +1024,6 @@ static wav_t load_wav_file(const char *path) {
 //----------------------
 // Sound Pfade
 //----------------------
-static const char* sound_get_pcm_path(enum pcm_sound sound) {
-    static char fullpath[256];
-
-    // Basis-Pfad aus der Config
-    const char* base = config_read_string(&gstate.config_user, "paths.sounds", "assets/sound/sound");
-    if(!base) return NULL;
-
-    switch(sound) {
-        case pcm_click:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/click.wav", base);
-            return fullpath;
-
-        case pcm_chest_close:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/chestclosed.wav", base);
-            return fullpath;
-
-        case pcm_chest_open:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/chestopen.wav", base);
-            return fullpath;
-
-        case pcm_door_close:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/door_close.wav", base);
-            return fullpath;
-
-        case pcm_door_open:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/door_open.wav", base);
-            return fullpath;
-
-        case pcm_drink:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/drink.wav", base);
-            return fullpath;
-
-        case pcm_eat1:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/eat1.wav", base);
-            return fullpath;
-
-        case pcm_eat2:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/eat2.wav", base);
-            return fullpath;
-
-        case pcm_eat3:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/eat3.wav", base);
-            return fullpath;
-
-        case pcm_fuse:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/fuse.wav", base);
-            return fullpath;
-
-        case pcm_enderman_portal:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/endermen/portal.wav", base);
-            return fullpath;
-
-        case pcm_sheep_say2:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/sheep/say2.wav", base);
-            return fullpath;
-
-        case pcm_villager_idle2:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/villager/idle2.wav", base);
-            return fullpath;
-
-        case pcm_zombie_say3:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/zombie/say3.wav", base);
-            return fullpath;
-
-        case pcm_dig_sand1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/sand1.wav", base);
-            return fullpath;
-
-        case pcm_dig_stone3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/stone3.wav", base);
-            return fullpath;
-
-        case pcm_dig_wood2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/wood2.wav", base);
-            return fullpath;
-
-        case pcm_mob_hit2:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/hit2.wav", base);
-            return fullpath;
-
-        case pcm_cave1:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave1.wav", base);
-            return fullpath;
-
-        // tile
-        case pcm_piston_out:
-            snprintf(fullpath, sizeof(fullpath), "%s/tile/piston/out.wav", base);
-            return fullpath;
-        case pcm_piston_in:
-            snprintf(fullpath, sizeof(fullpath), "%s/tile/piston/in.wav", base);
-            return fullpath;
-
-        // note
-        case pcm_note_harp:
-            snprintf(fullpath, sizeof(fullpath), "%s/note/harp.wav", base);
-            return fullpath;
-        case pcm_note_pling:
-            snprintf(fullpath, sizeof(fullpath), "%s/note/pling.wav", base);
-            return fullpath;
-        case pcm_note_bass:
-            snprintf(fullpath, sizeof(fullpath), "%s/note/bass.wav", base);
-            return fullpath;
-
-        // damage
-        case pcm_mob_hit1:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/hit1.wav", base);
-            return fullpath;
-        case pcm_mob_hit3:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/hit3.wav", base);
-            return fullpath;
-        case pcm_fall_big:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/fallbig.wav", base);
-            return fullpath;
-        case pcm_fall_small:
-            snprintf(fullpath, sizeof(fullpath), "%s/damage/fallsmall.wav", base);
-            return fullpath;
-
-        // dig
-        case pcm_dig_grass1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/grass1.wav", base);
-            return fullpath;
-        case pcm_dig_grass2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/grass2.wav", base);
-            return fullpath;
-        case pcm_dig_grass3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/grass3.wav", base);
-            return fullpath;
-        case pcm_dig_grass4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/grass4.wav", base);
-            return fullpath;
-        case pcm_dig_cloth1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/cloth1.wav", base);
-            return fullpath;
-        case pcm_dig_cloth2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/cloth2.wav", base);
-            return fullpath;
-        case pcm_dig_cloth3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/cloth3.wav", base);
-            return fullpath;
-        case pcm_dig_cloth4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/cloth4.wav", base);
-            return fullpath;
-        case pcm_dig_gravel1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/gravel1.wav", base);
-            return fullpath;
-        case pcm_dig_gravel2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/gravel2.wav", base);
-            return fullpath;
-        case pcm_dig_gravel3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/gravel3.wav", base);
-            return fullpath;
-        case pcm_dig_gravel4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/gravel4.wav", base);
-            return fullpath;
-        case pcm_dig_wood1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/wood1.wav", base);
-            return fullpath;
-        case pcm_dig_wood3:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/wood3.wav", base);
-            return fullpath;
-        case pcm_dig_wood4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/wood4.wav", base);
-            return fullpath;
-        case pcm_dig_stone1:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/stone1.wav", base);
-            return fullpath;
-        case pcm_dig_stone2:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/stone2.wav", base);
-            return fullpath;
-        case pcm_dig_stone4:
-            snprintf(fullpath, sizeof(fullpath), "%s/dig/stone4.wav", base);
-            return fullpath;
-
-        // step
-        case pcm_step_grass1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/grass1.wav", base);
-            return fullpath;
-        case pcm_step_grass2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/grass2.wav", base);
-            return fullpath;
-        case pcm_step_grass3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/grass3.wav", base);
-            return fullpath;
-        case pcm_step_grass4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/grass4.wav", base);
-            return fullpath;
-        case pcm_step_cloth1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/cloth1.wav", base);
-            return fullpath;
-        case pcm_step_cloth2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/cloth2.wav", base);
-            return fullpath;
-        case pcm_step_cloth3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/cloth3.wav", base);
-            return fullpath;
-        case pcm_step_cloth4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/cloth4.wav", base);
-            return fullpath;
-        case pcm_step_gravel1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/gravel1.wav", base);
-            return fullpath;
-        case pcm_step_gravel2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/gravel2.wav", base);
-            return fullpath;
-        case pcm_step_gravel3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/gravel3.wav", base);
-            return fullpath;
-        case pcm_step_gravel4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/gravel4.wav", base);
-            return fullpath;
-        case pcm_step_sand1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/sand1.wav", base);
-            return fullpath;
-        case pcm_step_sand2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/sand2.wav", base);
-            return fullpath;
-        case pcm_step_sand3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/sand3.wav", base);
-            return fullpath;
-        case pcm_step_sand4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/sand4.wav", base);
-            return fullpath;
-        case pcm_step_stone1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/stone1.wav", base);
-            return fullpath;
-        case pcm_step_stone2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/stone2.wav", base);
-            return fullpath;
-        case pcm_step_stone3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/stone3.wav", base);
-            return fullpath;
-        case pcm_step_stone4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/stone4.wav", base);
-            return fullpath;
-        case pcm_step_snow1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/snow1.wav", base);
-            return fullpath;
-        case pcm_step_snow2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/snow2.wav", base);
-            return fullpath;
-        case pcm_step_snow3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/snow3.wav", base);
-            return fullpath;
-        case pcm_step_snow4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/snow4.wav", base);
-            return fullpath;
-        case pcm_step_wood1:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/wood1.wav", base);
-            return fullpath;
-        case pcm_step_wood2:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/wood2.wav", base);
-            return fullpath;
-        case pcm_step_wood3:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/wood3.wav", base);
-            return fullpath;
-        case pcm_step_wood4:
-            snprintf(fullpath, sizeof(fullpath), "%s/step/wood4.wav", base);
-            return fullpath;
-
-        // fire
-        case pcm_fire:
-            snprintf(fullpath, sizeof(fullpath), "%s/fire/fire.wav", base);
-            return fullpath;
-
-        // mob
-        case pcm_sheep_say1:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/sheep/say1.wav", base);
-            return fullpath;
-        case pcm_sheep_say3:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/sheep/say3.wav", base);
-            return fullpath;
-        case pcm_creeper_death:
-            snprintf(fullpath, sizeof(fullpath), "%s/mob/creeper/death.wav", base);
-            return fullpath;
-
-        // portal
-        case pcm_portal:
-            snprintf(fullpath, sizeof(fullpath), "%s/portal/portal.wav", base);
-            return fullpath;
-        case pcm_portal_trigger:
-            snprintf(fullpath, sizeof(fullpath), "%s/portal/trigger.wav", base);
-            return fullpath;
-        case pcm_portal_travel:
-            snprintf(fullpath, sizeof(fullpath), "%s/portal/travel.wav", base);
-            return fullpath;
-
-        // cave
-        case pcm_cave2:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave2.wav", base);
-            return fullpath;
-        case pcm_cave3:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave3.wav", base);
-            return fullpath;
-        case pcm_cave4:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave4.wav", base);
-            return fullpath;
-        case pcm_cave5:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave5.wav", base);
-            return fullpath;
-        case pcm_cave6:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave6.wav", base);
-            return fullpath;
-        case pcm_cave7:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave7.wav", base);
-            return fullpath;
-        case pcm_cave8:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave8.wav", base);
-            return fullpath;
-        case pcm_cave9:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave9.wav", base);
-            return fullpath;
-        case pcm_cave10:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave10.wav", base);
-            return fullpath;
-        case pcm_cave11:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave11.wav", base);
-            return fullpath;
-        case pcm_cave12:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave12.wav", base);
-            return fullpath;
-        case pcm_cave13:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/cave/cave13.wav", base);
-            return fullpath;
-
-        // weather
-        case pcm_rain1:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/rain1.wav", base);
-            return fullpath;
-        case pcm_rain2:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/rain2.wav", base);
-            return fullpath;
-        case pcm_rain3:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/rain3.wav", base);
-            return fullpath;
-        case pcm_rain4:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/rain4.wav", base);
-            return fullpath;
-        case pcm_thunder1:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/thunder1.wav", base);
-            return fullpath;
-        case pcm_thunder2:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/thunder2.wav", base);
-            return fullpath;
-        case pcm_thunder3:
-            snprintf(fullpath, sizeof(fullpath), "%s/ambient/weather/thunder3.wav", base);
-            return fullpath;
-
-        // liquid
-        case pcm_splash:
-            snprintf(fullpath, sizeof(fullpath), "%s/liquid/splash.wav", base);
-            return fullpath;
-        case pcm_splash2:
-            snprintf(fullpath, sizeof(fullpath), "%s/liquid/splash2.wav", base);
-            return fullpath;
-        case pcm_water:
-            snprintf(fullpath, sizeof(fullpath), "%s/liquid/water.wav", base);
-            return fullpath;
-
-        // random
-        case pcm_explode1:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/explode1.wav", base);
-            return fullpath;
-        case pcm_explode2:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/explode2.wav", base);
-            return fullpath;
-        case pcm_explode3:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/explode3.wav", base);
-            return fullpath;
-        case pcm_explode4:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/explode4.wav", base);
-            return fullpath;
-        case pcm_bowhit1:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/bowhit1.wav", base);
-            return fullpath;
-        case pcm_bowhit2:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/bowhit2.wav", base);
-            return fullpath;
-        case pcm_bowhit3:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/bowhit3.wav", base);
-            return fullpath;
-        case pcm_bowhit4:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/bowhit4.wav", base);
-            return fullpath;
-        case pcm_pop:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/pop.wav", base);
-            return fullpath;
-        case pcm_levelup:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/levelup.wav", base);
-            return fullpath;
-        case pcm_glass1:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/glass1.wav", base);
-            return fullpath;
-        case pcm_glass2:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/glass2.wav", base);
-            return fullpath;
-        case pcm_glass3:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/glass3.wav", base);
-            return fullpath;
-        case pcm_successful_hit:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/successful_hit.wav", base);
-            return fullpath;
-        case pcm_classic_hurt:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/classic_hurt.wav", base);
-            return fullpath;
-        case pcm_wood_click:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/wood_click.wav", base);
-            return fullpath;
-        case pcm_fizz:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/fizz.wav", base);
-            return fullpath;
-        case pcm_orb:
-            snprintf(fullpath, sizeof(fullpath), "%s/random/orb.wav", base);
-            return fullpath;
-
-        default:
-            return NULL;
-    }
-}
-
-
-static const char* sound_get_bg_mp3_path(enum mp3_sound sound) {
-    static char fullpath[256];
-    const char* base = config_read_string(&gstate.config_user, "paths.MP3", "assets/sound");
-    if (!base) return NULL;
-    int n = (int)sound + 1; // mp3_bg1 → bg1.mp3, ...
-    snprintf(fullpath, sizeof(fullpath), "%s/bg/bg%d.mp3", base, n);
-    return fullpath;
-}
-
 static wav_t load_mp3_file(const char *path) {
     wav_t w = {0};
 #ifdef CAVEX_NO_MPG123
@@ -1885,45 +1311,6 @@ void sound_set_volume(float volume) {
 //----------------------
 // PCM Playback
 //----------------------
-#define SOUND_MAX_DIST 16.0f
-
-static void sound_calc_spatial(float sx, float sy, float sz, struct camera *cam,
-                                float *out_L, float *out_R) {
-    float dx = sx - cam->x;
-    float dy = sy - cam->y;
-    float dz = sz - cam->z;
-    float dist = sqrtf(dx*dx + dy*dy + dz*dz);
-
-    bool runtime_split = false;
-#ifdef SPLITSCREEN
-    runtime_split = splitscreen_enabled() && splitscreen_player_count() > 1;
-#endif
-    float vol;
-    if(runtime_split)
-        vol = 1.0f - dist / SOUND_MAX_DIST;
-    else
-    /* Keep a block-sized source at full volume when the player stands beside
-     * it, and fade linearly to silence at SOUND_MAX_DIST. */
-        vol = 1.0f - fmaxf(0.0f, dist - 1.0f)
-            / (SOUND_MAX_DIST - 1.0f);
-    if(vol < 0.0f) vol = 0.0f;
-
-    float pan = 0.0f;
-    float hd = sqrtf(dx*dx + dz*dz);
-    if(hd > 0.001f) {
-        float rx = cosf(cam->rx);
-        float rz = -sinf(cam->rx);
-        pan = (dx * rx + dz * rz) / hd;
-        if(pan >  1.0f) pan =  1.0f;
-        if(pan < -1.0f) pan = -1.0f;
-    }
-
-    float fL = 1.0f - pan; if(fL > 1.0f) fL = 1.0f; if(fL < 0.0f) fL = 0.0f;
-    float fR = 1.0f + pan; if(fR > 1.0f) fR = 1.0f; if(fR < 0.0f) fR = 0.0f;
-    *out_L = vol * fL;
-    *out_R = vol * fR;
-}
-
 bool sound_play(enum pcm_sound sound) {
     const char *path = sound_get_pcm_path(sound);
     if (!path) return false;
@@ -1958,28 +1345,8 @@ bool sound_play_at_pitch(enum pcm_sound sound, float wx, float wy, float wz,
     wav_t w = load_wav_file(path);
     if(!w.data) return false;
 
-    float vol_L = 0.0f, vol_R = 0.0f;
-#ifdef SPLITSCREEN
-    if(splitscreen_enabled() && splitscreen_player_count() > 1) {
-        int cnt = splitscreen_player_count();
-        int actual = 0;
-        for(int i = 0; i < cnt; i++) {
-            if(!gstate.local_players[i]) continue;
-            struct camera *cam = (i == gstate.active_player)
-                ? &gstate.camera : &gstate.cameras[i];
-            float pL, pR;
-            sound_calc_spatial(wx, wy, wz, cam, &pL, &pR);
-            if (pL > vol_L) vol_L = pL;
-            if (pR > vol_R) vol_R = pR;
-            actual++;
-        }
-        if(actual == 0) { vol_L = 1.0f; vol_R = 1.0f; }
-    } else {
-        sound_calc_spatial(wx, wy, wz, &gstate.camera, &vol_L, &vol_R);
-    }
-#else
-    sound_calc_spatial(wx, wy, wz, &gstate.camera, &vol_L, &vol_R);
-#endif
+    float vol_L, vol_R;
+    sound_spatial_lr(wx, wy, wz, &vol_L, &vol_R);
     float mv = gstate.settings.max_volume * vol_scale;
     w.vol_left  = vol_L * mv;
     w.vol_right = vol_R * mv;

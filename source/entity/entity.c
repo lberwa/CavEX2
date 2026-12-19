@@ -145,9 +145,21 @@ void entity_default_init(struct entity* e, bool server, void* world) {
 	glm_vec3_zero(e->pos);
 	glm_vec3_zero(e->pos_old);
 	glm_vec3_zero(e->network_pos);
+	e->net_follow = 0;
 	glm_vec3_zero(e->vel);
 	glm_vec2_zero(e->orient);
 	glm_vec2_zero(e->orient_old);
+}
+
+bool entity_follow_network(struct entity* e) {
+	if(e->on_server || e->net_follow == 0)
+		return false;
+	e->net_follow--;
+	glm_vec3_copy(e->pos, e->pos_old);
+	glm_vec2_copy(e->orient, e->orient_old);
+	glm_vec3_lerp(e->pos, e->network_pos, 0.4F, e->pos);
+	glm_vec3_zero(e->vel);
+	return true;
 }
 
 void entity_default_teleport(struct entity* e, vec3 pos) {
@@ -721,7 +733,6 @@ void entity_get_delta(struct entity* e, vec3 out_delta) {
 float entity_get_horizontal_speed(vec3 delta) {
     return sqrtf(delta[0]*delta[0] + delta[2]*delta[2]);
 }
-
 
 void entity_blend_body_to_head(float* body_yaw, float head_yaw, float factor) {
     float diff = head_yaw - *body_yaw;

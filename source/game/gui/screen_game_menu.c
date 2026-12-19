@@ -25,6 +25,10 @@
 #include "../../stack.h"
 #include "../../util.h"
 #include "../game_state.h"
+#include "../../network/identity.h"
+#include "../../network/net_client.h"
+#include "../../network/net_world.h"
+#include "../../network/net_host.h"
 #include "screen.h"
 #include "../../sound/sound.h"
 
@@ -58,6 +62,14 @@ static void game_menu_select(int option) {
 			break;
 		case 3:
 			gstate.paused = false;
+			if(net_client_active()) {
+				/* remote world: just leave, the host keeps running it */
+				net_world_leave();
+				gstate.world_loaded = false;
+				screen_set(&screen_network_worlds);
+				break;
+			}
+			net_world_leave(); /* stop hosting before the world goes away */
 			screen_set(&screen_select_world);
 			svin_rpc_send(&(struct server_rpc) {.type = SRPC_UNLOAD_WORLD});
 			break;
@@ -87,6 +99,35 @@ static void screen_gmenu_update(struct screen* s, float dt) {
 		screen_set_player(player, &screen_ingame);
 }
 
+
+/* multiplayer: who is in this world (own split-screen players + the other
+ * players this client knows) */
+static void render_player_list(int width) {
+	int size = 16;
+	int y = 8;
+	char line[40];
+	int count = 0;
+
+	char names[64][20];
+	for(int i = 0; i < splitscreen_player_count() && count < 64; i++)
+		identity_local_name(i, names[count++], sizeof(names[0]));
+	dict_entity_it_t it;
+	for(dict_entity_it(it, gstate.entities);
+		!dict_entity_end_p(it) && count < 64; dict_entity_next(it)) {
+		struct entity* e = dict_entity_ref(it)->value;
+		if(e->type == ENTITY_REMOTE_PLAYER)
+			snprintf(names[count++], sizeof(names[0]), "%.16s",
+					 e->data.remote_player.name);
+	}
+
+	snprintf(line, sizeof(line), "Players (%d):", count);
+	gutil_text(width - gutil_font_width(line, size) - 8, y, line, size, true);
+	for(int i = 0; i < count; i++) {
+		y += size + 2;
+		gutil_text(width - gutil_font_width(names[i], size) - 8, y, names[i],
+				   size, true);
+	}
+}
 
 static void screen_gmenu_render2D(struct screen* s, int width, int height) { 
 
@@ -131,6 +172,10 @@ static void screen_gmenu_render2D(struct screen* s, int width, int height) {
 	}
 
 	gutil_fit_end(width, height);
+
+	/* only where it does not cover the buttons (not in a narrow quadrant) */
+	if((net_client_active() || net_host_running()) && width >= 560)
+		render_player_list(width);
 
 	int icon_offset = 32;
 	icon_offset += gutil_control_icon(icon_offset, IB_GUI_UP, "Change selection");

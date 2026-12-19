@@ -53,6 +53,40 @@ int gfx_window_height(void);
 void gfx_update_light(float daytime, const float* light_lookup);
 float gfx_lookup_light(uint8_t light);
 void gfx_finish(bool vsync);
+
+/* Whether this frame's render pass can be skipped. On the DS(i) the 3D
+ * hardware keeps showing the last submitted frame, so while nothing changes
+ * only every few frames are rendered and the CPU time goes to the game
+ * simulation instead. scene_changed: the camera moved this frame. Always
+ * false on other platforms. */
+#ifdef PLATFORM_DS
+bool gfx_ds_world_fits(size_t vertex_count);
+bool gfx_ds_skip_frame(bool scene_changed);
+/* Both screens (ds/screens.c): the frame about to be built is a GUI frame
+ * (bottom screen) or a world frame (top screen). */
+void gfx_ds_screens_init(void);
+void gfx_ds_screens_frame(bool gui);
+bool gfx_ds_screens_gui_shown(void);
+/* GUI hash pass: draw calls between begin and end feed a hash of what they
+ * would draw; draw == false: nothing reaches the GPU. */
+void gfx_ds_gui_hash_begin(bool draw);
+uint32_t gfx_ds_gui_hash_end(void);
+/* Draw calls while paused are drawn but not hashed: parts that change all
+ * the time (the debug overlay) do not cause bottom screen frames. */
+void gfx_ds_gui_hash_pause(bool pause);
+/* screen sync diagnostics since the last call (debug overlay): swap waits
+ * that timed out (total), most polygons already counted at the start of a
+ * world frame, most world draws skipped by the budget in one frame */
+void gfx_ds_sync_stats(unsigned* timeouts, unsigned* start_polys,
+					   unsigned* skipped);
+/* for the frame with the most skips: polygons, vertices, vertices asked for
+ * and GUI reserve at its first skip, polygons when its chunks started */
+void gfx_ds_sync_detail(unsigned* detail5);
+void gfx_ds_chunks_begin(void);
+#define GFX_SKIP_FRAME(scene_changed) gfx_ds_skip_frame(scene_changed)
+#else
+#define GFX_SKIP_FRAME(scene_changed) ((void)(scene_changed), false)
+#endif
 void gfx_flip_buffers(float* gpu_wait, float* vsync_wait);
 void gfx_bind_texture(struct tex_gfx* tex);
 void gfx_bind_texture_virtual(struct tex_gfx* tex);

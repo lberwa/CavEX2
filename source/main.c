@@ -18,6 +18,8 @@
 */
 
 #include <assert.h>
+#include "platform/big_bss.h"
+#include "platform/debug_log.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,11 +48,19 @@
 #endif
 
 #ifdef PLATFORM_WII
-	#include "fat.h"
+	#include <fat.h>
 	#include <gccore.h>
 	#include <ogc/usb.h>
 	#include <network.h>
 	#include <unistd.h>
+#endif
+
+#ifdef PLATFORM_DS
+  #include "platform/net_ds.h"
+  #include <fat.h>
+  #include <dvm.h>
+  #include <unistd.h>
+  #include <nds.h>
 #endif
 
 #include "item/recipe.h"
@@ -67,6 +77,11 @@
 #include "network/client_interface.h"
 #include "network/server_interface.h"
 #include "network/server_local.h"
+#include "network/net_client.h"
+#include "network/lobby_client.h"
+#include "network/net_tls.h"
+#include "network/players.h"
+#include "dedicated.h"
 #include "particle.h"
 #include "platform/gfx.h"
 #include "platform/input.h"
@@ -248,10 +263,17 @@ static void panorama_capture_save_face(void) {
 #ifdef PLATFORM_WII
 static void *xfb2 = NULL;
 
+/* libogc: registers the "soc:" device behind the POSIX socket functions
+ * (socket/recv/poll/close, used by the multiplayer code). Only if_config()
+ * calls it internally, net_init() does not -- and it has no public header. */
+int socInit(void);
+
 static void *net_thread(void *arg) {
     int ret = net_init();
-    if (ret >= 0)
-        *((int*)arg) = 1;   // set net_ready 
+    if (ret >= 0) {
+        socInit();
+        *((int*)arg) = 1;   // set net_ready
+    }
     return NULL;
 }
 
@@ -432,12 +454,184 @@ static void hitch_end(float* prof_tick_ms, ptime_t time_before) {
 
 
 
+#ifdef PLATFORM_DS
+#define BOOT_LOG(...) iprintf(__VA_ARGS__)
+#else
+#define BOOT_LOG(...) ((void)0)
+#endif
+
+// for MelonDS
+#ifdef PLATFORM_DS
+/* DSi SD card as a plain DISC_INTERFACE on top of calico's block devices.
+ * A disc created from it has no known sector count, so libdvm trusts the
+ * partition table instead of the capacity the card reports. */
+static bool ds_sd_startup(void) {
+	return blkDevInit(BlkDevice_TwlSdCard);
+}
+
+static bool ds_sd_inserted(void) {
+	return blkDevIsPresent(BlkDevice_TwlSdCard);
+}
+
+static bool ds_sd_read(sec_t sector, sec_t count, void* buffer) {
+	return blkDevReadSectors(BlkDevice_TwlSdCard, buffer, sector, count);
+}
+
+static bool ds_sd_write(sec_t sector, sec_t count, const void* buffer) {
+	return blkDevWriteSectors(BlkDevice_TwlSdCard, buffer, sector, count);
+}
+
+static bool ds_sd_nop(void) {
+	return true;
+}
+
+static const DISC_INTERFACE ds_sd_iface = {
+	.ioType = 0x44534453, /* "SDSD" */
+	.features = FEATURE_MEDIUM_CANREAD | FEATURE_MEDIUM_CANWRITE,
+	.startup = ds_sd_startup,
+	.isInserted = ds_sd_inserted,
+	.readSectors = ds_sd_read,
+	.writeSectors = ds_sd_write,
+	.clearStatus = ds_sd_nop,
+	.shutdown = ds_sd_nop,
+};
+
+/* fatInitDefault() rejects a partition that ends beyond the capacity the
+ * card reports. melonDS always reports ~240 MiB (fixed CSD) while its
+ * auto-sized SD images are larger, so "sd:" never gets mounted there. */
+static bool ds_mount_sd_fallback(void) {
+	if(!isDSiMode())
+		return false;
+
+	DvmDisc* raw = dvmDiscCreate(&ds_sd_iface);
+	if(!raw)
+		return false;
+
+	/* also replaces the unknown sector count with the partition end */
+	DvmPartInfo parts[4];
+	unsigned count = dvmReadPartitionTable(raw, parts, 4, DVM_IDENT_FSTYPE);
+
+	/* 8 pages of 8 sectors; 0 is rejected here (unlike in fatInit) */
+	DvmDisc* disc = dvmDiscCacheCreate(raw, 8, 8);
+	if(!disc) {
+		raw->vt->destroy(raw);
+		return false;
+	}
+
+	for(unsigned k = 0; k < count; k++) {
+		if(parts[k].fstype && strcmp(parts[k].fstype, "vfat") == 0
+		   && dvmMountVolume("sd", disc, parts[k].start_sector, "vfat"))
+			return true;
+	}
+
+	disc->vt->destroy(disc);
+	return false;
+}
+#endif
+
 /////////////////////////////////////////////////
 // MAIN()
 /////////////////////////////////////////////////
+/* write the user config as it is (players and the lobby keep their lists
+ * in it) */
+static void save_user_config(void) {
+	if(gstate.config_user.root && gstate.config_user.filename[0])
+		json_serialize_to_file_pretty(gstate.config_user.root,
+									  gstate.config_user.filename);
+}
+
+#ifdef PLATFORM_DS
+/* bottom screen frames in the last second (debug overlay) */
+unsigned ds_gui_frames_per_s;
+#endif
+
+#ifdef PLATFORM_DS
+/* Starts the bottom screen pass (draw) or its change check: the same state
+ * before both, the hash covers the state the draw calls see. */
+static void ds_gui_pass_begin(bool draw) {
+	mat4 identity;
+	glm_mat4_identity(identity);
+	gfx_mode_gui();
+	gfx_matrix_modelview(identity);
+	gfx_ds_gui_hash_begin(draw);
+	gutil_bg();
+}
+#endif
+
+/* The 2D pass of the active screen (render2D, or the portal loading
+ * screen). On the DS it goes to the bottom screen (ds_render_frame). */
+static void render_2d_pass(void) {
+	struct screen* active_screen = gstate.current_screen == &screen_ingame ?
+		screen_get_player(0) :
+		gstate.current_screen;
+	if(gstate.portal_loading[0]) {
+		/* Single-Player Portal-Ladescreen */
+		int gw = gfx_width(), gh = gfx_height();
+		gfx_mode_gui();
+		gfx_blending(MODE_OFF);
+		gfx_texture(false);
+		gfx_alpha_test(false);
+		gfx_draw_quads(
+			4,
+			(int16_t[]){0, 0, 0, gw, 0, 0, gw, gh, 0, 0, gh, 0},
+			(uint8_t[]){0,0,0,255, 0,0,0,255, 0,0,0,255, 0,0,0,255},
+			(uint16_t[]){0,0, 0,0, 0,0, 0,0});
+		gfx_texture(true);
+#ifdef SPLITSCREEN
+		if(gstate.player_dims[0] == WORLD_DIM_OVERWORLD)
+#else
+		if(gstate.player_dims == WORLD_DIM_OVERWORLD)
+#endif
+			gutil_bg_block(TEXAT_NETHERRACK);
+		else
+			gutil_bg();
+		gutil_text(gw / 2 - 100, gh / 2 - 8, "Loading World ...",
+				   GFX_GUI_SCALE * 8, true);
+	} else if(active_screen->render2D) {
+		active_screen->render2D(active_screen, gfx_width(), gfx_height());
+	}
+}
+
 int main(int argc, char **argv) 
 {
+#ifdef PLATFORM_DS
+	/* Large buffers live in the extended DSi RAM (see platform/big_bss.h),
+	 * which does not exist on the original DS. */
+	if(!isDSiMode()) {
+		consoleDemoInit();
+		iprintf("CavEX2 requires a Nintendo DSi\n"
+				"(or a 3DS in DSi mode).\n");
+		while(1)
+			swiWaitForVBlank();
+	}
+
+	/* No text console: the bottom screen shows the GUI (platform/ds/
+	 * screens.c); fatal errors set one up (platform/debug_log.c). */
+	/* show a crash screen with registers instead of freezing silently */
+	defaultExceptionHandler();
+
+	/* The DSi ARM9 can run at 134 MHz instead of the 67 MHz of the original
+	 * DS, but only when requested. */
+	bool fast_cpu = setCpuClock(true);
+	iprintf("CPU: %s\n", fast_cpu ? "134 MHz" : "67 MHz (switch failed)");
+	debug_log_idle_monitor_start(fast_cpu);
+#endif
 #ifdef PLATFORM_PC
+	/* --help / --server <world> / --server --new <name> (dedicated.c) */
+	struct cli_options cli;
+	if(!cli_parse(argc, argv, &cli))
+		return 2;
+	if(cli.help) {
+		cli_print_help(argc > 0 ? argv[0] : "cavex");
+		return 0;
+	}
+#ifdef CAVEX_HEADLESS
+	/* cavex_server can only run the dedicated server */
+	if(!cli.server) {
+		cli_print_help(argc > 0 ? argv[0] : "cavex_server");
+		return 2;
+	}
+#endif
  #ifndef _WIN32
 	signal(SIGPIPE, SIG_IGN);
 
@@ -543,12 +737,88 @@ int main(int argc, char **argv)
 	if (!config_create(&gstate.config_user, "config_wii.json")) {
 		CAVEX_DEBUG_PRINTF("Failed to load config.json\n");
 	}
-#else
+#endif
+#ifdef PLATFORM_DS
+	{
+		bool fat_ok = fatInitDefault();
+		char cwd[128];
+		iprintf("FAT: %s\n", fat_ok ? "ok" : "FAILED");
+		if(!fat_ok && ds_mount_sd_fallback())
+			iprintf("SD: mounted via fallback\n");
+		iprintf("argc=%d argv0=%s\n", argc,
+				(argc > 0 && argv && argv[0]) ? argv[0] : "(none)");
+		/* Loaders like Unlaunch pass no argv, so the working directory is the
+		 * card root. Fall back to a list of common install directories. */
+		static const char* const game_dirs[] = {
+			".", "sd:/cavex", "sd:/apps/cavex", "sd:/cavex2",
+			"sd:/apps/cavex2", "sd:/", "fat:/cavex", "fat:/apps/cavex",
+			"fat:/cavex2", "fat:/apps/cavex2", "fat:/",
+		};
+		bool found = false;
+		for(size_t k = 0; k < sizeof(game_dirs) / sizeof(*game_dirs); k++) {
+			if(chdir(game_dirs[k]) != 0)
+				continue;
+			FILE* probe = fopen("assets/terrain.png", "rb");
+			if(probe) {
+				fclose(probe);
+				found = true;
+				break;
+			}
+		}
+		iprintf("cwd: %s\n", getcwd(cwd, sizeof(cwd)) ? cwd : "(unknown)");
+		iprintf("assets/terrain.png: %s\n", found ? "found" : "MISSING");
+		if(!found) {
+			/* keep the boot messages readable instead of scrolling them away
+			 * and continuing with missing textures */
+			debug_log_console_show();
+			iprintf("Put the game in sd:/cavex/\n(with assets/). Press A.\n");
+			while(1) {
+				swiWaitForVBlank();
+				scanKeys();
+				if(keysDown() & KEY_A)
+					break;
+			}
+			debug_log_console_hide();
+		}
+	}
+
+	{
+		unsigned free_kib, total_kib;
+		debug_log_heap_free(&free_kib, &total_kib);
+		DLOG("heap: %u of %u KiB free", free_kib, total_kib);
+	}
+
+	/* created from FROZEN_CONFIG_DS in the game directory if missing */
+	if(!config_create(&gstate.config_user, "config_ds.json"))
+		iprintf("config_ds.json: FAILED\n");
+#endif
+#ifdef PLATFORM_PC
 	load_config();
 #endif
 
 	settings_init();
+	/* the players of this console: local ones from the config, account
+	 * players as the lobby sent them last */
+	players_init(json_object(gstate.config_user.root), save_user_config,
+				 lobby_client_accounts());
 
+	/* TLS for the lobby and the relay: once, on the main thread, before any
+	 * network thread or Python script uses mbedtls */
+	if(!net_tls_init())
+		printf("TLS unusable: %s\n", net_tls_last_error());
+
+#ifdef PLATFORM_PC
+	/* dedicated server: no window, graphics, sound or input */
+	if(cli.server)
+		return dedicated_run(&cli);
+#endif
+
+	/* first start: two local players to pick from */
+	players_ensure_defaults();
+
+#ifdef PLATFORM_DS
+	iprintf("input_init...\n");
+#endif
 	input_init();
 	blocks_init();
 	items_init();
@@ -556,11 +826,17 @@ int main(int argc, char **argv)
 	//render_monster_init();
 
 	recipe_init();
+#ifdef PLATFORM_DS
+	iprintf("gfx_setup...\n");
+#endif
 	gfx_setup();
 	
+	BOOT_LOG("menu_screen_set...\n");
 	menu_screen_set(&screen_mainmenu);
 
+	BOOT_LOG("world_create ow...\n");
 	world_create(&gstate.world);
+	BOOT_LOG("world_create nether...\n");
 	world_create(&gstate.world_nether);
 	gstate.world_nether.dimension = WORLD_DIM_NETHER;
 #ifdef SPLITSCREEN
@@ -578,11 +854,16 @@ int main(int argc, char **argv)
 		gstate.windows_by_player[0][k] = NULL;
 #endif
 
+	BOOT_LOG("clin_init...\n");
 	clin_init();
+	BOOT_LOG("svin_init...\n");
 	svin_init();
+	BOOT_LOG("chunk_mesher_init...\n");
 	chunk_mesher_init();
+	BOOT_LOG("particle_init...\n");
 	particle_init();
 
+	BOOT_LOG("dict_entity_init...\n");
 	dict_entity_init(gstate.entities);
 	gstate.local_player = NULL;
 	gstate.in_water = false;
@@ -593,8 +874,18 @@ int main(int argc, char **argv)
 	 * main() -- auf der Wii sprengt das mit dem MY=0-Custom-crt0 den kleineren
 	 * Main-Stack und die App startet gar nicht erst. Es gibt nur diese eine
 	 * Instanz und main() laeuft einmal, also statisch in den BSS legen. */
-	static struct server_local server;
+	static struct server_local server BIG_BSS;
+	BOOT_LOG("server_local_create...\n");
 	server_local_create(&server);
+	/* host tuning from config_*.json; the server never reads gstate itself */
+	svin_rpc_send(&(struct server_rpc) {
+		.type = SRPC_SERVER_CONFIG,
+		.payload.server_config.chunk_build_per_tick
+			= gstate.settings.chunk_build_per_tick,
+		.payload.server_config.chunk_build_budget_ms
+			= gstate.settings.chunk_build_budget_ms,
+	});
+	BOOT_LOG("server_local_create ok\n");
 
 	ptime_t last_frame = time_get();
 	ptime_t last_tick = last_frame;
@@ -616,6 +907,18 @@ int main(int argc, char **argv)
     );
 	#endif /*PLATFORM_WII*/
 
+#ifdef PLATFORM_DS
+	/* Wi-Fi in the background, with the console's stored access point.
+	 * settings.ds_wifi = false leaves it off: melonDS does not emulate the
+	 * DSi's Wi-Fi, its ARM7 crashed there and wrote into the emulated NAND
+	 * (the DSi boot loader, the firmware no longer started). */
+	if(json_object_dotget_boolean(json_object(gstate.config_user.root),
+								  "settings.ds_wifi")
+	   != 0) /* missing (-1) or true */
+		net_ds_start(config_read_string(&gstate.config_user,
+										"settings.ds_wifi_ssid", ""));
+	iprintf("sound_init...\n");
+#endif
 	sound_init();
 
 	{
@@ -652,6 +955,9 @@ int main(int argc, char **argv)
 		else
 			gstate.network = false;
 #endif /*PLATFORM_WII*/
+#ifdef PLATFORM_DS
+		gstate.network = net_ds_ready();
+#endif
 #ifdef PLATFORM_PC
 		//if conected //		TODO
 		gstate.network = true;
@@ -663,7 +969,7 @@ int main(int argc, char **argv)
 		gstate.stats.dt = time_diff_s(last_frame, this_frame);
 		gstate.stats.fps = 1.0F / gstate.stats.dt;
 		last_frame = this_frame;
-		
+
 		ptime_t _prof_tick0;
 		float hitch_clin_ms = 0.0f;
 		float hitch_tick_ms = 0.0f;
@@ -683,30 +989,81 @@ int main(int argc, char **argv)
 		float hitch_sound_ms = 0.0f;
 		float hitch_input_ms = 0.0f;
 #endif
-		
+
 
 		if(gstate.paused) {
 			gstate.world_time_start = time_add_ms(
 				gstate.world_time_start, (int)(gstate.stats.dt * 1000.0F));
 		}
-		if(!gstate.paused) 
+		if(!gstate.paused)
 			daytime
 				= (float)(
 					(
 						gstate.world_time
-					 	+ time_diff_ms(gstate.world_time_start, this_frame)
+						+ time_diff_ms(gstate.world_time_start, this_frame)
 						/ DAY_TICK_MS
 					)
 						% DAY_LENGTH_TICKS
 				) / (float)DAY_LENGTH_TICKS;
 
+		if(!gstate.paused) daytime
+			= (float)((gstate.world_time
+					 + time_diff_ms(gstate.world_time_start, this_frame)
+						 / DAY_TICK_MS)
+						% DAY_LENGTH_TICKS)
+			/ (float)DAY_LENGTH_TICKS;
+
+			ptime_t _prof_t0 = time_get();
+			lobby_client_update();
+
+
 			// stop time befor clin_update() starts
 			hitch_start(&_prof_tick0);
-			
+
 			clin_update();
-			
+
 			// stop time after clin_update() was started
 			hitch_end(&gstate.stats.prof_clin_ms, _prof_tick0);
+
+
+			/* lost the connection to a remote host -> back to the LAN list */
+			if(net_client_state() == NETC_CLOSED) {
+				char reason[96];
+				snprintf(reason, sizeof(reason), "Disconnected: %s",
+						 net_client_error());
+				net_client_stop();
+				gstate.world_loaded = false;
+				gstate.paused = false;
+				screen_network_worlds_message(reason);
+				screen_set(&screen_network_worlds);
+			}
+			hitch_clin_ms = time_diff_s(_prof_t0, time_get()) * 1000.0f;
+			gstate.stats.prof_clin_ms = gstate.stats.prof_clin_ms * 0.9f
+				+ hitch_clin_ms * 0.1f;
+
+#ifdef TEST_MULTIPLAYER_INPUT
+#ifdef PLATFORM_PC
+#ifdef SPLITSCREEN
+			// Debug: verify splitscreen player pointers stay distinct and stable.
+			static ptime_t last_lp_dbg;
+			ptime_t now_lp_dbg = time_get();
+			if(time_diff_ms(last_lp_dbg, now_lp_dbg) >= 1000) {
+				struct entity* p0 = gstate.local_players[0];
+				struct entity* p1 = gstate.local_players[1];
+				CAVEX_DEBUG_PRINTF("[splitscreen] p0=%p id=%u pidx=%d | p1=%p id=%u pidx=%d | same_ptr=%d\n",
+					   (void*)p0,
+					   p0 ? (unsigned)p0->id : 0u,
+					   p0 ? p0->data.local_player.player_index : -1,
+					   (void*)p1,
+					   p1 ? (unsigned)p1->id : 0u,
+					   p1 ? p1->data.local_player.player_index : -1,
+					   (p0 && p1 && p0 == p1) ? 1 : 0);
+				last_lp_dbg = now_lp_dbg;
+			}
+#endif
+#endif
+#endif
+
 			tick_delta = time_diff_s(last_tick, time_get()) / 0.05F;
 
 		{
@@ -761,7 +1118,7 @@ int main(int argc, char **argv)
 					upw, floorf(gstate.camera.x),
 					floorf(gstate.camera.y + 0.1F),
 					floorf(gstate.camera.z));
-				
+
 					in_water_new = blk.type == BLOCK_WATER_FLOW
 												|| blk.type == BLOCK_WATER_STILL;
 					in_lava_new = blk.type == BLOCK_LAVA_FLOW
@@ -855,7 +1212,7 @@ int main(int argc, char **argv)
 				struct block_data blk = world_get_block(
 					upw, floorf(gstate.camera.x),
 					floorf(gstate.camera.y + 0.1F), floorf(gstate.camera.z));
-				
+
 				in_water_new = blk.type == BLOCK_WATER_FLOW || blk.type == BLOCK_WATER_STILL;
 				in_lava_new = blk.type == BLOCK_LAVA_FLOW || blk.type == BLOCK_LAVA_STILL;
 
@@ -985,7 +1342,7 @@ int main(int argc, char **argv)
 	#endif
 
 			world_build_chunks(&gstate.world_nether, CHUNK_MESHER_QLENGTH);
-			
+
 	#ifdef PLATFORM_PC
 			hitch_build_ms += time_diff_s(_prof_build0, time_get()) * 1000.0f;
 	#endif
@@ -1000,6 +1357,36 @@ int main(int argc, char **argv)
 		ptime_t _prof_screen0 = time_get();
 	#endif
 
+#ifdef CAVEX_DS_AUTOTEST
+		{ /* test builds only: straight into a new world, one player */
+			static bool autotest_started = false;
+			static int autotest_frames = 0;
+			if(!autotest_started && ++autotest_frames > 30) {
+				autotest_started = true;
+				gstate.num_players = 1;
+				gstate.player_sequence[0] = 0;
+#if CAVEX_DS_AUTOTEST == 2
+				DLOG("autotest: load Glacier");
+				struct server_rpc rpc = {0};
+				rpc.type = SRPC_LOAD_WORLD;
+				string_init_set_str(rpc.payload.load_world.name,
+									"saves/Glacier");
+				svin_rpc_send(&rpc);
+				screen_set(&screen_load_world);
+#else
+				DLOG("autotest: new world");
+				screen_new_world_autotest();
+#endif
+			}
+			/* chunks still waiting for the mesher, every 3 s */
+			static ptime_t autotest_last;
+			if(time_diff_ms(autotest_last, time_get()) >= 3000) {
+				autotest_last = time_get();
+				DLOG("autotest: dirty %u",
+					 (unsigned)world_count_dirty_chunks(&gstate.world));
+			}
+		}
+#endif
 		if(gstate.current_screen->update)
 			gstate.current_screen->update(gstate.current_screen,
 											gstate.stats.dt);
@@ -1034,14 +1421,99 @@ int main(int argc, char **argv)
 	#endif
 
 		gfx_flip_buffers(&gstate.stats.dt_gpu, &gstate.stats.dt_vsync);
-		
+
 	#ifdef PLATFORM_PC
 		hitch_flip_ms = time_diff_s(_prof_flip0, time_get()) * 1000.0f;
 	#endif
 
+		/* camera movement since the last rendered frame decides whether the
+		 * render pass may be skipped (DS only, see GFX_SKIP_FRAME) */
+		static float last_cam[5];
+		float cam[5] = {gstate.camera.x, gstate.camera.y, gstate.camera.z,
+						gstate.camera.rx, gstate.camera.ry};
+		bool cam_changed = memcmp(cam, last_cam, sizeof(cam)) != 0;
+		memcpy(last_cam, cam, sizeof(cam));
+#ifdef PLATFORM_DS
+		/* a moving entity in view is a change of the scene, too: with only
+		 * the camera checked, another player walking past was not drawn
+		 * until he stopped or the own player moved */
+		{
+			static uint32_t last_entity_sum;
+			uint32_t sum = 0;
+			dict_entity_it_t it;
+			dict_entity_it(it, gstate.entities);
+			while(!dict_entity_end_p(it)) {
+				struct entity* e = dict_entity_ref(it)->value;
+				dict_entity_next(it);
+				if(!e || e == gstate.local_player)
+					continue;
+				float dx = e->pos[0] - gstate.camera.x;
+				float dz = e->pos[2] - gstate.camera.z;
+				if(dx * dx + dz * dz > 48.0F * 48.0F)
+					continue;
+				/* 1/64 block steps are enough to see */
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[0] * 64.0F);
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[1] * 64.0F);
+				sum = sum * 31u + (uint32_t)(int32_t)(e->pos[2] * 64.0F);
+			}
+			if(sum != last_entity_sum) {
+				last_entity_sum = sum;
+				cam_changed = true;
+			}
+		}
+		/* Both screens (platform/ds/screens.c): a frame is drawn either for
+		 * the top screen (world, render3D) or, when the 2D pass changed, for
+		 * the bottom screen (render2D). With the world in view (ingame) two
+		 * bottom frames never follow each other. */
+		static bool ds_gui_dirty = true, ds_last_gui = false;
+		static uint32_t ds_gui_shown_hash;
+		/* the debug overlay and the free memory display are not part of the
+		 * change check (gfx_ds_gui_hash_pause), and a texture can change
+		 * without a change of the draw calls: refresh once a second */
+		static ptime_t ds_gui_time;
+		if(time_diff_ms(ds_gui_time, time_get()) >= 1000)
+			ds_gui_dirty = true;
+		extern unsigned tex_ds_uploads;
+		static unsigned ds_uploads_seen;
+		if(tex_ds_uploads != ds_uploads_seen) {
+			ds_uploads_seen = tex_ds_uploads;
+			ds_gui_dirty = true;
+		}
+		bool ds_gui_frame = ds_gui_dirty
+			&& !(ds_last_gui && gstate.current_screen == &screen_ingame);
+		static ptime_t ds_gui_count_time;
+		static unsigned ds_gui_count;
+		if(ds_gui_frame) {
+			ds_gui_time = time_get();
+			ds_gui_count++;
+		}
+		if(time_diff_ms(ds_gui_count_time, time_get()) >= 1000) {
+			ds_gui_frames_per_s = ds_gui_count;
+			ds_gui_count = 0;
+			ds_gui_count_time = time_get();
+		}
+		ds_last_gui = ds_gui_frame;
+		gfx_ds_screens_frame(ds_gui_frame);
+		bool skip_render = GFX_SKIP_FRAME(cam_changed || ds_gui_frame);
+#else
+		bool skip_render = GFX_SKIP_FRAME(cam_changed);
+#endif
+
 		ptime_t _prof_render0 = time_get();
 		bool rendered_2d = false;
-		if(!gstate.paused) {
+#ifdef PLATFORM_DS
+		if(ds_gui_frame) {
+			/* no gfx_clear_buffers: gutil_bg covers the whole screen, and a
+			 * clear color of its own reached the first refresh of the next
+			 * world frame (a black sky) */
+			ds_gui_pass_begin(true);
+			render_2d_pass();
+			ds_gui_shown_hash = gfx_ds_gui_hash_end();
+			ds_gui_dirty = false;
+			rendered_2d = true;
+		} else
+#endif
+		if(!gstate.paused && !skip_render) {
 			// must not modify displaylists while still rendering!
 			chunk_mesher_receive();
 			/* Retire the previous frame's rendered chunks (GPU is done with
@@ -1279,7 +1751,9 @@ int main(int argc, char **argv)
 					gfx_mode_gui_viewport(gui_w, gui_h);
 #endif
 
-					if(gstate.in_water) {
+					/* in_water/in_lava are only updated while a world is drawn: in a menu
+					 * after leaving the world they still hold the last state */
+					if(render_world && gstate.in_water) {
 						gfx_bind_texture(&texture_water);
 						gutil_texquad_col(0, 0,
 											-gstate.camera.rx / GLM_PI * 256,
@@ -1287,7 +1761,7 @@ int main(int argc, char **argv)
 											512 * (float)vp_h / (float)vp_w,
 											vp_w, vp_h, 0xFF, 0xFF, 0xFF,
 											WATER_ALPHA);
-					} else if (gstate.in_lava) {
+					} else if(render_world && gstate.in_lava) {
 						gfx_bind_texture(&texture_lava);
 						gutil_texquad_col(0, 0,
 											-gstate.camera.rx / GLM_PI * 256,
@@ -1363,10 +1837,12 @@ int main(int argc, char **argv)
 						  screen_get_player(0) :
 						  gstate.current_screen;
 
+#ifndef PLATFORM_DS
 				if(active_screen->render3D) {
 					gfx_fog(false);
 					active_screen->render3D(active_screen, gstate.camera.view);
 				}
+#endif
 
 				if(render_world) {
 					gfx_fog(false);
@@ -1399,17 +1875,26 @@ int main(int argc, char **argv)
 					}
 					}
 
+#ifdef PLATFORM_DS
+				/* after entities and particles: render3D also draws the
+				 * crosshair, which must stay in front of them */
+				if(active_screen->render3D) {
+					gfx_fog(false);
+					active_screen->render3D(active_screen, gstate.camera.view);
+				}
+#endif
 				} /* spw block */
 				gfx_mode_gui();
 
-				if(gstate.in_water) {
+				/* only with the world: see the split-screen overlay above */
+				if(render_world && gstate.in_water) {
 					gfx_bind_texture(&texture_water);
 					gutil_texquad_col(0, 0, -gstate.camera.rx / GLM_PI * 256,
 										gstate.camera.ry / GLM_PI * 256, 512,
 										512 * (float)gfx_height() / (float)gfx_width(),
 										gfx_width(), gfx_height(), 0xFF, 0xFF, 0xFF,
 										WATER_ALPHA);
-				} else if (gstate.in_lava) {
+				} else if(render_world && gstate.in_lava) {
 					gfx_bind_texture(&texture_lava);
 					gutil_texquad_col(0, 0, -gstate.camera.rx / GLM_PI * 256,
 										gstate.camera.ry / GLM_PI * 256, 512,
@@ -1429,41 +1914,26 @@ int main(int argc, char **argv)
 			+ hitch_render_ms * 0.1f;
 
 		ptime_t _prof_gui0 = time_get();
-		if(!rendered_2d) {
+#ifdef PLATFORM_DS
+		/* every frame without the bottom screen only checks whether the 2D
+		 * pass would draw something else than shown there */
+		if(!ds_gui_frame) {
+			ds_gui_pass_begin(false);
+			render_2d_pass();
+			ds_gui_dirty = gfx_ds_gui_hash_end() != ds_gui_shown_hash;
+		}
+#else
+		if(!rendered_2d && !skip_render) {
 			#ifdef PLATFORM_PC
 			ptime_t _prof_gui_screen0 = time_get();
 			#endif
-			struct screen* active_screen = gstate.current_screen == &screen_ingame ?
-				screen_get_player(0) :
-				gstate.current_screen;
-			if(gstate.portal_loading[0]) {
-				/* Single-Player Portal-Ladescreen */
-				int gw = gfx_width(), gh = gfx_height();
-				gfx_mode_gui();
-				gfx_blending(MODE_OFF);
-				gfx_texture(false);
-				gfx_alpha_test(false);
-				gfx_draw_quads(
-					4,
-					(int16_t[]){0, 0, 0, gw, 0, 0, gw, gh, 0, 0, gh, 0},
-					(uint8_t[]){0,0,0,255, 0,0,0,255, 0,0,0,255, 0,0,0,255},
-					(uint16_t[]){0,0, 0,0, 0,0, 0,0});
-				gfx_texture(true);
-				if(gstate.player_dims[0] == WORLD_DIM_OVERWORLD)
-					gutil_bg_block(TEXAT_NETHERRACK);
-				else
-					gutil_bg();
-				gutil_text(gw / 2 - 100, gh / 2 - 8, "Loading World ...",
-				           GFX_GUI_SCALE * 8, true);
-			} else if(active_screen->render2D) {
-				active_screen->render2D(active_screen, gfx_width(),
-										gfx_height());
-			}
+			render_2d_pass();
 			#ifdef PLATFORM_PC
 			hitch_gui_screen_ms
 				= time_diff_s(_prof_gui_screen0, time_get()) * 1000.0f;
 			#endif
 		}
+#endif
 
 #ifdef SPLITSCREEN
 		if(splitscreen_enabled() && render_world) {
@@ -1548,6 +2018,10 @@ int main(int argc, char **argv)
 			+ hitch_finish_ms * 0.1f;
 	}
 
+	lobby_client_shutdown();
+#ifdef PLATFORM_DS
+	net_ds_stop();
+#endif
 	config_save_settings(&gstate.config_user);
 
 	if (gstate.reboot) {
@@ -1561,10 +2035,15 @@ int main(int argc, char **argv)
 		} else {
 			boot_dol("boot.dol", NULL);
 		}
-#else
+#endif
+#ifdef PLATFORM_PC
 		boot_dol("boot.dol", NULL);
 #endif
 	}
 
+#ifdef PLATFORM_DS
+	/* regular quit: do not report the exit() that follows the return */
+	debug_log_allow_exit();
+#endif
 	return 0;
 }

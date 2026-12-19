@@ -78,6 +78,10 @@ static bool entity_boat_server_tick(struct entity* e, struct server_local* s);
 // itself, consuming the steer intent the local player tick writes into
 // data.boat. Otherwise the rendered hull never moves (and never floats).
 static bool entity_boat_client_tick(struct entity* e) {
+	if(entity_follow_network(e)) {
+		e->orient[0] = e->data.boat.yaw; /* set by CRPC_VEHICLE_STATE */
+		return e->delay_destroy == 0;
+	}
 	return entity_boat_server_tick(e, NULL);
 }
 
@@ -188,8 +192,10 @@ static size_t getBoundingBox(const struct entity* e, struct AABB* out) {
 static bool onLeftClick(struct entity* e) {
 	assert(e);
 	svin_rpc_send(&(struct server_rpc) {
+		RPC_PLAYER_ID(gstate_active_player())
 		.type = SRPC_ENTITY_ATTACK,
 		.payload.entity_attack.entity_id = e->id,
+		.payload.entity_attack.pos = {e->pos[0], e->pos[1], e->pos[2]},
 	});
 	return true;
 }

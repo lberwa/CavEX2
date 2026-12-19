@@ -86,6 +86,8 @@ public:
 	}
 	
 	inline int getMaxNodes() const { return m_maxNodes; }
+	/// CavEX2: false if the constructor ran out of memory.
+	inline bool isValid() const { return m_nodes && m_next && m_first; }
 	
 	inline int getHashSize() const { return m_hashSize; }
 	inline dtNodeIndex getFirst(int bucket) const { return m_first[bucket]; }
@@ -143,6 +145,9 @@ public:
 	
 	inline bool empty() const { return m_size == 0; }
 	
+	/// CavEX2: false if the constructor ran out of memory.
+	inline bool isValid() const { return m_heap != 0; }
+
 	inline int getMemUsed() const
 	{
 		return sizeof(*this) +

@@ -25,6 +25,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* local slots of one client (= SVOUT_LOCAL_SLOTS) and the save key of each
+ * ("p_" + player id) */
+#define SRPC_LOCAL_SLOTS 4
+#define SRPC_PLAYER_KEY_LEN 20
+
 #define MAX_PLAYER_HEALTH 160
 #define HEALTH_PER_HEART 16
 #define MAX_PLAYER_FOOD 20
@@ -53,19 +58,20 @@ enum server_rpc_type {
 	SRPC_ITEM_USE, /* right-click use with no block/entity target (e.g. milk) */
 	SRPC_PLAYER_ANIMATION,
 	SRPC_ENTITY_IGNITE, /* light a creeper's fuse with flint and steel */
+	SRPC_CLIENT_SETTINGS, /* per-player client settings, sent on change */
+	SRPC_SERVER_CONFIG,   /* host-only server tuning (ignored from remote) */
+	SRPC_VEHICLE_STATE,   /* rider reports its boat/minecart (10 Hz) */
+	SRPC_CHUNK_ACK,       /* remote client imported N chunks (flow control) */
+	/* internal, sent by the network host thread only (never on the wire) */
+	SRPC_PLAYER_JOIN,  /* remote player got slot player_id */
+	SRPC_PLAYER_LEAVE, /* remote player in slot player_id disconnected */
 };
 
-#ifdef SPLITSCREEN
 #define RPC_PLAYER_ID(pid) .player_id = (uint8_t)(pid),
-#else
-#define RPC_PLAYER_ID(pid)
-#endif
 
 struct server_rpc {
 	enum server_rpc_type type;
-#ifdef SPLITSCREEN
 	uint8_t player_id;
-#endif
 	union {
 		struct {
 			double x, y, z;
@@ -88,7 +94,35 @@ struct server_rpc {
 		struct {
 			string_t name;
 			bool find_spawn; /* new world: place spawn on solid ground */
+			uint8_t num_players; /* local players of this client (0 = keep) */
+			/* save key per local slot, "" = nothing is saved for it */
+			char player_keys[SRPC_LOCAL_SLOTS][SRPC_PLAYER_KEY_LEN];
 		} load_world;
+		struct {
+			uint8_t view_distance;     /* requested view distance in chunks */
+			uint8_t num_local_players; /* split-screen players of this client */
+			bool no_damage;            /* debug fast-move: disable damage */
+			char name[17];             /* player name (local players only) */
+		} client_settings;
+		struct {
+			int chunk_build_per_tick;
+			int chunk_build_budget_ms;
+		} server_config;
+		struct {
+			uint16_t count;
+		} chunk_ack;
+		struct {
+			uint32_t entity_id;
+			float pos[3];
+			float yaw;
+			bool ridden; /* false: the rider just got off */
+			float rider_off[3]; /* rider eye position - vehicle position */
+		} vehicle_state;
+		struct {
+			uint32_t conn_id; /* players of one connection share chunks */
+			char name[17];
+			char key[24]; /* save file key (console id [+ "_2" ...]) */
+		} player_join;
 		struct {
 			w_coord_t x, y, z;
 			enum side side;
@@ -121,12 +155,19 @@ struct server_rpc {
 		} window_close;
 		struct {
 			uint32_t entity_id;
+			/* Client-side position of the entity. Minecarts and boats are
+			 * simulated on the client (no server->client entity sync yet), so
+			 * the server uses this for the drop position. */
+			float pos[3];
 		} entity_attack;
 		struct {
 			uint32_t entity_id;
 		} entity_ignite;
 		struct {
 			uint8_t target_player_id;
+			/* false: target is a local split-screen index of the sender,
+			 * true: target is a server slot (remote player entity) */
+			bool by_slot;
 		} player_attack;
 		struct {
 			bool toggle;
@@ -159,5 +200,16 @@ void svin_process_messages(void (*process)(struct server_rpc*, void*),
 						   void* user, bool block);
 bool svin_rpc_try_send(struct server_rpc* call);
 void svin_rpc_send(struct server_rpc* call);
+
+/* Always into the in-process server inbox, ignoring a redirect (used by the
+ * network host thread to feed remote players' RPCs to the local server). */
+bool svin_local_try_send(struct server_rpc* call);
+void svin_local_send(struct server_rpc* call);
+
+/* While connected to a remote server, every svin_rpc_* call goes to fn
+ * instead of the local server (NULL = back to the local server). fn must
+ * copy the call. */
+typedef bool (*svin_redirect_fn)(const struct server_rpc* call, bool block);
+void svin_set_redirect(svin_redirect_fn fn);
 
 #endif

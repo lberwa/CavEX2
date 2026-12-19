@@ -41,8 +41,10 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-static const char* menu_options[4] = {
+#define MAINMENU_OPTIONS 5
+static const char* menu_options[MAINMENU_OPTIONS] = {
     "Start",
+    "Multiplayer",
     "Server",
     "Settings",
     "Quit"
@@ -61,10 +63,17 @@ static bool server_requested = false;
 static void mainmenu_select(int option) {
 	sound_play(pcm_click);
 	switch(option) {
-		case 0: menu_screen_set(&spieleranzahl_auswählen); break;
-		case 2: menu_screen_set(&screen_msettings); break;
-		case 3: gstate.quit = true; break;
+		case 0:
+			gstate.multiplayer_join = false;
+			menu_screen_set(&spieleranzahl_auswählen);
+			break;
 		case 1:
+			gstate.multiplayer_join = true;
+			menu_screen_set(&spieleranzahl_auswählen);
+			break;
+		case 3: menu_screen_set(&screen_msettings); break;
+		case 4: gstate.quit = true; break;
+		case 2:
 #ifdef WITH_PYTHON
 			/* Nicht direkt hier aufrufen! Dieser Callback laeuft mitten in
 			   render2D. Nur ein Flag setzen; screen_mainmenu_update ruft Python
@@ -142,7 +151,7 @@ static void screen_mainmenu_update(struct screen* s, float dt) {
 			NULL);
 		return;
 	}
-#endif
+#endif /* WITH_PYTHON */
 
 	if (server_failed) {
 		if (input_pressed(IB_ANY, 0)) {
@@ -165,14 +174,23 @@ static void screen_mainmenu_update(struct screen* s, float dt) {
 }
 
 
+#ifdef PLATFORM_DS
+/* the panorama shows on the top screen, the buttons on the bottom one */
+static void screen_mainmenu_render3D(struct screen* s, mat4 view) {
+	gutil_bg_panorama();
+}
+#endif
+
 static void screen_mainmenu_render2D(struct screen* s, int width, int height) {
 
 	gutil_bg();
+	#ifndef PLATFORM_DS
 	gutil_bg_panorama();
+#endif
 
 	/* shrink the layout if the viewport is too small */
 	int vw, vh;
-	gutil_fit_begin(width, height, 320, 340, &vw, &vh);
+	gutil_fit_begin(width, height, 320, 420, &vw, &vh);
 
 	int start_y = vh / 3;
 	int button_height = 40;
@@ -187,7 +205,7 @@ static void screen_mainmenu_render2D(struct screen* s, int width, int height) {
 	float bx = pointer_x, by = pointer_y;
 	gutil_fit_pointer(&bx, &by);
 	gutil_button_reset(0, pointer_available, bx, by);
-	for(int i = 0; i < 4; i++) {
+	for(int i = 0; i < MAINMENU_OPTIONS; i++) {
 	    int y = start_y + i * (button_height + button_spacing);
 		gutil_button((vw - button_width) / 2, y, button_width, button_height,
 					 menu_options[i], mainmenu_select, i, 0, i);
@@ -254,6 +272,10 @@ struct screen screen_mainmenu = {
 	.reset = screen_mainmenu_reset,
 	.update = screen_mainmenu_update,
 	.render2D = screen_mainmenu_render2D,
+	#ifdef PLATFORM_DS
+	.render3D = screen_mainmenu_render3D,
+#else
 	.render3D = NULL,
+#endif
 	.render_world = true,
 };

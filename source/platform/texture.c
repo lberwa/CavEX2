@@ -32,6 +32,7 @@
 #include "../game/game_state.h"
 #include "../graphics/gui_util.h"
 #include "../graphics/font_fallback.h"
+#include "../graphics/texture_atlas.h"
 #include "../lodepng/lodepng.h"
 #include "texture.h"
 #include "gfx.h"
@@ -312,12 +313,14 @@ void tex_init() {
 
 
 
+
 	size_t fog_size = 128;
 	uint8_t* fog = malloc(fog_size * fog_size * 4);
 	if(fog) {
 		gen_texture_fog(fog, fog_size);
 		tex_gfx_load(&texture_fog, fog, fog_size, fog_size, TEX_FMT_I8, true);
 	}
+
 }
 
 uint8_t* tex_read(const char* filename, size_t* width, size_t* height) {
@@ -367,6 +370,12 @@ bool tex_gfx_load_file(struct tex_gfx* tex, const char* filename,
 #include "wii/texture.c"
 #endif
 
-#ifdef PLATFORM_PC
+/* the dedicated server (CAVEX_HEADLESS) has no OpenGL: its texture upload
+ * functions live in headless_stubs.c */
+#if defined(PLATFORM_PC) && !defined(CAVEX_HEADLESS)
 #include "pc/texture.c"
+#endif
+
+#ifdef PLATFORM_DS
+#include "ds/texture.c"
 #endif

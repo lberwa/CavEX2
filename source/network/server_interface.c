@@ -18,11 +18,18 @@
 */
 
 #include <assert.h>
+#include <stdio.h>
 
 #include "../platform/thread.h"
 #include "server_interface.h"
 
+/* calico-Mailboxen (DS) fassen max. 255 Eintraege; mit 256 blockiert das
+ * Vorbefuellen der Leer-Queue in *_init() beim 256. Senden endlos. */
+#ifdef PLATFORM_DS
+#define RPC_INBOX_SIZE 255
+#else
 #define RPC_INBOX_SIZE 256
+#endif
 static struct server_rpc rpc_msg[RPC_INBOX_SIZE];
 static struct thread_channel svin_inbox;
 static struct thread_channel svin_empty_msg;
@@ -33,6 +40,9 @@ void svin_init() {
 
 	for(int k = 0; k < RPC_INBOX_SIZE; k++)
 		tchannel_send(&svin_empty_msg, rpc_msg + k, true);
+#ifdef PLATFORM_DS
+	iprintf(" svin: msgs filled (%d)\n", RPC_INBOX_SIZE);
+#endif
 }
 
 void svin_process_messages(void (*process)(struct server_rpc*, void*),
@@ -46,7 +56,31 @@ void svin_process_messages(void (*process)(struct server_rpc*, void*),
 	}
 }
 
+static volatile svin_redirect_fn svin_redirect = NULL;
+
+void svin_set_redirect(svin_redirect_fn fn) {
+	svin_redirect = fn;
+}
+
 bool svin_rpc_try_send(struct server_rpc* call) {
+	assert(call);
+	svin_redirect_fn redirect = svin_redirect;
+	if(redirect)
+		return redirect(call, false);
+	return svin_local_try_send(call);
+}
+
+void svin_rpc_send(struct server_rpc* call) {
+	assert(call);
+	svin_redirect_fn redirect = svin_redirect;
+	if(redirect) {
+		redirect(call, true);
+		return;
+	}
+	svin_local_send(call);
+}
+
+bool svin_local_try_send(struct server_rpc* call) {
 	assert(call);
 
 	struct server_rpc* empty;
@@ -61,7 +95,7 @@ bool svin_rpc_try_send(struct server_rpc* call) {
 	return true;
 }
 
-void svin_rpc_send(struct server_rpc* call) {
+void svin_local_send(struct server_rpc* call) {
 	assert(call);
 
 	struct server_rpc* empty;

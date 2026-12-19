@@ -20,12 +20,14 @@
 #ifndef ENTITY_H
 #define ENTITY_H
 
+#include "../platform/time.h"
 #include "../m-lib/m-dict.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "../cglm/cglm.h"
 #include "../item/items.h"
+
 
 struct camera;
 
@@ -35,7 +37,8 @@ enum entity_type {
 	ENTITY_MONSTER,
 	ENTITY_MINECART,
 	ENTITY_BOAT,
-	ENTITY_FISHING_HOOK
+	ENTITY_FISHING_HOOK,
+	ENTITY_REMOTE_PLAYER, /* another player (other console / network) */
 };
 
 enum ai_state {
@@ -52,6 +55,9 @@ struct server_local;
 
 struct AABB;
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 #define HURT_FLASH_TICKS 10
 /* Death: the mob keeps existing for DEATH_TOTAL_TICKS, tipping over sideways
@@ -87,6 +93,9 @@ struct entity {
 	bool sneak;
 
 	vec3 network_pos;
+	/* client: >0 while another player drives this vehicle; the entity then
+	 * follows network_pos instead of simulating itself (counts down) */
+	uint8_t net_follow;
 
     float         detection_range;
     float         ai_timer;
@@ -132,6 +141,22 @@ struct entity {
 			struct item_data item;
 			int age;
 		} item;
+		struct entity_remote_player {
+			uint16_t slot; /* server player slot */
+			char name[17];
+			vec2 network_orient; /* target look (yaw, pitch) in radians */
+			float body_yaw;
+			float body_yaw_old;
+			struct item_data held;
+			struct item_data armor[4];
+			ptime_t punch_start;
+			bool punch_active;
+			bool punch_place;
+			/* riding: vehicle entity id + 1 (0 = on foot); the model is
+			 * glued to the vehicle so both move in sync */
+			uint32_t vehicle_id;
+			vec3 rider_off;
+		} remote_player;
 		struct entity_monster {
 			int id;
 			int frame;
@@ -185,6 +210,10 @@ struct entity {
 		    bool lit;
 			bool shared;
 			bool shared_now;
+			/* Server: position last sent to the clients and ticks since
+			 * then (monster_send_move) */
+			vec3 sent_pos;
+			int sent_age;
 		} monster;
 		struct entity_minecart {
 			float speed;
@@ -228,6 +257,9 @@ DICT_DEF2(dict_entity, uint32_t, M_BASIC_OPLIST, struct entity*, M_POD_OPLIST)
 #include "../world.h"
 
 void entity_local_player(uint32_t id, struct entity* e, struct world* w);
+/* client-only representation of another player */
+void entity_remote_player(uint32_t id, struct entity* e, struct world* w,
+						  uint16_t slot, const char* name);
 bool entity_local_player_block_collide(vec3 pos, struct block_info* blk_info);
 
 void entity_item(uint32_t id, struct entity* e, bool server, void* world,
@@ -290,6 +322,9 @@ void entities_client_render(dict_entity_t dict, struct camera* c,
 
 void entity_default_init(struct entity* e, bool server, void* world);
 void entity_default_teleport(struct entity* e, vec3 pos);
+/* client tick of a vehicle driven by another player: follow the network
+ * state; returns true while following (skip the own simulation) */
+bool entity_follow_network(struct entity* e);
 bool entity_default_client_tick(struct entity* e);
 
 void entity_shadow(struct entity* e, struct AABB* a, mat4 view);

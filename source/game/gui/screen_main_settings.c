@@ -17,6 +17,8 @@
 	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <stdio.h>
+
 #include "screen.h"
 #include "../../graphics/gui_util.h"
 #include "../../graphics/gfx_settings.h"
@@ -40,6 +42,8 @@ enum {
 	START_FULLSCREEN,
 	VERSION,
 	DEBUG_SET,
+	ACCOUNTS,
+	PLAYERS,
 };
 
 static int8_t menu;
@@ -54,12 +58,26 @@ static void screen_msettings_reset(struct screen* s, int width, int height) {
     menu = MAIN;
 }
 
+/* Buttons are laid out and clicked in render2D (same coordinates as the
+ * drawing and the pointer there); the click only records what to do, update
+ * does it at the frame boundary. */
+static int pending_choose = -1;
+static int pending_set = -1;
+
 static void choose(int m) {
+	pending_choose = m;
+}
+
+static void set(int s) {
+	pending_set = s;
+}
+
+static void do_choose(int m) {
 	gutil_button_new_menu();
     menu = m;
 }
 
-static void set(int s) {
+static void do_set(int s) {
 	switch (s) {
 		case QUIT:
 		screen_back();
@@ -68,19 +86,43 @@ static void set(int s) {
 		case DEBUG_SET:
 		gstate.settings.debug = !gstate.settings.debug;
 		break;
+
+		case ACCOUNTS:
+		screen_set(&screen_accounts);
+		break;
+
+		case PLAYERS:
+		screen_manage_players_open(&screen_msettings);
+		break;
 	}
 }
 
 static void screen_msettings_update(struct screen* s, float dt) {
-	// logische GUI-Groesse benutzen: in der update-Phase liefert gfx_width()
-	// die native Fenstergroesse, die Buttons werden aber in GUI-Koordinaten
-	// gezeichnet -> sonst stimmt die Zentrierung nicht.
-	int width = gfx_gui_width();
-	int height = gfx_gui_height();
-	float _px = 0, _py = 0, _pa;
-	bool _ptr = input_pointer(&_px, &_py, &_pa, 0);
-	if(_ptr) gfx_pointer_to_gui(&_px, &_py);
-    gutil_button_reset(0, _ptr, _px, _py);
+	if(pending_choose >= 0) {
+		int m = pending_choose;
+		pending_choose = -1;
+		do_choose(m);
+	}
+	if(pending_set >= 0) {
+		int v = pending_set;
+		pending_set = -1;
+		do_set(v);
+	}
+}
+
+static void screen_msettings_render2D(struct screen* s, int width, int height) {
+	gutil_bg();
+
+	float x, y, a;
+	bool avaiable = screen_pointer_local(0, width, height, &x, &y, &a);
+	float ptr_x = x, ptr_y = y;
+
+	/* the two button columns need about 720 x 320; smaller views (Wii,
+	 * split screen) get the whole layout scaled down */
+	int view_w = width, view_h = height;
+	gutil_fit_begin(view_w, view_h, 720, 320, &width, &height);
+	gutil_fit_pointer(&x, &y);
+    gutil_button_reset(0, avaiable, x, y);
 
 	switch (menu) {
         case DEBUG:
@@ -101,26 +143,25 @@ static void screen_msettings_update(struct screen* s, float dt) {
 #ifdef PLATFORM_PC
 			gutil_button(width/2 + 50, height/2 - 100, 300, 50, "Fullscreen", &choose, FULLSCREEN, 1, 0);	
 #endif
-			gutil_button(width/2 - 350, height/2 + 50, 300, 50, "World Generator", &choose, WORLD_GENERATOR, 0, 1);
+			gutil_button(width/2 - 350, height/2 - 25, 300, 50, "World Generator", &choose, WORLD_GENERATOR, 0, 1);
+			gutil_button(width/2 + 50, height/2 - 25, 300, 50,
+						 "Online accounts", &set, ACCOUNTS, 1, 1);
 
-			gutil_button(width/2 + 50,  height/2 + 50, 300, 50, "Back", &set, QUIT, 1, 1);
+			gutil_button(width/2 - 350, height/2 + 50, 300, 50, "Players",
+						 &set, PLAYERS, 0, 2);
+			/* Back last, bottom right */
+			gutil_button(width/2 + 50,  height/2 + 50, 300, 50, "Back", &set, QUIT, 1, 2);
         }
     }
 	gutil_button_update();
-}
+	gutil_button_render();
+	gutil_fit_end(view_w, view_h);
 
-static void screen_msettings_render2D(struct screen* s, int width, int height) {
-	gutil_bg();
-	 gutil_button_render();
-
-	gutil_license(width, height);
-
-	float x, y, a;
-	bool avaiable = screen_pointer_local(0, width, height, &x, &y, &a);
+	gutil_license(view_w, view_h);
 
 	if(avaiable) {
 		gfx_bind_texture_virtual(&texture_pointer);
-		gutil_texquad_rt_any(x, y, glm_rad(a), 0, 0, 256, 256, 
+		gutil_texquad_rt_any(ptr_x, ptr_y, glm_rad(a), 0, 0, 256, 256, 
 							 48 * GFX_GUI_SCALE, 48 * GFX_GUI_SCALE);
 	}
 }

@@ -79,6 +79,80 @@ static void cc_pool_return(uint8_t* p) {
 		g_cc_free[g_cc_free_n++] = p;
 }
 
+/* ---- Shared all-air buffer --------------------------------------------------
+ * Above the terrain most chunks hold nothing but air with full sky light (2-3
+ * of the 8 chunks of a column). They all point to this one read-only buffer
+ * instead of their own 10 KB, and need no mesh. Writes go through
+ * chunk_make_writable(). Main thread only, like all chunk writes. */
+static uint8_t* chunk_air_template(void) {
+	static uint8_t* air = NULL;
+	if(!air) {
+		air = malloc(CLIENT_CHUNK_BLOCK_BYTES);
+		if(!air)
+			return NULL;
+		/* per pair of blocks: type, type, light, light, metadata */
+		for(size_t k = 0; k < CLIENT_CHUNK_BLOCK_BYTES; k += 5) {
+			air[k + 0] = BLOCK_AIR;
+			air[k + 1] = BLOCK_AIR;
+			air[k + 2] = 0x0F; /* torch 0, sky 15 */
+			air[k + 3] = 0x0F;
+			air[k + 4] = 0;
+		}
+	}
+	return air;
+}
+
+static void chunk_release_blocks(struct chunk* c) {
+	if(c->blocks_shared)
+		return;
+	if(c->blocks_pooled)
+		cc_pool_return(c->blocks);
+	else
+		free(c->blocks);
+}
+
+static void chunk_make_writable(struct chunk* c) {
+	if(!c->blocks_shared)
+		return;
+
+	uint8_t* own = cc_pool_take();
+	bool pooled = own != NULL;
+	if(!own)
+		own = malloc(CLIENT_CHUNK_BLOCK_BYTES);
+	assert(own);
+
+	memcpy(own, c->blocks, CLIENT_CHUNK_BLOCK_BYTES);
+	c->blocks = own;
+	c->blocks_pooled = pooled;
+	c->blocks_shared = false;
+}
+
+static void chunk_clear_mesh(struct chunk* c) {
+	for(int k = 0; k < 13; k++) {
+		if(c->has_displist[k])
+			displaylist_destroy(c->mesh + k);
+		c->has_displist[k] = false;
+	}
+	for(int k = 0; k < 6; k++)
+		c->reachable[k] = 0x3F; /* air: see-through from every side */
+}
+
+bool chunk_share_air(struct chunk* c) {
+	assert(c);
+	uint8_t* air = chunk_air_template();
+	if(!air)
+		return false;
+
+	chunk_release_blocks(c);
+	c->blocks = air;
+	c->blocks_pooled = false;
+	c->blocks_shared = true;
+	c->has_spawner = false;
+	c->has_enchanting_table = false;
+	chunk_clear_mesh(c);
+	return true;
+}
+
 #define CHUNK_INDEX(x, y, z) ((x) + ((z) + (y) * CHUNK_SIZE) * CHUNK_SIZE)
 #define CHUNK_LIGHT_INDEX(x, y, z)                                             \
 	((x) + ((z) + (y) * (CHUNK_SIZE + 2)) * (CHUNK_SIZE + 2))
@@ -89,6 +163,8 @@ void chunk_init(struct chunk* c, struct world* world, w_coord_t x, w_coord_t y,
 
 	memset(c->mesh, 0, sizeof(c->mesh));
 
+	c->blocks_shared = false;
+	c->ds_in_budget = true;
 	c->blocks = cc_pool_take();
 	if(c->blocks) {
 		c->blocks_pooled = true;
@@ -108,12 +184,20 @@ void chunk_init(struct chunk* c, struct world* world, w_coord_t x, w_coord_t y,
 	for(int k = 0; k < 13; k++)
 		c->has_displist[k] = false;
 	c->rebuild_displist = false;
+	c->rebuild_priority = false;
 	c->rebuild_displist_deferred = false;
 	c->has_spawner = false;
 	c->has_enchanting_table = false;
 	c->world = world;
 	c->reference_count = 0;
 	c->gpu_adopt_stamp = 0;
+	/* Until the mesher has computed the real face connectivity, treat the
+	 * chunk as see-through from every side. It used to be left unset
+	 * (usually 0 = opaque): every chunk still waiting for the mesher hid
+	 * everything behind it from the visibility search, depending on the
+	 * viewing direction. */
+	for(int k = 0; k < 6; k++)
+		c->reachable[k] = 0x3F;
 	c->tmp_data.visit_stamp = 0;
 	c->tmp_data.from = SIDE_MAX;
 	c->tmp_data.used_exit_sides = 0;
@@ -128,10 +212,7 @@ void chunk_init(struct chunk* c, struct world* world, w_coord_t x, w_coord_t y,
 static void chunk_destroy(struct chunk* c) {
 	assert(c);
 
-	if(c->blocks_pooled)
-		cc_pool_return(c->blocks);
-	else
-		free(c->blocks);
+	chunk_release_blocks(c);
 
 	for(int k = 0; k < 13; k++) {
 		if(c->has_displist[k])
@@ -264,6 +345,7 @@ void chunk_set_light(struct chunk* c, c_coord_t x, c_coord_t y, c_coord_t z,
 	size_t idx = CHUNK_INDEX(x, y, z) / 2 * 5;
 	size_t off = CHUNK_INDEX(x, y, z) % 2;
 
+	chunk_make_writable(c);
 	c->blocks[idx + off + 2] = light;
 	c->rebuild_displist = true;
 
@@ -297,6 +379,7 @@ void chunk_set_block_raw(struct chunk* c, c_coord_t x, c_coord_t y,
 	size_t idx = CHUNK_INDEX(x, y, z) / 2 * 5;
 	size_t off = CHUNK_INDEX(x, y, z) % 2;
 
+	chunk_make_writable(c);
 	c->blocks[idx + off + 0] = blk.type;
 	c->blocks[idx + off + 2] = (blk.torch_light << 4) | blk.sky_light;
 	c->blocks[idx + 4] = (c->blocks[idx + 4] & ~(0x0F << (off * 4)))
@@ -310,6 +393,14 @@ void chunk_set_block_raw(struct chunk* c, c_coord_t x, c_coord_t y,
 bool chunk_check_built(struct chunk* c) {
 	assert(c);
 
+	if(c->blocks_shared) {
+		/* all air: nothing to mesh */
+		c->rebuild_displist = false;
+		c->rebuild_displist_deferred = false;
+		c->rebuild_priority = false;
+		return false;
+	}
+
 	if(!c->rebuild_displist && c->rebuild_displist_deferred
 	   && time_diff_ms(c->rebuild_displist_deferred_at, time_get()) >= 0) {
 		c->rebuild_displist = true;
@@ -319,6 +410,7 @@ bool chunk_check_built(struct chunk* c) {
 	if(c->rebuild_displist) {
 		if(chunk_mesher_send(c)) {
 			c->rebuild_displist = false;
+			c->rebuild_priority = false;
 		} else {
 			static unsigned long mesh_queue_failures;
 			mesh_queue_failures++;
@@ -351,11 +443,68 @@ static void check_matrix_set(struct chunk* c, bool* needs_matrix) {
 	}
 }
 
+#ifdef PLATFORM_DS
+/* Quad vertices of one pass, only of the sides chunk_render draws from the
+ * camera position (summing all six overestimated chunks next to the camera
+ * about twice). */
+static size_t chunk_ds_pass_vertices(struct chunk* c, bool pass, float x,
+									 float y, float z) {
+	const int offset = pass ? 6 : 0;
+	const bool side_drawn[6] = {
+		[SIDE_TOP] = y > c->y,
+		[SIDE_BOTTOM] = y < c->y + CHUNK_SIZE,
+		[SIDE_LEFT] = x < c->x + CHUNK_SIZE,
+		[SIDE_RIGHT] = x > c->x,
+		[SIDE_FRONT] = z < c->z + CHUNK_SIZE,
+		[SIDE_BACK] = z > c->z,
+	};
+	size_t vertices = 0;
+	for(int k = 0; k < 6; k++) {
+		if(side_drawn[k] && c->has_displist[k + offset])
+			vertices += displaylist_ds_vertex_count(c->mesh + k + offset);
+	}
+	if(!pass && c->has_displist[12])
+		vertices += displaylist_ds_vertex_count(c->mesh + 12);
+	return vertices;
+}
+
+/* Translucent vertices (water) of the chunks drawn so far in the opaque
+ * pass; their translucent pass comes after all opaque geometry. */
+static size_t chunk_ds_water_promised;
+
+void chunk_ds_frame_begin(void) {
+	chunk_ds_water_promised = 0;
+	gfx_ds_chunks_begin();
+}
+#endif
+
 void chunk_render(struct chunk* c, bool pass, float x, float y, float z) {
 	assert(c);
 
 	bool needs_matrix = true;
 	int offset = pass ? 6 : 0;
+
+#ifdef PLATFORM_DS
+	/* DS geometry budget (6144 vertices per frame). The opaque pass draws a
+	 * chunk only if, besides its own geometry, its water and the water
+	 * promised to the chunks before it still fit; the translucent pass then
+	 * draws exactly these chunks. Before, the water pass came last and was
+	 * dropped behind the full budget: water vanished depending on the view.
+	 * A chunk that does not fit is left out on its own, the smaller ones
+	 * behind it are still drawn. */
+	if(pass) {
+		if(!c->ds_in_budget)
+			return;
+	} else {
+		size_t opaque = chunk_ds_pass_vertices(c, false, x, y, z);
+		size_t water = chunk_ds_pass_vertices(c, true, x, y, z);
+		c->ds_in_budget = opaque + water == 0
+			|| gfx_ds_world_fits(opaque + water + chunk_ds_water_promised);
+		if(!c->ds_in_budget)
+			return;
+		chunk_ds_water_promised += water;
+	}
+#endif
 
 	if(y < c->y + CHUNK_SIZE && c->has_displist[SIDE_BOTTOM + offset]) {
 		check_matrix_set(c, &needs_matrix);
