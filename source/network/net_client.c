@@ -32,6 +32,7 @@
 #include "net_conn.h"
 #include "net_socket.h"
 #include "protocol.h"
+#include "skin_table.h"
 #include "server_interface.h"
 #include "server_out.h"
 #ifdef PLATFORM_DS
@@ -82,7 +83,7 @@ static uint8_t map_slot(uint16_t slot) {
 /* frees what an RPC owns on the heap (the receiver owns it) */
 static void free_payload(struct server_rpc* call) {
 	if(call->type == SRPC_PLAYER_SKIN)
-		free(call->payload.player_skin.skin);
+		skin_data_free(call->payload.player_skin.skin);
 }
 
 /* A blocking send (svin_rpc_send) cannot report a failure, so the call is

@@ -192,6 +192,8 @@ struct device {
 	uint16_t skin_len;
 	uint8_t skin_mii[LOBBY_SKIN_MII_LEN];
 	bool skin_has_mii;
+	uint8_t* skin_parts; /* malloc'd by the reader */
+	uint32_t skin_parts_len;
 };
 
 static bool dev_open(struct device* k, const char* id, const char* secret) {
@@ -260,10 +262,13 @@ static void dev_run(struct device* k, uint32_t ms) {
 						= lobby_read_skin_rev(&r, id, &k->skin_ok_rev);
 				} break;
 				case LMSG_SKIN_DATA:
+					free(k->skin_parts);
+					k->skin_parts = NULL;
 					if(lobby_read_skin(&r, k->skin_id, &k->skin_rev,
 									   k->skin_recipe, &k->skin_recipe_len,
 									   k->skin_png, &k->skin_len,
-									   k->skin_mii, &k->skin_has_mii))
+									   k->skin_mii, &k->skin_has_mii,
+									   &k->skin_parts, &k->skin_parts_len))
 						k->skin_data_count++;
 					break;
 				case LMSG_JOIN_SESSION: {
@@ -393,6 +398,8 @@ static const struct lobby_player* friend_named(const struct device* k,
 }
 
 /* upload a skin; the answer lands in k->skin_ok_rev */
+static uint8_t test_parts[3000];
+
 static void dev_skin_put(struct device* k, const char* id, const uint8_t* png,
 						 size_t len, const uint8_t* mii) {
 	k->got_skin_ok = false;
@@ -400,8 +407,10 @@ static void dev_skin_put(struct device* k, const char* id, const uint8_t* png,
 	for(int i = 0; i < 18; i++)
 		recipe[i] = (uint8_t)i;
 	size_t f = net_conn_begin(&k->c, (enum proto_msg)LMSG_SKIN_PUT);
+	/* a Mii comes with its finished parts */
 	lobby_write_skin(&k->c.out, id, 0, recipe, sizeof(recipe), png,
-					 (uint16_t)len, mii);
+					 (uint16_t)len, mii, mii ? test_parts : NULL,
+					 mii ? sizeof(test_parts) : 0);
 	net_conn_end(&k->c, f);
 	dev_run(k, 150);
 }
@@ -480,6 +489,8 @@ int main(void) {
 	const char* secC = "00112233445566778899aabbccddeeff";
 	const char* idS = "5151515151515151"; /* second console of alice */
 	const char* secS = "0123456789abcdef0123456789abcdef";
+	for(size_t i = 0; i < sizeof(test_parts); i++)
+		test_parts[i] = (uint8_t)(i * 7);
 	const char* port_env = getenv("CAVEX_TEST_LOBBY_PORT");
 	if(port_env && atoi(port_env) > 0 && atoi(port_env) < 65535) {
 		PORT = (uint16_t)atoi(port_env);
@@ -760,6 +771,9 @@ int main(void) {
 			  "pushed to the other console (%d)", S.skin_data_count);
 		CHECK(S.skin_has_mii && !memcmp(S.skin_mii, mii, sizeof(mii)),
 			  "the Mii comes along");
+		CHECK(S.skin_parts_len == sizeof(test_parts) && S.skin_parts
+				  && !memcmp(S.skin_parts, test_parts, sizeof(test_parts)),
+			  "the Mii's parts come along (%u)", S.skin_parts_len);
 		CHECK(O.skin_data_count == 0, "not to a console with an older game");
 		CHECK(A.skin_data_count == 0, "not back to the uploader");
 
@@ -778,6 +792,7 @@ int main(void) {
 				  && !memcmp(A.skin_png, png2, len2),
 			  "the first console gets the newer skin");
 		CHECK(!A.skin_has_mii, "a skin without a Mii has none");
+		CHECK(A.skin_parts_len == 0, "and no parts");
 
 		/* refusals: another account's player, garbage */
 		dev_skin_put(&C, alice_skin_id, png1, len1, NULL);

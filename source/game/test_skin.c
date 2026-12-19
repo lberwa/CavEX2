@@ -33,6 +33,7 @@
 #include "skin.h"
 #include "skin_builder.h"
 #include "../miikit/mii.h"
+#include "mii_parts.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond, ...)                                                       \
@@ -248,6 +249,33 @@ static void test_mii_file(void) {
 	memset(mii, 0, sizeof(mii));
 	skin_save("abc", pattern, &r, mii);
 	CHECK(!skin_load_mii("abc", back), "an empty Mii is no Mii");
+}
+
+/* the finished Mii (mii_parts) is kept beside the skin */
+static void test_parts_file(void) {
+	struct skin_recipe r = sample_recipe();
+	uint8_t mii[SKIN_MII_LEN];
+	for(int i = 0; i < SKIN_MII_LEN; i++)
+		mii[i] = (uint8_t)(i + 1);
+	uint8_t blob[300];
+	for(size_t i = 0; i < sizeof(blob); i++)
+		blob[i] = (uint8_t)(i * 3);
+	skin_save("abc", pattern, &r, mii);
+	CHECK(skin_save_parts("abc", blob, sizeof(blob)), "save parts");
+	uint8_t* back = NULL;
+	size_t len = 0;
+	CHECK(skin_load_parts("abc", &back, &len) && len == sizeof(blob)
+			  && !memcmp(back, blob, len),
+		  "parts read back");
+	free(back);
+	/* saved without a Mii: the parts are gone too */
+	skin_save("abc", pattern, &r, NULL);
+	CHECK(!skin_load_parts("abc", &back, &len), "parts kept without a Mii");
+	skin_save("abc", pattern, &r, mii);
+	skin_save_parts("abc", blob, sizeof(blob));
+	skin_delete("abc");
+	CHECK(!skin_load_parts("abc", &back, &len), "parts kept after delete");
+	CHECK(!skin_save_parts("../x", blob, sizeof(blob)), "bad id");
 }
 
 static void test_bad_json(void) {
@@ -491,6 +519,136 @@ static void test_mii_valid(void) {
 	CHECK(!skin_mii_valid(NULL), "NULL");
 }
 
+/* ---- the finished Mii a Wii sends (mii_parts) ---- */
+
+static int16_t mp_pos[3 * 4] = {0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 100};
+static int8_t mp_nrm[3 * 4] = {0, 0, 64, 0, 0, 64, 0, 0, 64, 0, 0, 64};
+static int16_t mp_st[2 * 4] = {0, 0, 256, 0, 0, 256, 256, 256};
+static uint16_t mp_idx[6] = {0, 1, 2, 1, 3, 2};
+static uint8_t mp_tex[8 * 4 * 2];
+
+static void sample_parts(struct mii_parts* p) {
+	memset(p, 0, sizeof(*p));
+	p->body_scale[0] = 1.5F;
+	p->head_y = 42.0F;
+	p->shoulder[0] = -7.25F;
+	p->arm_len = 20.0F;
+	for(size_t i = 0; i < sizeof(mp_tex); i++)
+		mp_tex[i] = (uint8_t)(i * 13);
+	p->tex[MII_PARTS_TEX_MASK] = (struct mii_parts_tex) {8, 4, 0, 1, mp_tex};
+	struct mii_parts_mesh* m = &p->part[3];
+	m->nverts = 4;
+	m->pos_frac = 6;
+	m->st_frac = 8;
+	m->color = 0x11223344;
+	m->tex = MII_PARTS_TEX_MASK;
+	m->flip = 1;
+	m->pos = mp_pos;
+	m->nrm = mp_nrm;
+	m->st = mp_st;
+	m->corners = 6;
+	m->idx = mp_idx;
+}
+
+static void test_mii_parts_roundtrip(void) {
+	struct mii_parts in, out;
+	sample_parts(&in);
+	uint8_t* blob;
+	size_t len;
+	CHECK(mii_parts_write(&in, &blob, &len), "write");
+	CHECK(mii_parts_parse(blob, len, &out), "parse");
+	CHECK(out.body_scale[0] == 1.5F && out.head_y == 42.0F
+			  && out.shoulder[0] == -7.25F && out.arm_len == 20.0F,
+		  "scalars");
+	const struct mii_parts_tex* t = &out.tex[MII_PARTS_TEX_MASK];
+	CHECK(t->w == 8 && t->h == 4 && t->wrap_t == 1
+			  && !memcmp(t->rgb5a3, mp_tex, sizeof(mp_tex)),
+		  "texture");
+	CHECK(out.tex[MII_PARTS_TEX_FACE].w == 0, "missing texture stays missing");
+	const struct mii_parts_mesh* m = &out.part[3];
+	CHECK(m->nverts == 4 && m->pos_frac == 6 && m->st_frac == 8
+			  && m->color == 0x11223344 && m->tex == MII_PARTS_TEX_MASK
+			  && m->flip == 1,
+		  "mesh header");
+	CHECK(!memcmp(m->pos, mp_pos, sizeof(mp_pos))
+			  && !memcmp(m->nrm, mp_nrm, sizeof(mp_nrm))
+			  && !memcmp(m->st, mp_st, sizeof(mp_st)) && m->corners == 6
+			  && !memcmp(m->idx, mp_idx, sizeof(mp_idx)),
+		  "mesh data");
+	CHECK(out.part[0].nverts == 0 && out.part[15].nverts == 0, "empty parts");
+	mii_parts_free(&out);
+
+	/* every cut short is refused */
+	bool all_refused = true;
+	for(size_t n = 0; n < len; n++) {
+		if(mii_parts_parse(blob, n, &out)) {
+			all_refused = false;
+			mii_parts_free(&out);
+		}
+	}
+	CHECK(all_refused, "a truncated blob was accepted");
+	blob[0] ^= 1;
+	CHECK(!mii_parts_parse(blob, len, &out), "bad magic accepted");
+	free(blob);
+	CHECK(!mii_parts_parse(NULL, 0, &out), "NULL accepted");
+}
+
+static void test_mii_parts_rejects(void) {
+	struct mii_parts in, out;
+	uint8_t* blob;
+	size_t len;
+
+	sample_parts(&in);
+	uint16_t bad_idx[6] = {0, 1, 2, 1, 3, 4}; /* 4 >= nverts */
+	in.part[3].idx = bad_idx;
+	CHECK(mii_parts_write(&in, &blob, &len), "write bad index");
+	CHECK(!mii_parts_parse(blob, len, &out), "index out of range accepted");
+	free(blob);
+
+	sample_parts(&in);
+	in.part[3].corners = 5; /* not whole triangles */
+	CHECK(mii_parts_write(&in, &blob, &len), "write 5 corners");
+	CHECK(!mii_parts_parse(blob, len, &out), "5 corners accepted");
+	free(blob);
+
+	sample_parts(&in);
+	in.part[3].tex = 9; /* no such texture */
+	CHECK(mii_parts_write(&in, &blob, &len), "write bad texture");
+	CHECK(!mii_parts_parse(blob, len, &out), "texture 9 accepted");
+	free(blob);
+
+	sample_parts(&in);
+	static uint8_t big[2048 * 4 * 2];
+	in.tex[MII_PARTS_TEX_MASK] = (struct mii_parts_tex) {2048, 4, 0, 0, big};
+	CHECK(mii_parts_write(&in, &blob, &len), "write a huge texture");
+	CHECK(!mii_parts_parse(blob, len, &out), "width 2048 accepted");
+	free(blob);
+}
+
+/* RGB5A3 tiles back to RGBA */
+static void test_mii_parts_rgba(void) {
+	/* one 4x4 tile: texel 0 opaque red, texel 1 half-transparent blue,
+	 * texel 5 (x 1, y 1) opaque white */
+	uint8_t tiles[4 * 4 * 2];
+	memset(tiles, 0, sizeof(tiles));
+	tiles[0] = 0xFC; /* 1 11111 00000 00000 */
+	tiles[1] = 0x00;
+	tiles[2] = 0x40; /* 0 100 0000 0000 1111: alpha 4/7 */
+	tiles[3] = 0x0F;
+	tiles[10] = 0xFF;
+	tiles[11] = 0xFF;
+	struct mii_parts_tex t = {4, 4, 0, 0, tiles};
+	uint8_t rgba[4 * 4 * 4];
+	mii_parts_rgba(&t, rgba);
+	CHECK(rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0 && rgba[3] == 255,
+		  "red %d %d %d %d", rgba[0], rgba[1], rgba[2], rgba[3]);
+	CHECK(rgba[4] == 0 && rgba[5] == 0 && rgba[6] == 255 && rgba[7] > 130
+			  && rgba[7] < 160,
+		  "blue %d %d %d %d", rgba[4], rgba[5], rgba[6], rgba[7]);
+	const uint8_t* w = rgba + (1 + 1 * 4) * 4;
+	CHECK(w[0] == 255 && w[1] == 255 && w[2] == 255 && w[3] == 255, "white");
+}
+
 static void test_parts_missing(void) {
 	CHECK(skin_parts_load("does_not_exist") == 0, "found parts");
 	struct skin_recipe r;
@@ -521,6 +679,7 @@ int main(void) {
 	test_sync_state();
 	test_store();
 	test_mii_file();
+	test_parts_file();
 	test_bad_json();
 	test_delete();
 	test_path_safety();
@@ -531,6 +690,9 @@ int main(void) {
 	test_atlas_layout();
 	test_recipe_from_mii();
 	test_mii_valid();
+	test_mii_parts_roundtrip();
+	test_mii_parts_rejects();
+	test_mii_parts_rgba();
 	test_palette_color();
 
 	remove(TEST_DIR "/abc.png");

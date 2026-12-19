@@ -122,8 +122,16 @@ void screen_skin_editor_open(const char* id, const char* name,
 	if(!skin_load_recipe(player_id, &recipe))
 		skin_recipe_default(&recipe);
 	has_mii = skin_load_mii(player_id, mii_data);
-	if(has_mii)
+	if(has_mii) {
 		mii_render_prepare(mii_data);
+		/* a PC draws it from the finished Mii a Wii made */
+		uint8_t* parts;
+		size_t parts_len;
+		if(skin_load_parts(player_id, &parts, &parts_len)) {
+			mii_render_set_parts(mii_data, parts, parts_len);
+			free(parts);
+		}
+	}
 	snprintf(mii_label, sizeof(mii_label), "%s", has_mii ? "Mii: chosen" : "Mii ...");
 	yaw = 30.0F;
 	pitch = -10.0F;
@@ -200,6 +208,13 @@ static void screen_skin_editor_update(struct screen* s, float dt) {
 			skin_compose(&recipe, rgba);
 			ok = skin_save(player_id, rgba, &recipe, has_mii ? mii_data : NULL);
 			free(rgba);
+		}
+		/* the finished Mii for consoles without the Mii faces (Wii only) */
+		uint8_t* parts;
+		size_t parts_len;
+		if(ok && has_mii && mii_render_export(mii_data, &parts, &parts_len)) {
+			skin_save_parts(player_id, parts, parts_len);
+			free(parts);
 		}
 		if(ok)
 			lobby_client_skin_saved(player_id);

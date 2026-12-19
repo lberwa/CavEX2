@@ -1074,6 +1074,28 @@ void gfx_draw_quads(size_t vertex_count, const int16_t* vertices,
 	glDisableVertexAttribArray(2);
 }
 
+/* Triangles with float positions and texture coordinates in 0..1 (round
+ * Miis, platform/pc/mii_render.c). */
+void gfx_pc_draw_triangles(size_t vertex_count, const float* vertices,
+						   const uint8_t* colors, const float* texcoords) {
+	const float prev_scale_x = current_tex_scale_x;
+	const float prev_scale_y = current_tex_scale_y;
+	gfx_set_tex_scale(1.0F, 1.0F);
+
+	glEnableVertexAttribArray(0);
+	glEnableVertexAttribArray(1);
+	glEnableVertexAttribArray(2);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, vertices);
+	glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, 0, colors);
+	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, texcoords);
+	glDrawArrays(GL_TRIANGLES, 0, (GLsizei)vertex_count);
+	glDisableVertexAttribArray(0);
+	glDisableVertexAttribArray(1);
+	glDisableVertexAttribArray(2);
+
+	gfx_set_tex_scale(prev_scale_x, prev_scale_y);
+}
+
 void gfx_draw_quads_flt(size_t vertex_count, const float* vertices,
 						const uint8_t* colors, const float* texcoords) {
 	assert(vertices && colors && texcoords);

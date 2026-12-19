@@ -26,8 +26,10 @@
 
 #include "mii_render.h"
 
-#ifdef PLATFORM_WII
+#if defined(PLATFORM_WII)
 #include "wii/mii_render.c"
+#elif defined(PLATFORM_PC) && !defined(CAVEX_HEADLESS)
+#include "pc/mii_render.c"
 #else
 /* no round Miis on this platform: the skin is drawn */
 bool mii_render_available(void) {
@@ -35,6 +37,13 @@ bool mii_render_available(void) {
 }
 
 void mii_render_prepare(const uint8_t* mii) { }
+
+void mii_render_set_parts(const uint8_t* mii, const uint8_t* blob, size_t len) {
+}
+
+bool mii_render_export(const uint8_t* mii, uint8_t** blob, size_t* len) {
+	return false;
+}
 
 bool mii_render_player(const uint8_t* mii, float mv[4][4], float head_pitch,
 					   float head_yaw, float foot_angle, float arm_left,

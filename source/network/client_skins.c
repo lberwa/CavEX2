@@ -102,12 +102,27 @@ void clin_skins_world_loaded(void) {
 		skin_tex_set(local_skins + i, png, len, has_mii ? mii : NULL);
 		if(!local_skins[i].ok)
 			continue;
-		struct skin_data* d = malloc(sizeof(*d) + len);
+		struct skin_data* d = calloc(1, sizeof(*d) + len);
 		if(!d)
 			continue;
 		d->png_len = (uint16_t)len;
 		memcpy(d->mii, local_skins[i].mii, sizeof(d->mii));
 		memcpy(d->png, png, len);
+		/* the finished Mii for consoles without the Mii faces */
+		size_t parts_len;
+		if(local_skins[i].has_mii) {
+			bool have = skin_load_parts(id, &d->parts, &parts_len);
+			/* a skin saved before the parts existed: a Wii makes them now */
+			if(!have
+			   && mii_render_export(local_skins[i].mii, &d->parts, &parts_len)) {
+				skin_save_parts(id, d->parts, parts_len);
+				have = true;
+			}
+			if(have) {
+				d->parts_len = (uint32_t)parts_len;
+				mii_render_set_parts(local_skins[i].mii, d->parts, parts_len);
+			}
+		}
 		/* the server frees d */
 		svin_rpc_send(&(struct server_rpc) {
 			RPC_PLAYER_ID(i)
@@ -130,6 +145,13 @@ void clin_skins_remote(uint16_t slot) {
 	uint8_t* png = malloc(SKIN_PNG_MAX);
 	size_t len = png ? skin_table_get(slot, png, mii) : 0;
 	skin_tex_set(remote_skins[slot], png, len, mii);
+	if(remote_skins[slot]->has_mii) {
+		uint8_t* parts;
+		size_t parts_len = skin_table_get_parts(slot, &parts);
+		if(parts_len)
+			mii_render_set_parts(remote_skins[slot]->mii, parts, parts_len);
+		free(parts);
+	}
 	free(png);
 }
 

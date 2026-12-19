@@ -80,6 +80,11 @@ bool skin_load_mii(const char* player_id, uint8_t mii[SKIN_MII_LEN]);
 bool skin_load_recipe(const char* player_id, struct skin_recipe* r);
 void skin_delete(const char* player_id);
 
+/* the finished Mii for consoles without the Mii faces (game/mii_parts.h)
+ * as <id>.miip; a save without a Mii removes it. *blob is malloc'd. */
+bool skin_save_parts(const char* player_id, const uint8_t* blob, size_t len);
+bool skin_load_parts(const char* player_id, uint8_t** blob, size_t* len);
+
 /* Sync with the lobby (kept in <id>.json): rev = revision of the lobby's
  * copy this skin is based on (0 = never synced), dirty = edited here since.
  * skin_save marks the skin dirty and keeps its rev. */

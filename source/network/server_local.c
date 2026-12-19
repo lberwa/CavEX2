@@ -21,6 +21,7 @@
 #include "../platform/big_bss.h"
 #include "../platform/debug_log.h"
 #include "skin_table.h"
+#include "../game/mii_parts.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2963,7 +2964,19 @@ static void server_local_player_skin(struct server_local* s, int slot,
 	memset(mii, 0, sizeof(mii));
 	if(d && skin_mii_valid(d->mii))
 		memcpy(mii, d->mii, sizeof(mii));
-	bool ok = rgba && skin_table_put((uint16_t)slot, d->png, d->png_len, mii);
+	/* the finished Mii only with a Mii, and only if it is well formed */
+	const uint8_t* parts = NULL;
+	size_t parts_len = 0;
+	struct mii_parts check;
+	if(d && d->parts && skin_mii_valid(mii)
+	   && mii_parts_parse(d->parts, d->parts_len, &check)) {
+		mii_parts_free(&check);
+		parts = d->parts;
+		parts_len = d->parts_len;
+	}
+	bool ok = rgba
+		&& skin_table_put((uint16_t)slot, d->png, d->png_len, mii, parts,
+						  parts_len);
 	free(rgba);
 	if(!ok)
 		skin_table_remove((uint16_t)slot);
@@ -2992,7 +3005,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		|| (pid >= SVOUT_LOCAL_SLOTS && !s->players[pid]->active);
 	if(gone) {
 		if(call->type == SRPC_PLAYER_SKIN)
-			free(call->payload.player_skin.skin);
+			skin_data_free(call->payload.player_skin.skin);
 		return;
 	}
 	struct server_player* player = s->players[pid];
@@ -4040,7 +4053,7 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		} break;
 		case SRPC_PLAYER_SKIN:
 			server_local_player_skin(s, pid, call->payload.player_skin.skin);
-			free(call->payload.player_skin.skin);
+			skin_data_free(call->payload.player_skin.skin);
 			break;
 		/* handled before the switch */
 		case SRPC_PLAYER_JOIN:

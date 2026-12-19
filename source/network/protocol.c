@@ -292,6 +292,12 @@ bool proto_write_server_rpc(struct wire_buf* b, const struct server_rpc* c,
 			wire_bytes(b, d ? d->mii : no_mii, SKIN_MII_LEN);
 			if(len)
 				wire_bytes(b, d->png, len);
+			uint32_t parts = d && d->parts && d->parts_len <= MII_PARTS_MAX
+				? d->parts_len
+				: 0;
+			wire_u32(b, parts);
+			if(parts)
+				wire_bytes(b, d->parts, parts);
 		} break;
 		case SRPC_VEHICLE_STATE:
 			wire_u32(b, c->payload.vehicle_state.entity_id);
@@ -452,7 +458,11 @@ enum proto_result proto_read_server_rpc(struct wire_reader* r,
 			const uint8_t* mii = wire_get_view(r, SKIN_MII_LEN);
 			const uint8_t* png = len <= SKIN_PNG_MAX ? wire_get_view(r, len)
 													 : NULL;
-			if(r->err || !mii || !png)
+			uint32_t parts_len = wire_get_u32(r);
+			const uint8_t* parts = parts_len <= MII_PARTS_MAX
+				? wire_get_view(r, parts_len)
+				: NULL;
+			if(r->err || !mii || !png || (parts_len && !parts))
 				return PROTO_ERROR;
 			struct skin_data* d = malloc(sizeof(*d) + len);
 			if(!d)
@@ -460,6 +470,12 @@ enum proto_result proto_read_server_rpc(struct wire_reader* r,
 			d->png_len = len;
 			memcpy(d->mii, mii, SKIN_MII_LEN);
 			memcpy(d->png, png, len);
+			d->parts_len = 0;
+			d->parts = parts_len ? malloc(parts_len) : NULL;
+			if(d->parts) {
+				d->parts_len = parts_len;
+				memcpy(d->parts, parts, parts_len);
+			}
 			c->payload.player_skin.skin = d;
 		} break;
 		case SRPC_VEHICLE_STATE:
@@ -782,12 +798,20 @@ bool proto_write_client_rpc(struct wire_buf* b, const struct client_rpc* c,
 			size_t len = png ? skin_table_get(c->payload.player_skin.slot,
 											  png, mii)
 							 : 0;
+			uint8_t* parts = NULL;
+			size_t parts_len
+				= len ? skin_table_get_parts(c->payload.player_skin.slot, &parts)
+					  : 0;
 			wire_u32(b, c->payload.player_skin.entity_id);
 			wire_u16(b, c->payload.player_skin.slot);
 			wire_u16(b, (uint16_t)len);
 			wire_bytes(b, mii, SKIN_MII_LEN);
 			if(len)
 				wire_bytes(b, png, len);
+			wire_u32(b, (uint32_t)parts_len);
+			if(parts_len)
+				wire_bytes(b, parts, parts_len);
+			free(parts);
 			free(png);
 		} break;
 		/* no payload */
@@ -997,12 +1021,22 @@ enum proto_result proto_read_client_rpc(struct wire_reader* r,
 			const uint8_t* mii = wire_get_view(r, SKIN_MII_LEN);
 			const uint8_t* png = len <= SKIN_PNG_MAX ? wire_get_view(r, len)
 													 : NULL;
-			if(r->err || !mii || !png)
+			uint32_t parts_len = wire_get_u32(r);
+			const uint8_t* parts = parts_len <= MII_PARTS_MAX
+				? wire_get_view(r, parts_len)
+				: NULL;
+			if(r->err || !mii || !png || (parts_len && !parts))
 				return PROTO_ERROR;
+#if defined(PLATFORM_WII) || defined(PLATFORM_DS)
+			/* the Wii builds its Miis itself, the DS shows the skin only:
+			 * no memory for the finished Mii */
+			parts_len = 0;
+#endif
 			/* stored for the client; len 0: the player has no skin (any
 			 * more). A full table just means the default skin. */
 			if(len)
-				skin_table_put(c->payload.player_skin.slot, png, len, mii);
+				skin_table_put(c->payload.player_skin.slot, png, len, mii,
+							   parts, parts_len);
 			else
 				skin_table_remove(c->payload.player_skin.slot);
 		} break;

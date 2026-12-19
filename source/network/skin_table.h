@@ -31,26 +31,36 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../game/mii_parts.h"
 #include "../game/skin.h"
 
 #define SKIN_TABLE_MAX_SLOTS 1024
 
-/* SRPC_PLAYER_SKIN payload, malloc'd with png_len bytes after it; the
- * receiver of the RPC frees it */
+/* SRPC_PLAYER_SKIN payload, malloc'd with png_len bytes after it, parts
+ * malloc'd of its own (the finished Mii, game/mii_parts.h, or NULL); the
+ * receiver of the RPC frees it with skin_data_free */
 struct skin_data {
 	uint16_t png_len;
 	uint8_t mii[SKIN_MII_LEN];
+	uint32_t parts_len;
+	uint8_t* parts;
 	uint8_t png[];
 };
 
+void skin_data_free(struct skin_data* d);
+
 void skin_table_init(void);
 void skin_table_clear(void);
-/* copies; false for slot >= SKIN_TABLE_MAX_SLOTS, len 0 or > SKIN_PNG_MAX */
+/* copies; false for slot >= SKIN_TABLE_MAX_SLOTS, len 0 or > SKIN_PNG_MAX,
+ * parts_len > MII_PARTS_MAX (parts NULL or parts_len 0: none) */
 bool skin_table_put(uint16_t slot, const uint8_t* png, size_t len,
-					const uint8_t mii[SKIN_MII_LEN]);
+					const uint8_t mii[SKIN_MII_LEN], const uint8_t* parts,
+					size_t parts_len);
 /* copies the skin out (png: SKIN_PNG_MAX bytes); returns its length,
  * 0 = no skin */
 size_t skin_table_get(uint16_t slot, uint8_t* png, uint8_t mii[SKIN_MII_LEN]);
+/* the slot's parts as a malloc'd copy in *parts; 0 = none */
+size_t skin_table_get_parts(uint16_t slot, uint8_t** parts);
 void skin_table_remove(uint16_t slot);
 
 #endif

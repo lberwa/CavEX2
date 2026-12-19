@@ -891,10 +891,11 @@ static int own_player(const struct lconn* lc, const char* id) {
 
 static void send_skin(struct lconn* lc, const char* id, uint32_t rev,
 					  const struct skin_recipe* r, const uint8_t* png,
-					  size_t len, const uint8_t* mii) {
+					  size_t len, const uint8_t* mii, const uint8_t* parts,
+					  size_t parts_len) {
 	size_t f = net_conn_begin(&lc->c, (enum proto_msg)LMSG_SKIN_DATA);
 	lobby_write_skin(&lc->c.out, id, rev, (const uint8_t*)r, sizeof(*r), png,
-					 (uint16_t)len, mii);
+					 (uint16_t)len, mii, parts, (uint32_t)parts_len);
 	net_conn_end(&lc->c, f);
 }
 
@@ -908,12 +909,20 @@ static void handle_skin_put(struct lconn* lc, struct wire_reader* r) {
 	uint16_t len;
 	uint8_t mii[LOBBY_SKIN_MII_LEN];
 	bool has_mii;
+	uint8_t* parts;
+	uint32_t parts_len;
 	if(!lobby_read_skin(r, id, &rev, recipe, &recipe_len, skin_png, &len, mii,
-						&has_mii))
+						&has_mii, &parts, &parts_len))
 		return;
-	/* a Mii the Wii would refuse is dropped, the skin stays */
+	/* a Mii the Wii would refuse is dropped, the skin stays; parts only
+	 * with a Mii */
 	if(has_mii && !skin_mii_valid(mii))
 		has_mii = false;
+	if(!has_mii) {
+		free(parts);
+		parts = NULL;
+		parts_len = 0;
+	}
 	/* a newer game may know more categories: keep what fits */
 	struct skin_recipe rc;
 	memset(&rc, 0, sizeof(rc));
@@ -928,19 +937,25 @@ static void handle_skin_put(struct lconn* lc, struct wire_reader* r) {
 	bool ok = p >= 0
 		&& skin_store(id, skin_png, len, &rc, has_mii ? mii : NULL, new_rev);
 
+	if(ok && parts)
+		skin_save_parts(id, parts, parts_len);
 	size_t f = net_conn_begin(&lc->c, (enum proto_msg)LMSG_SKIN_OK);
 	lobby_write_skin_rev(&lc->c.out, id, ok ? new_rev : 0);
 	net_conn_end(&lc->c, f);
-	if(!ok)
+	if(!ok) {
+		free(parts);
 		return;
+	}
 	lobby_log("skin of %s: revision %u", players[p].name, new_rev);
 	/* the other consoles of the account that sync skins get it at once */
 	for(int i = 0; i < conn_count; i++) {
 		struct lconn* o = conns[i];
 		if(o != lc && o->kind == CONN_CONTROL && !o->dead && o->skins
 		   && device_has_account(devices + o->device, players[p].account))
-			send_skin(o, id, new_rev, &rc, skin_png, len, has_mii ? mii : NULL);
+			send_skin(o, id, new_rev, &rc, skin_png, len, has_mii ? mii : NULL,
+					  parts, parts_len);
 	}
+	free(parts);
 }
 
 static void handle_skin_get(struct lconn* lc, struct wire_reader* r) {
@@ -955,8 +970,14 @@ static void handle_skin_get(struct lconn* lc, struct wire_reader* r) {
 	size_t len;
 	uint8_t mii[LOBBY_SKIN_MII_LEN];
 	bool has_mii = skin_load_mii(id, mii);
+	uint8_t* parts = NULL;
+	size_t parts_len = 0;
+	if(has_mii && !skin_load_parts(id, &parts, &parts_len))
+		parts_len = 0;
 	if(skin_load_recipe(id, &rc) && skin_load_png(id, skin_png, &len))
-		send_skin(lc, id, rev, &rc, skin_png, len, has_mii ? mii : NULL);
+		send_skin(lc, id, rev, &rc, skin_png, len, has_mii ? mii : NULL, parts,
+				  parts_len);
+	free(parts);
 }
 
 /* which of these players were deleted? (a console cleaning up a world) */

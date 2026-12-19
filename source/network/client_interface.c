@@ -315,6 +315,10 @@ void clin_process(struct client_rpc* call) {
 			new_pos[0] = call->payload.player_pos.position[0];
 			new_pos[1] = call->payload.player_pos.position[1];
 			new_pos[2] = call->payload.player_pos.position[2];
+			/* the server's eye is the standing one: a sneaking player's is
+			 * lower */
+			if(lp && lp->sneak)
+				new_pos[1] -= ENTITY_SNEAK_HEIGHT;
 
 			bool apply_rotation = !was_loaded;
 			if(lp) {
@@ -1234,7 +1238,10 @@ void clin_update() {
 						RPC_PLAYER_ID(i)
 						.type = SRPC_PLAYER_POS,
 						.payload.player_pos.x = player->pos[0],
-						.payload.player_pos.y = player->pos[1],
+						/* the standing eye: the server derives the feet from it,
+					 * sneaking only lowers the eye */
+					.payload.player_pos.y = player->pos[1]
+						+ (player->sneak ? ENTITY_SNEAK_HEIGHT : 0.0F),
 						.payload.player_pos.z = player->pos[2],
 						.payload.player_pos.rx = -glm_deg(cam->rx),
 						.payload.player_pos.ry = glm_deg(cam->ry) - 90.0F,
@@ -1258,7 +1265,10 @@ void clin_update() {
 					RPC_PLAYER_ID(0)
 					.type = SRPC_PLAYER_POS,
 					.payload.player_pos.x = player->pos[0],
-					.payload.player_pos.y = player->pos[1],
+					/* the standing eye: the server derives the feet from it,
+					 * sneaking only lowers the eye */
+					.payload.player_pos.y = player->pos[1]
+						+ (player->sneak ? ENTITY_SNEAK_HEIGHT : 0.0F),
 					.payload.player_pos.z = player->pos[2],
 					.payload.player_pos.rx = -glm_deg(cam->rx),
 					.payload.player_pos.ry = glm_deg(cam->ry) - 90.0F,

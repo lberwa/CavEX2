@@ -290,6 +290,7 @@ set(CAVEX_SOURCES
 				source/game/skin.c
 				source/game/skin_builder.c
 				source/game/mii_data.c
+				source/game/mii_parts.c
 
 				source/item/window_container.c
 				source/item/inventory.c
@@ -570,6 +571,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/game/skin.c
         source/game/skin_builder.c
         source/game/mii_data.c
+        source/game/mii_parts.c
         source/lodepng/lodepng.c
         source/parson/parson.c
     )
@@ -634,6 +636,7 @@ if(IS_PC_BUILD AND NOT WIN32)
     # Network diagnostics: list LAN worlds / join a host as a probe client.
     add_executable(net_probe
         source/network/net_probe.c
+        source/game/mii_parts.c
         source/network/wire.c
         source/network/protocol.c
         source/network/skin_table.c

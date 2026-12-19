@@ -38,7 +38,7 @@
 #include "entity.h"
 #include "../network/client_interface.h"
 
-#define SNEAK_HEIGHT 0.30F
+#define SNEAK_HEIGHT ENTITY_SNEAK_HEIGHT
 #define EYE_HEIGHT (1.62F - (e->sneak ? SNEAK_HEIGHT : 0.0F))
 #define EYE_HEIGHT2 (1.62F - (gstate.local_player->sneak ? SNEAK_HEIGHT : 0.0F))
 #define PLAYER_HITBOX_WIDTH 0.6F

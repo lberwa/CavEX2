@@ -26,6 +26,7 @@
  * the skin. Main thread only. */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* plain arrays (as cglm's mat4 and vec3): MiiKit has a vec3 of its own */
@@ -34,6 +35,14 @@
 
 /* true if this console can draw Miis (loads the faces on the first call) */
 bool mii_render_available(void);
+
+/* the finished Mii for consoles without the faces (game/mii_parts.h);
+ * *blob is malloc'd. Only where Miis are built (the Wii), else false. */
+bool mii_render_export(const uint8_t* mii, uint8_t** blob, size_t* len);
+
+/* the finished Mii from a Wii (game/mii_parts.h), for platforms that
+ * cannot build Miis themselves (the PC); copied. Ignored elsewhere. */
+void mii_render_set_parts(const uint8_t* mii, const uint8_t* blob, size_t len);
 
 /* builds the Mii now (about 0.1 s), not in the middle of a frame */
 void mii_render_prepare(const uint8_t* mii);

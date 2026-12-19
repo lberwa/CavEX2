@@ -26,8 +26,22 @@
 struct skin_entry {
 	size_t len;
 	uint8_t mii[SKIN_MII_LEN];
+	size_t parts_len;
+	uint8_t* parts;
 	uint8_t png[];
 };
+
+static void entry_free(struct skin_entry* e) {
+	if(e)
+		free(e->parts);
+	free(e);
+}
+
+void skin_data_free(struct skin_data* d) {
+	if(d)
+		free(d->parts);
+	free(d);
+}
 
 static struct thread_mutex lock;
 static bool lock_ready = false;
@@ -44,7 +58,7 @@ void skin_table_init(void) {
 void skin_table_clear(void) {
 	thread_mutex_lock(&lock);
 	for(size_t k = 0; k < entries_cap; k++)
-		free(entries[k]);
+		entry_free(entries[k]);
 	free(entries);
 	entries = NULL;
 	entries_cap = 0;
@@ -52,8 +66,10 @@ void skin_table_clear(void) {
 }
 
 bool skin_table_put(uint16_t slot, const uint8_t* png, size_t len,
-					const uint8_t mii[SKIN_MII_LEN]) {
-	if(slot >= SKIN_TABLE_MAX_SLOTS || len == 0 || len > SKIN_PNG_MAX)
+					const uint8_t mii[SKIN_MII_LEN], const uint8_t* parts,
+					size_t parts_len) {
+	if(slot >= SKIN_TABLE_MAX_SLOTS || len == 0 || len > SKIN_PNG_MAX
+	   || parts_len > MII_PARTS_MAX)
 		return false;
 	struct skin_entry* e = malloc(sizeof(*e) + len);
 	if(!e)
@@ -61,6 +77,14 @@ bool skin_table_put(uint16_t slot, const uint8_t* png, size_t len,
 	e->len = len;
 	memcpy(e->mii, mii, SKIN_MII_LEN);
 	memcpy(e->png, png, len);
+	e->parts_len = parts && parts_len ? parts_len : 0;
+	e->parts = e->parts_len ? malloc(e->parts_len) : NULL;
+	if(e->parts_len && !e->parts) {
+		free(e);
+		return false;
+	}
+	if(e->parts)
+		memcpy(e->parts, parts, e->parts_len);
 
 	thread_mutex_lock(&lock);
 	if(slot >= entries_cap) {
@@ -68,14 +92,14 @@ bool skin_table_put(uint16_t slot, const uint8_t* png, size_t len,
 		struct skin_entry** t = realloc(entries, cap * sizeof(*t));
 		if(!t) {
 			thread_mutex_unlock(&lock);
-			free(e);
+			entry_free(e);
 			return false;
 		}
 		memset(t + entries_cap, 0, (cap - entries_cap) * sizeof(*t));
 		entries = t;
 		entries_cap = cap;
 	}
-	free(entries[slot]);
+	entry_free(entries[slot]);
 	entries[slot] = e;
 	thread_mutex_unlock(&lock);
 	return true;
@@ -93,10 +117,25 @@ size_t skin_table_get(uint16_t slot, uint8_t* png, uint8_t mii[SKIN_MII_LEN]) {
 	return len;
 }
 
+size_t skin_table_get_parts(uint16_t slot, uint8_t** parts) {
+	size_t len = 0;
+	*parts = NULL;
+	thread_mutex_lock(&lock);
+	if(slot < entries_cap && entries[slot] && entries[slot]->parts_len) {
+		*parts = malloc(entries[slot]->parts_len);
+		if(*parts) {
+			len = entries[slot]->parts_len;
+			memcpy(*parts, entries[slot]->parts, len);
+		}
+	}
+	thread_mutex_unlock(&lock);
+	return len;
+}
+
 void skin_table_remove(uint16_t slot) {
 	thread_mutex_lock(&lock);
 	if(slot < entries_cap) {
-		free(entries[slot]);
+		entry_free(entries[slot]);
 		entries[slot] = NULL;
 	}
 	thread_mutex_unlock(&lock);

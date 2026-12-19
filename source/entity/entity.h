@@ -74,6 +74,9 @@ struct AABB;
 #define FALL_FREE_BLOCKS 3
 #define FALL_DAMAGE_PER_BLOCK 2
 
+/* how much lower a sneaking player's eye is (the feet stay) */
+#define ENTITY_SNEAK_HEIGHT 0.30F
+
 struct entity {
 	uint32_t id;
 	bool on_server;
@@ -90,6 +93,7 @@ struct entity {
 	vec2 orient;
 	vec2 orient_old;
 	bool on_ground;
+	/* sneaking lowers the eye (pos) by ENTITY_SNEAK_HEIGHT, not the feet */
 	bool sneak;
 
 	vec3 network_pos;

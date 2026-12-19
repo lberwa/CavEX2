@@ -33,6 +33,7 @@
 #include "../lodepng/lodepng.h"
 #include "../miikit/mii.h"
 #include "../parson/parson.h"
+#include "mii_parts.h"
 #include "skin.h"
 
 static char skin_dir[256] = "saves/skins";
@@ -184,6 +185,35 @@ static bool write_skin(const char* player_id, const uint8_t* png, size_t len,
 		&& write_json(json_path, r, mii, rev, dirty);
 }
 
+bool skin_save_parts(const char* player_id, const uint8_t* blob, size_t len) {
+	char path[320];
+	if(!skin_path(player_id, "miip", path, sizeof(path)) || !blob || !len)
+		return false;
+	make_dirs();
+	return write_file(path, blob, len);
+}
+
+bool skin_load_parts(const char* player_id, uint8_t** blob, size_t* len) {
+	char path[320];
+	if(!skin_path(player_id, "miip", path, sizeof(path)))
+		return false;
+	FILE* f = fopen(path, "rb");
+	if(!f)
+		return false;
+	uint8_t* d = malloc(MII_PARTS_MAX);
+	size_t n = d ? fread(d, 1, MII_PARTS_MAX, f) : 0;
+	/* one more byte available: too large */
+	bool ok = n > 0 && fgetc(f) == EOF;
+	fclose(f);
+	if(!ok) {
+		free(d);
+		return false;
+	}
+	*blob = d;
+	*len = n;
+	return true;
+}
+
 bool skin_save(const char* player_id, const uint8_t* rgba,
 			   const struct skin_recipe* r, const uint8_t* mii) {
 	uint32_t rev = 0;
@@ -196,6 +226,10 @@ bool skin_save(const char* player_id, const uint8_t* rgba,
 		return false;
 	bool ok = write_skin(player_id, png, len, r, mii, rev, true);
 	free(png);
+	/* parts belong to a Mii */
+	char path[320];
+	if(ok && mii_empty(mii) && skin_path(player_id, "miip", path, sizeof(path)))
+		remove(path);
 	return ok;
 }
 
@@ -205,7 +239,12 @@ bool skin_store(const char* player_id, const uint8_t* png, size_t len,
 	if(!rgba)
 		return false;
 	free(rgba);
-	return write_skin(player_id, png, len, r, mii, rev, false);
+	bool ok = write_skin(player_id, png, len, r, mii, rev, false);
+	/* parts belong to a Mii */
+	char path[320];
+	if(ok && mii_empty(mii) && skin_path(player_id, "miip", path, sizeof(path)))
+		remove(path);
+	return ok;
 }
 
 bool skin_sync_state(const char* player_id, uint32_t* rev, bool* dirty) {
@@ -301,5 +340,7 @@ void skin_delete(const char* player_id) {
 	if(skin_path(player_id, "png", path, sizeof(path)))
 		remove(path);
 	if(skin_path(player_id, "json", path, sizeof(path)))
+		remove(path);
+	if(skin_path(player_id, "miip", path, sizeof(path)))
 		remove(path);
 }
