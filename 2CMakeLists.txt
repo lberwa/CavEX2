@@ -267,6 +267,7 @@ set(CAVEX_SOURCES
 				source/game/gui/screen_new_player.c
 				source/game/gui/screen_manage_players.c
 				source/game/gui/screen_skin_editor.c
+				source/game/gui/screen_mii_picker.c
 				source/game/gui/screen_new_world.c
 				source/game/gui/screen_inventory.c
 				source/game/gui/screen_iron_chest.c
@@ -288,6 +289,7 @@ set(CAVEX_SOURCES
 				source/game/game_state.c
 				source/game/skin.c
 				source/game/skin_builder.c
+				source/game/mii_data.c
 
 				source/item/window_container.c
 				source/item/inventory.c
@@ -367,6 +369,7 @@ set(CAVEX_SOURCES
 				source/platform/thread.c
 				source/platform/time.c
 				source/platform/texture.c
+				source/platform/mii_render.c
 				source/platform/pc/pc_input.c
 
 				source/chunk_mesher.c
@@ -566,6 +569,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/game/test_skin.c
         source/game/skin.c
         source/game/skin_builder.c
+        source/game/mii_data.c
         source/lodepng/lodepng.c
         source/parson/parson.c
     )
@@ -702,6 +706,7 @@ if(IS_PC_BUILD AND NOT WIN32)
         source/lobby/lobby_server.c
         source/lobby/sha256.c
         source/game/skin.c
+        source/game/mii_data.c
         source/lodepng/lodepng.c
         source/network/lobby_proto.c
         source/network/wire.c

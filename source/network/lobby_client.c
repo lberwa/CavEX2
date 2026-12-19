@@ -79,6 +79,8 @@ struct lobby_cmd {
 	struct skin_recipe recipe;
 	uint8_t* png; /* malloc'd, freed with the command */
 	uint16_t png_len;
+	bool has_mii;
+	uint8_t mii[SKIN_MII_LEN];
 };
 
 /* network thread -> main thread */
@@ -114,6 +116,8 @@ struct lobby_event {
 	struct skin_recipe recipe;       /* EV_SKIN_DATA */
 	uint8_t* png;                    /* EV_SKIN_DATA, LOBBY_SKIN_PNG_MAX */
 	uint16_t png_len;
+	bool has_mii;                    /* EV_SKIN_DATA */
+	uint8_t mii[SKIN_MII_LEN];
 };
 
 static struct thread net_thread;
@@ -299,7 +303,8 @@ static void send_cmd_frame(struct net_conn* c, const struct lobby_cmd* cmd) {
 			f = net_conn_begin(c, (enum proto_msg)LMSG_SKIN_PUT);
 			lobby_write_skin(&c->out, cmd->arg, 0,
 							 (const uint8_t*)&cmd->recipe, sizeof(cmd->recipe),
-							 cmd->png, cmd->png_len);
+							 cmd->png, cmd->png_len,
+							 cmd->has_mii ? cmd->mii : NULL);
 			break;
 		case CMD_SKIN_GET:
 			f = net_conn_begin(c, (enum proto_msg)LMSG_SKIN_GET);
@@ -430,7 +435,8 @@ static bool handle_frames(struct net_conn* c, bool* online, char* reason,
 				struct lobby_event* e = new_event(EV_SKIN_DATA);
 				uint8_t recipe[LOBBY_SKIN_RECIPE_MAX], recipe_len;
 				if(e && lobby_read_skin(&r, e->id, &e->rev, recipe,
-										&recipe_len, e->png, &e->png_len)) {
+										&recipe_len, e->png, &e->png_len,
+										e->mii, &e->has_mii)) {
 					/* a newer game may send more categories: keep what fits */
 					memcpy(&e->recipe, recipe,
 						   recipe_len < sizeof(e->recipe) ? recipe_len
@@ -749,6 +755,7 @@ static void skin_put(const char* id) {
 	snprintf(c->arg, sizeof(c->arg), "%s", id);
 	c->png = png;
 	c->png_len = (uint16_t)len;
+	c->has_mii = skin_load_mii(id, c->mii);
 	if(queue(c)) {
 		int k = skin_pending_find(id, true);
 		if(k >= 0)
@@ -796,7 +803,8 @@ static void skin_event(struct lobby_event* e) {
 		return;
 	if(skin_pending_find(e->id, false) >= 0 || !is_account_player(e->id))
 		return;
-	skin_store(e->id, e->png, e->png_len, &e->recipe, e->rev);
+	skin_store(e->id, e->png, e->png_len, &e->recipe,
+			   e->has_mii ? e->mii : NULL, e->rev);
 }
 
 static void handle_event(struct lobby_event* e) {

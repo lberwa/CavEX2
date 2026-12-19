@@ -27,7 +27,10 @@ void render_model_box(mat4 view, vec3 position, vec3 pivot, vec3 rotation,
 					  ivec2 origin, ivec3 box, float padding, bool mirror,
 					  float brightness);
 /* skin: texture of the player, NULL = the default skin (mob/char.png) */
-void render_model_player(mat4 mv, struct tex_gfx* skin, float head_pitch,
+/* skin NULL: the default skin; mii (SKIN_MII_LEN bytes) not NULL: a round
+ * Mii where the platform can draw one, else the skin */
+void render_model_player(mat4 mv, struct tex_gfx* skin, const uint8_t* mii,
+						 float head_pitch,
 						 float head_yaw,
 						 float foot_angle, float arm_angle,
 						 struct item_data* held_item, struct item_data* helmet,

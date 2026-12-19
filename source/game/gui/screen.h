@@ -50,6 +50,11 @@ extern struct screen screen_assign_players;
 extern struct screen screen_new_player;
 extern struct screen screen_manage_players;
 extern struct screen screen_skin_editor;
+extern struct screen screen_mii_picker;
+/* the console's Miis (Wii); chosen(NULL, NULL) for "No Mii" */
+void screen_mii_picker_open(void (*chosen)(const uint8_t* mii,
+										   const char* name),
+							struct screen* back);
 void screen_skin_editor_open(const char* player_id, const char* player_name,
 							 struct screen* back);
 /* the players screen; Back returns to `back` */

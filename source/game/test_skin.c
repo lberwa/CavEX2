@@ -32,6 +32,7 @@
 #include "../lodepng/lodepng.h"
 #include "skin.h"
 #include "skin_builder.h"
+#include "../miikit/mii.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond, ...)                                                       \
@@ -148,7 +149,7 @@ static struct skin_recipe sample_recipe(void) {
 
 static void test_save_load(void) {
 	struct skin_recipe r = sample_recipe();
-	CHECK(skin_save("abc", pattern, &r), "save failed");
+	CHECK(skin_save("abc", pattern, &r, NULL), "save failed");
 	uint8_t png[SKIN_PNG_MAX];
 	size_t len = 0;
 	CHECK(skin_load_png("abc", png, &len), "load png failed");
@@ -169,7 +170,7 @@ static void test_sync_state(void) {
 	CHECK(!skin_sync_state("abc", &rev, &dirty), "state without a skin");
 
 	struct skin_recipe r = sample_recipe();
-	skin_save("abc", pattern, &r);
+	skin_save("abc", pattern, &r, NULL);
 	CHECK(skin_sync_state("abc", &rev, &dirty) && rev == 0 && dirty,
 		  "new skin: rev %u dirty %d", rev, dirty);
 
@@ -182,7 +183,7 @@ static void test_sync_state(void) {
 
 	/* an edit keeps the revision it is based on */
 	r.part[SKIN_CAT_HAIR] = 2;
-	skin_save("abc", pattern, &r);
+	skin_save("abc", pattern, &r, NULL);
 	CHECK(skin_sync_state("abc", &rev, &dirty) && rev == 5 && dirty,
 		  "edited: rev %u dirty %d", rev, dirty);
 	CHECK(!skin_mark_synced("nothere", 1), "marked a missing skin");
@@ -194,7 +195,7 @@ static void test_store(void) {
 	size_t len;
 	CHECK(skin_encode(pattern, &png, &len), "encode");
 	struct skin_recipe r = sample_recipe();
-	CHECK(skin_store("xyz", png, len, &r, 7), "store");
+	CHECK(skin_store("xyz", png, len, &r, NULL, 7), "store");
 	uint8_t back[SKIN_PNG_MAX];
 	size_t back_len = 0;
 	CHECK(skin_load_png("xyz", back, &back_len) && back_len == len
@@ -209,15 +210,49 @@ static void test_store(void) {
 		  "stored recipe");
 	/* garbage is not stored */
 	png[1] ^= 0xFF;
-	CHECK(!skin_store("bad", png, len, &r, 1), "bad png stored");
+	CHECK(!skin_store("bad", png, len, &r, NULL, 1), "bad png stored");
 	CHECK(!skin_load_png("bad", back, &back_len), "bad png on disk");
 	free(png);
 	skin_delete("xyz");
 }
 
+/* the Mii chosen for a skin is kept with it */
+static void test_mii_file(void) {
+	struct skin_recipe r = sample_recipe();
+	uint8_t mii[SKIN_MII_LEN], back[SKIN_MII_LEN];
+	for(int i = 0; i < SKIN_MII_LEN; i++)
+		mii[i] = (uint8_t)(i * 7 + 1);
+	CHECK(skin_save("abc", pattern, &r, mii), "save with a Mii");
+	memset(back, 0, sizeof(back));
+	CHECK(skin_load_mii("abc", back) && !memcmp(back, mii, sizeof(mii)),
+		  "Mii read back");
+	/* marking it synced keeps it */
+	skin_mark_synced("abc", 3);
+	memset(back, 0, sizeof(back));
+	CHECK(skin_load_mii("abc", back) && !memcmp(back, mii, sizeof(mii)),
+		  "Mii kept when synced");
+	/* saved without one: gone */
+	CHECK(skin_save("abc", pattern, &r, NULL), "save without a Mii");
+	CHECK(!skin_load_mii("abc", back), "Mii still there");
+
+	uint8_t* png;
+	size_t len;
+	skin_encode(pattern, &png, &len);
+	CHECK(skin_store("xyz", png, len, &r, mii, 4), "store with a Mii");
+	memset(back, 0, sizeof(back));
+	CHECK(skin_load_mii("xyz", back) && !memcmp(back, mii, sizeof(mii)),
+		  "stored Mii");
+	free(png);
+	skin_delete("xyz");
+	/* all zero counts as none */
+	memset(mii, 0, sizeof(mii));
+	skin_save("abc", pattern, &r, mii);
+	CHECK(!skin_load_mii("abc", back), "an empty Mii is no Mii");
+}
+
 static void test_bad_json(void) {
 	struct skin_recipe r = sample_recipe();
-	skin_save("abc", pattern, &r);
+	skin_save("abc", pattern, &r, NULL);
 	FILE* f = fopen(TEST_DIR "/abc.json", "w");
 	fputs("garbage", f);
 	fclose(f);
@@ -232,7 +267,7 @@ static void test_bad_json(void) {
 
 static void test_delete(void) {
 	struct skin_recipe r = sample_recipe();
-	skin_save("abc", pattern, &r);
+	skin_save("abc", pattern, &r, NULL);
 	skin_delete("abc");
 	uint8_t png[SKIN_PNG_MAX];
 	size_t len;
@@ -242,9 +277,9 @@ static void test_delete(void) {
 
 static void test_path_safety(void) {
 	struct skin_recipe r = sample_recipe();
-	CHECK(!skin_save("../x", pattern, &r), "../x accepted");
-	CHECK(!skin_save("", pattern, &r), "empty id accepted");
-	CHECK(!skin_save("a/b", pattern, &r), "a/b accepted");
+	CHECK(!skin_save("../x", pattern, &r, NULL), "../x accepted");
+	CHECK(!skin_save("", pattern, &r, NULL), "empty id accepted");
+	CHECK(!skin_save("a/b", pattern, &r, NULL), "a/b accepted");
 	uint8_t png[SKIN_PNG_MAX];
 	size_t len;
 	CHECK(!skin_load_png("../x", png, &len), "load ../x accepted");
@@ -383,6 +418,79 @@ static void test_atlas_layout(void) {
 	remove(ATLAS_FILE);
 }
 
+/* a Mii gives the skin builder's choices for its fallback skin */
+static void test_recipe_from_mii(void) {
+	mii m;
+	mii_default(&m, MII_MALE);
+	m.fav_color = MII_RED;
+	m.face_color = 5; /* the darkest skin */
+	m.hair_color = 0; /* black */
+	m.beard_type = 0;
+	m.mustache = 0;
+	m.glass_type = 0;
+	uint8_t raw[MII_SIZE];
+	mii_pack(&m, raw);
+	struct skin_recipe r;
+	skin_recipe_from_mii(raw, &r);
+	uint8_t rgb[3];
+	skin_palette_color(SKIN_CAT_TOP, r.color[SKIN_CAT_TOP], rgb);
+	CHECK(rgb[0] > 150 && rgb[1] < 100 && rgb[2] < 100,
+		  "red favourite: top %d %d %d", rgb[0], rgb[1], rgb[2]);
+	skin_palette_color(SKIN_CAT_SKIN, r.color[SKIN_CAT_SKIN], rgb);
+	CHECK(rgb[0] < 120, "dark skin: %d %d %d", rgb[0], rgb[1], rgb[2]);
+	CHECK(r.color[SKIN_CAT_HAIR] == 0, "black hair: %d",
+		  r.color[SKIN_CAT_HAIR]);
+	CHECK(r.part[SKIN_CAT_HAIR] == 1, "short hair for a man");
+	CHECK(r.part[SKIN_CAT_BEARD] == 0 && r.part[SKIN_CAT_GLASSES] == 0,
+		  "no beard, no glasses");
+
+	mii_default(&m, MII_FEMALE);
+	m.fav_color = MII_WHITE;
+	m.face_color = 0;
+	m.glass_type = 3;
+	mii_pack(&m, raw);
+	skin_recipe_from_mii(raw, &r);
+	skin_palette_color(SKIN_CAT_TOP, r.color[SKIN_CAT_TOP], rgb);
+	CHECK(rgb[0] > 200 && rgb[1] > 200 && rgb[2] > 200,
+		  "white favourite: top %d %d %d", rgb[0], rgb[1], rgb[2]);
+	skin_palette_color(SKIN_CAT_SKIN, r.color[SKIN_CAT_SKIN], rgb);
+	CHECK(rgb[0] > 230, "light skin: %d %d %d", rgb[0], rgb[1], rgb[2]);
+	CHECK(r.part[SKIN_CAT_HAIR] == 2, "long hair for a woman");
+	CHECK(r.part[SKIN_CAT_GLASSES] == 1, "glasses");
+
+	mii_default(&m, MII_MALE);
+	m.beard_type = 2;
+	m.beard_color = 7; /* blond */
+	m.hair_color = 7;
+	mii_pack(&m, raw);
+	skin_recipe_from_mii(raw, &r);
+	CHECK(r.part[SKIN_CAT_BEARD] == 2, "beard");
+	CHECK(r.color[SKIN_CAT_BEARD] == r.color[SKIN_CAT_HAIR],
+		  "blond beard like the hair");
+	m.beard_type = 0;
+	m.mustache = 1;
+	mii_pack(&m, raw);
+	skin_recipe_from_mii(raw, &r);
+	CHECK(r.part[SKIN_CAT_BEARD] == 3, "moustache");
+}
+
+/* only Miis the Wii itself would accept are passed on */
+static void test_mii_valid(void) {
+	uint8_t raw[MII_SIZE];
+	memset(raw, 0, sizeof(raw));
+	CHECK(!skin_mii_valid(raw), "all zero is no Mii");
+	mii m;
+	mii_default(&m, MII_MALE);
+	m.id[0] = 0x80;
+	m.id[7] = 1;
+	mii_pack(&m, raw);
+	CHECK(skin_mii_valid(raw), "a plain Mii");
+	m.brow_y = 0; /* below the Wii's limit of 3 */
+	mii_pack(&m, raw);
+	CHECK(!skin_mii_valid(raw), "a Mii the Wii refuses");
+	CHECK(!skin_mii_valid(NULL), "NULL");
+}
+
 static void test_parts_missing(void) {
 	CHECK(skin_parts_load("does_not_exist") == 0, "found parts");
 	struct skin_recipe r;
@@ -412,6 +520,7 @@ int main(void) {
 	test_save_load();
 	test_sync_state();
 	test_store();
+	test_mii_file();
 	test_bad_json();
 	test_delete();
 	test_path_safety();
@@ -420,6 +529,8 @@ int main(void) {
 	test_compose_deterministic();
 	test_parts_missing();
 	test_atlas_layout();
+	test_recipe_from_mii();
+	test_mii_valid();
 	test_palette_color();
 
 	remove(TEST_DIR "/abc.png");

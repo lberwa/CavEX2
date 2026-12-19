@@ -66,9 +66,14 @@ void skin_set_dir(const char* dir);
 /* ids may only contain A-Z a-z 0-9 _ - (they become file names) */
 bool skin_load_png(const char* player_id, uint8_t png[SKIN_PNG_MAX],
 				   size_t* len);
-/* writes <id>.png and <id>.json, creates the directory if needed */
+/* writes <id>.png and <id>.json, creates the directory if needed; mii is
+ * the Mii the skin was made from (SKIN_MII_LEN bytes) or NULL */
 bool skin_save(const char* player_id, const uint8_t* rgba,
-			   const struct skin_recipe* r);
+			   const struct skin_recipe* r, const uint8_t* mii);
+/* a Mii the Wii would accept (MiiKit's mii_check); all zero is none */
+bool skin_mii_valid(const uint8_t* mii);
+/* the Mii of the skin; false if it has none (all zero counts as none) */
+bool skin_load_mii(const char* player_id, uint8_t mii[SKIN_MII_LEN]);
 /* false (and r untouched) if there is no readable recipe */
 bool skin_load_recipe(const char* player_id, struct skin_recipe* r);
 void skin_delete(const char* player_id);
@@ -81,6 +86,6 @@ bool skin_sync_state(const char* player_id, uint32_t* rev, bool* dirty);
 bool skin_mark_synced(const char* player_id, uint32_t rev);
 /* writes a skin as it came from the lobby (png checked, stored as is) */
 bool skin_store(const char* player_id, const uint8_t* png, size_t len,
-				const struct skin_recipe* r, uint32_t rev);
+				const struct skin_recipe* r, const uint8_t* mii, uint32_t rev);
 
 #endif

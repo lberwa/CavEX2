@@ -57,6 +57,7 @@
 #define LOBBY_MAX_QUERY 64       /* player ids in one DELETED_QUERY */
 #define LOBBY_SKIN_PNG_MAX 16384 /* = SKIN_PNG_MAX (game/skin.h) */
 #define LOBBY_SKIN_RECIPE_MAX 32 /* skin builder choices, opaque bytes */
+#define LOBBY_SKIN_MII_LEN 74    /* = SKIN_MII_LEN: the Mii a skin was made of */
 
 enum lobby_msg {
 	LMSG_LOGIN = 64,     /* c->l: version, device id, secret */
@@ -86,9 +87,9 @@ enum lobby_msg {
 	/* Skins of account players. Only consoles that send one of these get
 	 * skins; older games and lobbies ignore them. The last saved skin wins:
 	 * the lobby numbers every upload (revision). */
-	LMSG_SKIN_PUT,  /* c->l: player id, recipe, png (edited on this console) */
+	LMSG_SKIN_PUT,  /* c->l: player id, recipe, png, Mii (edited here) */
 	LMSG_SKIN_GET,  /* c->l: player id, revision the console has */
-	LMSG_SKIN_DATA, /* l->c: player id, revision, recipe, png (newer one) */
+	LMSG_SKIN_DATA, /* l->c: player id, revision, recipe, png, Mii (newer) */
 	LMSG_SKIN_OK,   /* l->c: player id, revision of the upload, 0 = refused */
 };
 
@@ -184,10 +185,11 @@ void lobby_write_player_rename(struct wire_buf* b, const char* id,
 							   const char* name);
 void lobby_write_player_result(struct wire_buf* b, uint8_t request,
 							   const char* id, uint8_t result);
-/* LMSG_SKIN_PUT (rev is ignored) and LMSG_SKIN_DATA */
+/* LMSG_SKIN_PUT (rev is ignored) and LMSG_SKIN_DATA; mii: NULL or
+ * LOBBY_SKIN_MII_LEN bytes */
 void lobby_write_skin(struct wire_buf* b, const char* id, uint32_t rev,
 					  const uint8_t* recipe, uint8_t recipe_len,
-					  const uint8_t* png, uint16_t png_len);
+					  const uint8_t* png, uint16_t png_len, const uint8_t* mii);
 /* LMSG_SKIN_GET and LMSG_SKIN_OK */
 void lobby_write_skin_rev(struct wire_buf* b, const char* id, uint32_t rev);
 
@@ -222,10 +224,11 @@ bool lobby_read_player_create(struct wire_reader* r, char* account, char* id,
 bool lobby_read_player_rename(struct wire_reader* r, char* id, char* name);
 bool lobby_read_player_result(struct wire_reader* r, uint8_t* request,
 							  char* id, uint8_t* result);
-/* recipe: LOBBY_SKIN_RECIPE_MAX bytes, png: LOBBY_SKIN_PNG_MAX bytes */
+/* recipe: LOBBY_SKIN_RECIPE_MAX bytes, png: LOBBY_SKIN_PNG_MAX bytes,
+ * mii: LOBBY_SKIN_MII_LEN bytes (*has_mii false: none sent) */
 bool lobby_read_skin(struct wire_reader* r, char* id, uint32_t* rev,
 					 uint8_t* recipe, uint8_t* recipe_len, uint8_t* png,
-					 uint16_t* png_len);
+					 uint16_t* png_len, uint8_t* mii, bool* has_mii);
 bool lobby_read_skin_rev(struct wire_reader* r, char* id, uint32_t* rev);
 
 #endif

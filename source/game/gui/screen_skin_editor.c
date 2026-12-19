@@ -34,6 +34,7 @@
 #include "../../graphics/render_model.h"
 #include "../../platform/gfx.h"
 #include "../../platform/input.h"
+#include "../../platform/mii_render.h"
 #include "../../platform/texture.h"
 #include "../../network/lobby_client.h"
 #include "../game_state.h"
@@ -50,6 +51,7 @@
 #define ARG_RESET (-2)
 #define ARG_SAVE (-3)
 #define ARG_CANCEL (-4)
+#define ARG_MII (-5)
 /* row buttons: ARG_ROW + category * 4 + action */
 #define ARG_ROW 0
 enum { ACT_PART_PREV, ACT_PART_NEXT, ACT_COLOR_PREV, ACT_COLOR_NEXT };
@@ -69,6 +71,10 @@ static bool dragging;
 static float drag_x, drag_y;
 static int requested = ARG_NONE;
 static char row_labels[SKIN_CAT_COUNT][32];
+/* the Mii the skin is made from (Wii); drawn round where possible */
+static bool has_mii;
+static uint8_t mii_data[SKIN_MII_LEN];
+static char mii_label[48];
 
 static void se_select(int arg) {
 	requested = arg;
@@ -115,12 +121,31 @@ void screen_skin_editor_open(const char* id, const char* name,
 		snprintf(message, sizeof(message), "No templates found in %s", file);
 	if(!skin_load_recipe(player_id, &recipe))
 		skin_recipe_default(&recipe);
+	has_mii = skin_load_mii(player_id, mii_data);
+	if(has_mii)
+		mii_render_prepare(mii_data);
+	snprintf(mii_label, sizeof(mii_label), "%s", has_mii ? "Mii: chosen" : "Mii ...");
 	yaw = 30.0F;
 	pitch = -10.0F;
 	turned = false;
 	dragging = false;
 	dirty = true;
 	screen_set(&screen_skin_editor);
+}
+
+/* from the Mii picker */
+static void mii_chosen(const uint8_t* mii, const char* name) {
+	has_mii = mii != NULL;
+	if(has_mii) {
+		memcpy(mii_data, mii, SKIN_MII_LEN);
+		mii_render_prepare(mii_data);
+		/* the skin for consoles that cannot draw the Mii */
+		skin_recipe_from_mii(mii, &recipe);
+		dirty = true;
+		snprintf(mii_label, sizeof(mii_label), "Mii: %s", name);
+	} else {
+		snprintf(mii_label, sizeof(mii_label), "Mii ...");
+	}
 }
 
 static void cycle(uint8_t* v, int count, int step) {
@@ -167,7 +192,7 @@ static void screen_skin_editor_update(struct screen* s, float dt) {
 		bool ok = rgba != NULL;
 		if(ok) {
 			skin_compose(&recipe, rgba);
-			ok = skin_save(player_id, rgba, &recipe);
+			ok = skin_save(player_id, rgba, &recipe, has_mii ? mii_data : NULL);
 			free(rgba);
 		}
 		if(ok)
@@ -176,6 +201,8 @@ static void screen_skin_editor_update(struct screen* s, float dt) {
 			leave();
 		else
 			snprintf(message, sizeof(message), "Could not save the skin");
+	} else if(r == ARG_MII) {
+		screen_mii_picker_open(mii_chosen, &screen_skin_editor);
 	} else if(r == ARG_RANDOM) {
 		static uint32_t counter;
 		counter += 0x9E3779B9u;
@@ -212,8 +239,9 @@ static void render_preview(int ox, int oy) {
 	 * holds the background panorama, which hid parts of the model */
 	gfx_depth_range(0.0F, 0.1F);
 	gfx_write_buffers(true, true, true);
-	render_model_player(view, preview_ok ? &preview : NULL, 0.0F, 0.0F, 0.0F,
-						0.0F, NULL, NULL, NULL, NULL, NULL);
+	render_model_player(view, preview_ok ? &preview : NULL,
+						has_mii ? mii_data : NULL, 0.0F, 0.0F, 0.0F, 0.0F,
+						NULL, NULL, NULL, NULL, NULL);
 	gfx_write_buffers(true, false, false);
 	gfx_depth_range(0.0F, 1.0F);
 	gfx_matrix_modelview(GLM_MAT4_IDENTITY);
@@ -228,7 +256,7 @@ static void drag_preview(bool ptr, float px, float py, int ox, int oy) {
 	}
 	if(!dragging) {
 		/* a drag starts on the preview area (no buttons there) */
-		bool inside = px >= ox && px < ox + 195 && py >= oy + 30
+		bool inside = px >= ox && px < ox + 195 && py >= oy + 56
 			&& py < oy + SE_DESIGN_H - 40;
 		if(!inside)
 			return;
@@ -308,6 +336,11 @@ static void screen_skin_editor_render2D(struct screen* s, int width,
 				 2, row);
 	gutil_button(bx + 3 * (bw + 8), by, bw, bh, "Cancel", se_select,
 				 ARG_CANCEL, 3, row);
+#ifdef PLATFORM_WII
+	/* above the preview: one of the console's Miis */
+	gutil_button(ox + 15, oy + 28, 170, 24, mii_label, se_select, ARG_MII, 0,
+				 row + 1);
+#endif
 
 	gutil_button_update();
 	gutil_button_render();

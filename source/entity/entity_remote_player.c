@@ -172,7 +172,8 @@ static void render(struct entity* e, mat4 view, float td) {
 		armor[i] = rp->armor[i].id ? &rp->armor[i] : NULL;
 
 	gfx_lighting(false);
-	render_model_player(mv, clin_skin_remote(rp->slot), head_pitch,
+	render_model_player(mv, clin_skin_remote(rp->slot),
+						clin_mii_remote(rp->slot), head_pitch,
 						glm_deg(head_yaw), foot_angle,
 						arm_angle, held, armor[0], armor[1], armor[2],
 						armor[3]);

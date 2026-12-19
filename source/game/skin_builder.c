@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "../lodepng/lodepng.h"
+#include "../miikit/mii.h"
 #include "skin_builder.h"
 
 #define SKIN_PARTS_MAX 32 /* per category */
@@ -179,6 +180,63 @@ void skin_recipe_random(struct skin_recipe* r, uint32_t seed) {
 	}
 	/* hair and beard of the same colour */
 	r->color[SKIN_CAT_BEARD] = r->color[SKIN_CAT_HAIR];
+}
+
+/* RFL's colours (as in MiiKit's miidraw.c) */
+static const rgb_t mii_skin[6] = {
+	{240, 216, 196}, {255, 188, 128}, {216, 136, 80},
+	{255, 176, 144}, {152, 80, 48},	  {82, 46, 28},
+};
+static const rgb_t mii_hair[8] = {
+	{30, 26, 24},	 {56, 32, 21},	 {85, 38, 23},	 {112, 64, 36},
+	{114, 114, 120}, {73, 54, 26},	 {122, 89, 40},	 {193, 159, 100},
+};
+static const rgb_t mii_eye[6] = {
+	{0, 0, 0},		{124, 128, 128}, {112, 80, 64},
+	{112, 110, 64}, {88, 104, 184},	 {72, 128, 104},
+};
+static const rgb_t mii_fav[12] = {
+	{184, 64, 48},	{240, 120, 40}, {248, 216, 32},	 {128, 200, 40},
+	{0, 116, 40},	{32, 72, 152},	{64, 160, 216},	 {232, 96, 120},
+	{112, 44, 168}, {72, 56, 24},	{224, 224, 224}, {24, 24, 20},
+};
+
+/* the palette entry of a category closest to a colour */
+static uint8_t nearest(enum skin_cat c, const uint8_t* rgb) {
+	int best = 0;
+	long best_d = -1;
+	for(int i = 0; i < cats[c].palette_count; i++) {
+		const uint8_t* p = cats[c].palette[i];
+		long d = 0;
+		for(int k = 0; k < 3; k++)
+			d += (long)(p[k] - rgb[k]) * (p[k] - rgb[k]);
+		if(best_d < 0 || d < best_d) {
+			best_d = d;
+			best = i;
+		}
+	}
+	return (uint8_t)best;
+}
+
+#define MII_PICK(table, v)                                                     \
+	table[(v) < sizeof(table) / sizeof(table[0]) ? (v) : 0]
+
+void skin_recipe_from_mii(const uint8_t* raw, struct skin_recipe* r) {
+	mii m;
+	mii_unpack(raw, &m);
+	skin_recipe_default(r);
+	r->color[SKIN_CAT_SKIN] = nearest(SKIN_CAT_SKIN, MII_PICK(mii_skin, m.face_color));
+	r->color[SKIN_CAT_EYES] = nearest(SKIN_CAT_EYES, MII_PICK(mii_eye, m.eye_color));
+	/* hair parts: 1 short, 2 long */
+	r->part[SKIN_CAT_HAIR] = m.sex == MII_FEMALE ? 2 : 1;
+	r->color[SKIN_CAT_HAIR] = nearest(SKIN_CAT_HAIR, MII_PICK(mii_hair, m.hair_color));
+	r->color[SKIN_CAT_TOP] = nearest(SKIN_CAT_TOP, MII_PICK(mii_fav, m.fav_color));
+	/* the Mii's trousers are grey */
+	r->color[SKIN_CAT_TROUSERS] = nearest(SKIN_CAT_TROUSERS, (const uint8_t[]) {72, 72, 76});
+	/* beard parts: 2 full beard, 3 moustache */
+	r->part[SKIN_CAT_BEARD] = m.beard_type ? 2 : m.mustache ? 3 : 0;
+	r->color[SKIN_CAT_BEARD] = nearest(SKIN_CAT_BEARD, MII_PICK(mii_hair, m.beard_color));
+	r->part[SKIN_CAT_GLASSES] = m.glass_type ? 1 : 0;
 }
 
 /* opaque area of the classic layout, used without a skin_0.png */

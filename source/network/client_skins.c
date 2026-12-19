@@ -27,6 +27,7 @@
 
 #include "../game/game_state.h"
 #include "../game/skin.h"
+#include "../platform/mii_render.h"
 #include "../platform/texture.h"
 #include "client_interface.h"
 #include "identity.h"
@@ -38,6 +39,9 @@
 struct skin_tex {
 	bool ok;
 	struct tex_gfx tex;
+	/* the Mii the skin was made from, all zero for none */
+	bool has_mii;
+	uint8_t mii[SKIN_MII_LEN];
 };
 
 static struct skin_tex local_skins[LOCAL_MAX];
@@ -49,10 +53,14 @@ static void skin_tex_free(struct skin_tex* t) {
 	if(t->ok)
 		tex_gfx_unload(&t->tex);
 	t->ok = false;
+	t->has_mii = false;
+	memset(t->mii, 0, sizeof(t->mii));
 }
 
-/* replaces t with the skin in png, or frees it for a bad/missing skin */
-static void skin_tex_set(struct skin_tex* t, const uint8_t* png, size_t len) {
+/* replaces t with the skin in png (and its Mii, or NULL), or frees it for
+ * a bad/missing skin */
+static void skin_tex_set(struct skin_tex* t, const uint8_t* png, size_t len,
+						 const uint8_t* mii) {
 	skin_tex_free(t);
 	uint8_t* rgba = len ? skin_decode(png, len) : NULL;
 	if(!rgba)
@@ -61,6 +69,11 @@ static void skin_tex_set(struct skin_tex* t, const uint8_t* png, size_t len) {
 	/* takes rgba */
 	tex_gfx_load(&t->tex, rgba, SKIN_W, SKIN_H, TEX_FMT_RGBA16, false);
 	t->ok = true;
+	if(mii && skin_mii_valid(mii)) {
+		memcpy(t->mii, mii, SKIN_MII_LEN);
+		t->has_mii = true;
+		mii_render_prepare(t->mii);
+	}
 }
 
 static int local_count(void) {
@@ -81,14 +94,16 @@ void clin_skins_world_loaded(void) {
 		size_t len = 0;
 		if(!id || !skin_load_png(id, png, &len))
 			len = 0;
-		skin_tex_set(local_skins + i, png, len);
+		uint8_t mii[SKIN_MII_LEN];
+		bool has_mii = id && len && skin_load_mii(id, mii);
+		skin_tex_set(local_skins + i, png, len, has_mii ? mii : NULL);
 		if(!local_skins[i].ok)
 			continue;
 		struct skin_data* d = malloc(sizeof(*d) + len);
 		if(!d)
 			continue;
 		d->png_len = (uint16_t)len;
-		memset(d->mii, 0, sizeof(d->mii));
+		memcpy(d->mii, local_skins[i].mii, sizeof(d->mii));
 		memcpy(d->png, png, len);
 		/* the server frees d */
 		svin_rpc_send(&(struct server_rpc) {
@@ -111,7 +126,7 @@ void clin_skins_remote(uint16_t slot) {
 	uint8_t mii[SKIN_MII_LEN];
 	uint8_t* png = malloc(SKIN_PNG_MAX);
 	size_t len = png ? skin_table_get(slot, png, mii) : 0;
-	skin_tex_set(remote_skins[slot], png, len);
+	skin_tex_set(remote_skins[slot], png, len, mii);
 	free(png);
 }
 
@@ -125,5 +140,18 @@ struct tex_gfx* clin_skin_remote(uint16_t slot) {
 struct tex_gfx* clin_skin_local(int index) {
 	return index >= 0 && index < LOCAL_MAX && local_skins[index].ok
 		? &local_skins[index].tex
+		: NULL;
+}
+
+const uint8_t* clin_mii_remote(uint16_t slot) {
+	return slot < SKIN_TABLE_MAX_SLOTS && remote_skins[slot]
+			&& remote_skins[slot]->has_mii
+		? remote_skins[slot]->mii
+		: NULL;
+}
+
+const uint8_t* clin_mii_local(int index) {
+	return index >= 0 && index < LOCAL_MAX && local_skins[index].has_mii
+		? local_skins[index].mii
 		: NULL;
 }

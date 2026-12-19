@@ -46,6 +46,7 @@
 #include "../parson/parson.h"
 #include "../network/test_certs.h"
 #include "../game/skin.h"
+#include "../miikit/mii.h"
 #include "lobby_server.h"
 
 static uint16_t PORT = 25591;
@@ -189,6 +190,8 @@ struct device {
 	uint8_t skin_recipe[LOBBY_SKIN_RECIPE_MAX], skin_recipe_len;
 	uint8_t skin_png[LOBBY_SKIN_PNG_MAX];
 	uint16_t skin_len;
+	uint8_t skin_mii[LOBBY_SKIN_MII_LEN];
+	bool skin_has_mii;
 };
 
 static bool dev_open(struct device* k, const char* id, const char* secret) {
@@ -259,7 +262,8 @@ static void dev_run(struct device* k, uint32_t ms) {
 				case LMSG_SKIN_DATA:
 					if(lobby_read_skin(&r, k->skin_id, &k->skin_rev,
 									   k->skin_recipe, &k->skin_recipe_len,
-									   k->skin_png, &k->skin_len))
+									   k->skin_png, &k->skin_len,
+									   k->skin_mii, &k->skin_has_mii))
 						k->skin_data_count++;
 					break;
 				case LMSG_JOIN_SESSION: {
@@ -390,14 +394,14 @@ static const struct lobby_player* friend_named(const struct device* k,
 
 /* upload a skin; the answer lands in k->skin_ok_rev */
 static void dev_skin_put(struct device* k, const char* id, const uint8_t* png,
-						 size_t len) {
+						 size_t len, const uint8_t* mii) {
 	k->got_skin_ok = false;
 	uint8_t recipe[18];
 	for(int i = 0; i < 18; i++)
 		recipe[i] = (uint8_t)i;
 	size_t f = net_conn_begin(&k->c, (enum proto_msg)LMSG_SKIN_PUT);
 	lobby_write_skin(&k->c.out, id, 0, recipe, sizeof(recipe), png,
-					 (uint16_t)len);
+					 (uint16_t)len, mii);
 	net_conn_end(&k->c, f);
 	dev_run(k, 150);
 }
@@ -407,6 +411,14 @@ static void dev_skin_get(struct device* k, const char* id, uint32_t have) {
 	lobby_write_skin_rev(&k->c.out, id, have);
 	net_conn_end(&k->c, f);
 	dev_run(k, 150);
+}
+
+static void make_mii(uint8_t out[LOBBY_SKIN_MII_LEN]) {
+	mii m;
+	mii_default(&m, MII_FEMALE);
+	m.id[0] = 0x80;
+	m.id[7] = 9;
+	mii_pack(&m, out);
 }
 
 /* a valid skin PNG with a pattern from seed; *png is malloc'd */
@@ -731,9 +743,12 @@ int main(void) {
 
 		uint8_t *png1, *png2;
 		size_t len1, len2;
+		/* a Mii the Wii accepts */
+		uint8_t mii[LOBBY_SKIN_MII_LEN];
+		make_mii(mii);
 		CHECK(make_skin(3, &png1, &len1) && make_skin(7, &png2, &len2),
 			  "test skins");
-		dev_skin_put(&A, alice_skin_id, png1, len1);
+		dev_skin_put(&A, alice_skin_id, png1, len1, mii);
 		CHECK(A.got_skin_ok && A.skin_ok_rev == 1, "upload: revision %u",
 			  A.skin_ok_rev);
 		dev_run(&S, 150);
@@ -743,6 +758,8 @@ int main(void) {
 				  && !memcmp(S.skin_png, png1, len1)
 				  && S.skin_recipe_len == 18 && S.skin_recipe[17] == 17,
 			  "pushed to the other console (%d)", S.skin_data_count);
+		CHECK(S.skin_has_mii && !memcmp(S.skin_mii, mii, sizeof(mii)),
+			  "the Mii comes along");
 		CHECK(O.skin_data_count == 0, "not to a console with an older game");
 		CHECK(A.skin_data_count == 0, "not back to the uploader");
 
@@ -753,22 +770,23 @@ int main(void) {
 		CHECK(S.skin_data_count == 2 && S.skin_rev == 1, "older: sent again");
 
 		/* the last upload wins */
-		dev_skin_put(&S, alice_skin_id, png2, len2);
+		dev_skin_put(&S, alice_skin_id, png2, len2, NULL);
 		CHECK(S.got_skin_ok && S.skin_ok_rev == 2, "second upload: %u",
 			  S.skin_ok_rev);
 		dev_run(&A, 150);
 		CHECK(A.skin_data_count == 1 && A.skin_rev == 2
 				  && !memcmp(A.skin_png, png2, len2),
 			  "the first console gets the newer skin");
+		CHECK(!A.skin_has_mii, "a skin without a Mii has none");
 
 		/* refusals: another account's player, garbage */
-		dev_skin_put(&C, alice_skin_id, png1, len1);
+		dev_skin_put(&C, alice_skin_id, png1, len1, NULL);
 		CHECK(C.got_skin_ok && C.skin_ok_rev == 0,
 			  "a stranger cannot set alice's skin");
 		dev_skin_get(&C, alice_skin_id, 0);
 		CHECK(C.skin_data_count == 0, "nor read it");
 		png1[20] ^= 0x55;
-		dev_skin_put(&A, alice_skin_id, png1, len1);
+		dev_skin_put(&A, alice_skin_id, png1, len1, mii);
 		CHECK(A.got_skin_ok && A.skin_ok_rev == 0, "a broken PNG is refused");
 		dev_skin_get(&S, alice_skin_id, 1);
 		CHECK(S.skin_rev == 2 && !memcmp(S.skin_png, png2, len2),

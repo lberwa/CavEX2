@@ -272,7 +272,8 @@ static void entity_render(struct entity* e, mat4 view, float td) {
 	}
 
 	gfx_lighting(false);
-	render_model_player(mv, clin_skin_local(player_index), head_pitch,
+	render_model_player(mv, clin_skin_local(player_index),
+						clin_mii_local(player_index), head_pitch,
 						glm_deg(head_yaw), foot_angle,
 	                    arm_angle, held_ptr, helmet_ptr, chest_ptr, legs_ptr,
 	                    boots_ptr);

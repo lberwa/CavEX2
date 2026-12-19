@@ -295,6 +295,9 @@ void clin_skins_remote(uint16_t slot);
 struct tex_gfx* clin_skin_remote(uint16_t slot);
 /* texture of local player `index` (split screen), NULL = default skin */
 struct tex_gfx* clin_skin_local(int index);
+/* the Mii (SKIN_MII_LEN bytes) of a skin, NULL if it has none */
+const uint8_t* clin_mii_remote(uint16_t slot);
+const uint8_t* clin_mii_local(int index);
 
 uint8_t* clin_chunk_buf_take(void);
 void clin_chunk_buf_return(uint8_t* b);

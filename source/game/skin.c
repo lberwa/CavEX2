@@ -31,6 +31,7 @@
 #endif
 
 #include "../lodepng/lodepng.h"
+#include "../miikit/mii.h"
 #include "../parson/parson.h"
 #include "skin.h"
 
@@ -137,8 +138,17 @@ static bool write_file(const char* path, const void* data, size_t len) {
 	return ok;
 }
 
+static bool mii_empty(const uint8_t* mii) {
+	if(!mii)
+		return true;
+	for(int i = 0; i < SKIN_MII_LEN; i++)
+		if(mii[i])
+			return false;
+	return true;
+}
+
 static bool write_json(const char* path, const struct skin_recipe* r,
-					   uint32_t rev, bool dirty) {
+					   const uint8_t* mii, uint32_t rev, bool dirty) {
 	JSON_Value* root = json_value_init_object();
 	JSON_Value* parts = json_value_init_array();
 	JSON_Value* colors = json_value_init_array();
@@ -150,6 +160,12 @@ static bool write_json(const char* path, const struct skin_recipe* r,
 	json_object_set_value(json_object(root), "color", colors);
 	json_object_set_number(json_object(root), "rev", rev);
 	json_object_set_boolean(json_object(root), "dirty", dirty);
+	if(!mii_empty(mii)) {
+		char hex[SKIN_MII_LEN * 2 + 1];
+		for(int i = 0; i < SKIN_MII_LEN; i++)
+			snprintf(hex + i * 2, 3, "%02x", mii[i]);
+		json_object_set_string(json_object(root), "mii", hex);
+	}
 	bool ok = json_serialize_to_file(root, path) == JSONSuccess;
 	json_value_free(root);
 	return ok;
@@ -157,18 +173,19 @@ static bool write_json(const char* path, const struct skin_recipe* r,
 
 /* writes <id>.png (the bytes as given) and <id>.json */
 static bool write_skin(const char* player_id, const uint8_t* png, size_t len,
-					   const struct skin_recipe* r, uint32_t rev, bool dirty) {
+					   const struct skin_recipe* r, const uint8_t* mii,
+					   uint32_t rev, bool dirty) {
 	char png_path[320], json_path[320];
 	if(!skin_path(player_id, "png", png_path, sizeof(png_path))
 	   || !skin_path(player_id, "json", json_path, sizeof(json_path)))
 		return false;
 	make_dirs();
 	return write_file(png_path, png, len)
-		&& write_json(json_path, r, rev, dirty);
+		&& write_json(json_path, r, mii, rev, dirty);
 }
 
 bool skin_save(const char* player_id, const uint8_t* rgba,
-			   const struct skin_recipe* r) {
+			   const struct skin_recipe* r, const uint8_t* mii) {
 	uint32_t rev = 0;
 	bool dirty;
 	if(!skin_sync_state(player_id, &rev, &dirty))
@@ -177,18 +194,18 @@ bool skin_save(const char* player_id, const uint8_t* rgba,
 	size_t len;
 	if(!skin_encode(rgba, &png, &len))
 		return false;
-	bool ok = write_skin(player_id, png, len, r, rev, true);
+	bool ok = write_skin(player_id, png, len, r, mii, rev, true);
 	free(png);
 	return ok;
 }
 
 bool skin_store(const char* player_id, const uint8_t* png, size_t len,
-				const struct skin_recipe* r, uint32_t rev) {
+				const struct skin_recipe* r, const uint8_t* mii, uint32_t rev) {
 	uint8_t* rgba = skin_decode(png, len);
 	if(!rgba)
 		return false;
 	free(rgba);
-	return write_skin(player_id, png, len, r, rev, false);
+	return write_skin(player_id, png, len, r, mii, rev, false);
 }
 
 bool skin_sync_state(const char* player_id, uint32_t* rev, bool* dirty) {
@@ -212,10 +229,43 @@ bool skin_sync_state(const char* player_id, uint32_t* rev, bool* dirty) {
 bool skin_mark_synced(const char* player_id, uint32_t rev) {
 	char path[320];
 	struct skin_recipe r;
+	uint8_t mii[SKIN_MII_LEN];
 	if(!skin_path(player_id, "json", path, sizeof(path))
 	   || !skin_load_recipe(player_id, &r))
 		return false;
-	return write_json(path, &r, rev, false);
+	bool has_mii = skin_load_mii(player_id, mii);
+	return write_json(path, &r, has_mii ? mii : NULL, rev, false);
+}
+
+bool skin_mii_valid(const uint8_t* raw) {
+	if(mii_empty(raw))
+		return false;
+	mii m;
+	mii_unpack(raw, &m);
+	return mii_check(&m, NULL) == MII_OK;
+}
+
+bool skin_load_mii(const char* player_id, uint8_t mii[SKIN_MII_LEN]) {
+	char path[320];
+	if(!skin_path(player_id, "json", path, sizeof(path)))
+		return false;
+	JSON_Value* root = json_parse_file(path);
+	const char* hex = json_object_get_string(json_object(root), "mii");
+	bool ok = hex && strlen(hex) == SKIN_MII_LEN * 2;
+	uint8_t out[SKIN_MII_LEN];
+	for(int i = 0; ok && i < SKIN_MII_LEN; i++) {
+		unsigned v;
+		char pair[3] = {hex[i * 2], hex[i * 2 + 1], 0};
+		char* end;
+		v = (unsigned)strtoul(pair, &end, 16);
+		ok = *end == 0;
+		out[i] = (uint8_t)v;
+	}
+	json_value_free(root);
+	if(!ok || mii_empty(out))
+		return false;
+	memcpy(mii, out, SKIN_MII_LEN);
+	return true;
 }
 
 bool skin_load_recipe(const char* player_id, struct skin_recipe* r) {

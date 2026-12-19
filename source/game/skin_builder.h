@@ -49,6 +49,9 @@ const char* skin_cat_name(enum skin_cat c);
 
 void skin_recipe_default(struct skin_recipe* r);
 void skin_recipe_random(struct skin_recipe* r, uint32_t seed);
+/* the fallback skin of a Mii (SKIN_MII_LEN bytes): its skin, hair, eye and
+ * favourite colours (as the top), beard and glasses */
+void skin_recipe_from_mii(const uint8_t* mii, struct skin_recipe* r);
 /* rgba: SKIN_W * SKIN_H * 4 bytes; out-of-range choices count as 0 */
 void skin_compose(const struct skin_recipe* r, uint8_t* rgba);
 

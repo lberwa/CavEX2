@@ -891,10 +891,10 @@ static int own_player(const struct lconn* lc, const char* id) {
 
 static void send_skin(struct lconn* lc, const char* id, uint32_t rev,
 					  const struct skin_recipe* r, const uint8_t* png,
-					  size_t len) {
+					  size_t len, const uint8_t* mii) {
 	size_t f = net_conn_begin(&lc->c, (enum proto_msg)LMSG_SKIN_DATA);
 	lobby_write_skin(&lc->c.out, id, rev, (const uint8_t*)r, sizeof(*r), png,
-					 (uint16_t)len);
+					 (uint16_t)len, mii);
 	net_conn_end(&lc->c, f);
 }
 
@@ -906,8 +906,14 @@ static void handle_skin_put(struct lconn* lc, struct wire_reader* r) {
 	uint32_t rev;
 	uint8_t recipe[LOBBY_SKIN_RECIPE_MAX], recipe_len;
 	uint16_t len;
-	if(!lobby_read_skin(r, id, &rev, recipe, &recipe_len, skin_png, &len))
+	uint8_t mii[LOBBY_SKIN_MII_LEN];
+	bool has_mii;
+	if(!lobby_read_skin(r, id, &rev, recipe, &recipe_len, skin_png, &len, mii,
+						&has_mii))
 		return;
+	/* a Mii the Wii would refuse is dropped, the skin stays */
+	if(has_mii && !skin_mii_valid(mii))
+		has_mii = false;
 	/* a newer game may know more categories: keep what fits */
 	struct skin_recipe rc;
 	memset(&rc, 0, sizeof(rc));
@@ -919,7 +925,8 @@ static void handle_skin_put(struct lconn* lc, struct wire_reader* r) {
 	if(p >= 0 && !skin_sync_state(id, &old, &dirty))
 		old = 0;
 	uint32_t new_rev = old + 1;
-	bool ok = p >= 0 && skin_store(id, skin_png, len, &rc, new_rev);
+	bool ok = p >= 0
+		&& skin_store(id, skin_png, len, &rc, has_mii ? mii : NULL, new_rev);
 
 	size_t f = net_conn_begin(&lc->c, (enum proto_msg)LMSG_SKIN_OK);
 	lobby_write_skin_rev(&lc->c.out, id, ok ? new_rev : 0);
@@ -932,7 +939,7 @@ static void handle_skin_put(struct lconn* lc, struct wire_reader* r) {
 		struct lconn* o = conns[i];
 		if(o != lc && o->kind == CONN_CONTROL && !o->dead && o->skins
 		   && device_has_account(devices + o->device, players[p].account))
-			send_skin(o, id, new_rev, &rc, skin_png, len);
+			send_skin(o, id, new_rev, &rc, skin_png, len, has_mii ? mii : NULL);
 	}
 }
 
@@ -946,8 +953,10 @@ static void handle_skin_get(struct lconn* lc, struct wire_reader* r) {
 		return;
 	struct skin_recipe rc;
 	size_t len;
+	uint8_t mii[LOBBY_SKIN_MII_LEN];
+	bool has_mii = skin_load_mii(id, mii);
 	if(skin_load_recipe(id, &rc) && skin_load_png(id, skin_png, &len))
-		send_skin(lc, id, rev, &rc, skin_png, len);
+		send_skin(lc, id, rev, &rc, skin_png, len, has_mii ? mii : NULL);
 }
 
 /* which of these players were deleted? (a console cleaning up a world) */

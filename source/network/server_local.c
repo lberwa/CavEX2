@@ -2958,8 +2958,12 @@ static void server_local_sync_players(struct server_local* s) {
 static void server_local_player_skin(struct server_local* s, int slot,
 									 const struct skin_data* d) {
 	uint8_t* rgba = d ? skin_decode(d->png, d->png_len) : NULL;
-	bool ok = rgba && skin_table_put((uint16_t)slot, d->png, d->png_len,
-									 d->mii);
+	/* a Mii the Wii would refuse is not passed on: the skin stays */
+	uint8_t mii[SKIN_MII_LEN];
+	memset(mii, 0, sizeof(mii));
+	if(d && skin_mii_valid(d->mii))
+		memcpy(mii, d->mii, sizeof(mii));
+	bool ok = rgba && skin_table_put((uint16_t)slot, d->png, d->png_len, mii);
 	free(rgba);
 	if(!ok)
 		skin_table_remove((uint16_t)slot);
