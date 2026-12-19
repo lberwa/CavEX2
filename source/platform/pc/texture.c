@@ -47,6 +47,14 @@ void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+void tex_gfx_unload(struct tex_gfx* tex) {
+	assert(tex);
+	if(tex->id)
+		glDeleteTextures(1, &tex->id);
+	free(tex->data);
+	memset(tex, 0, sizeof(*tex));
+}
+
 void tex_gfx_wrap_mode(struct tex_gfx* tex, bool repeat) {
 	assert(tex);
 

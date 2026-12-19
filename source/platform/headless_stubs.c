@@ -175,6 +175,11 @@ void tex_gfx_load(struct tex_gfx* tex, void* img, size_t width, size_t height,
 	tex->height = height;
 }
 
+void tex_gfx_unload(struct tex_gfx* tex) {
+	free(tex->data);
+	memset(tex, 0, sizeof(*tex));
+}
+
 void tex_gfx_wrap_mode(struct tex_gfx* tex, bool repeat) {
 	(void)tex;
 	(void)repeat;
