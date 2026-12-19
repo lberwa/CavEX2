@@ -229,7 +229,7 @@ static void drag_preview(bool ptr, float px, float py, int ox, int oy) {
 		turned = true;
 	} else {
 		yaw += (px - drag_x) * 1.2F;
-		pitch -= (py - drag_y) * 0.6F;
+		pitch += (py - drag_y) * 0.6F;
 		if(pitch > 45.0F)
 			pitch = 45.0F;
 		if(pitch < -45.0F)
