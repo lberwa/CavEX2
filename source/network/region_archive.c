@@ -19,6 +19,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
 #include <direct.h>
@@ -31,8 +32,18 @@
 
 #include "../cNBT/nbt.h"
 
+#include "../block/blocks.h"
+#include "block_format.h"
 #include "region_archive.h"
 #include "server_world.h"
+
+typedef char block_format_size_check[BF_BLOCKS == CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT ? 1 : -1];
+
+/* a full opaque block (a chest from Minecraft faces away from it) */
+static bool block_is_opaque(uint8_t id) {
+	return blocks[id] && !blocks[id]->can_see_through
+		&& !blocks[id]->transparent;
+}
 
 #define CHUNK_EXISTS(offset, sectors) ((offset) >= 2 && (sectors) >= 1)
 
@@ -348,6 +359,37 @@ bool region_archive_get_blocks(struct region_archive* ra, w_coord_t x,
 				   CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT / 2);
 			memcpy(sc->heightmap, n_height->payload.tag_byte_array.data,
 				   CHUNK_SIZE * CHUNK_SIZE);
+
+			/* who wrote it: CavEX before (its own metadata), Minecraft
+			 * b1.7.3 or CavEX now (both b1.7.3's metadata) */
+			nbt_node* n_fmt = nbt_find_by_path(chunk, ".Level.CavEXFormat");
+			nbt_node* n_upd = nbt_find_by_path(chunk, ".Level.LastUpdate");
+			nbt_node* n_hinge
+				= nbt_find_by_path(chunk, ".Level.CavEXLeftHinges");
+			bool marker = n_fmt && n_fmt->type == TAG_INT
+				&& n_fmt->payload.tag_int >= 1;
+			int64_t update = n_upd && n_upd->type == TAG_LONG
+				? n_upd->payload.tag_long
+				: 0;
+			uint32_t* hinges = NULL;
+			size_t hinge_count = 0;
+			if(n_hinge && n_hinge->type == TAG_LIST) {
+				struct list_head* current;
+				size_t n = 0;
+				list_for_each(current, &n_hinge->payload.tag_list->entry) n++;
+				hinges = n ? malloc(n * sizeof(uint32_t)) : NULL;
+				list_for_each(current, &n_hinge->payload.tag_list->entry) {
+					nbt_node* v
+						= list_entry(current, struct nbt_list, entry)->data;
+					if(hinges && v && v->type == TAG_INT && v->payload.tag_int >= 0
+					   && v->payload.tag_int < BF_BLOCKS)
+						hinges[hinge_count++] = (uint32_t)v->payload.tag_int;
+				}
+			}
+			block_format_load(block_format_detect(marker, update), sc->ids,
+							  sc->metadata, block_is_opaque, hinges,
+							  hinge_count);
+			free(hinges);
 			ok = true;
 		}
 	}
@@ -420,6 +462,32 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 		return false;
 	}
 
+	/* the metadata in b1.7.3's encoding (a copy: the chunk stays as the
+	 * game uses it) and the doors b1.7.3 cannot say are left-hinged */
+	uint8_t* meta_b173 = malloc(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT / 2);
+	if(!meta_b173) {
+		fclose(f);
+		return false;
+	}
+	uint32_t* hinges;
+	size_t hinge_count;
+	block_format_save(sc->ids, sc->metadata, meta_b173, &hinges, &hinge_count);
+	nbt_node hinge_type = {.type = TAG_INT};
+	struct nbt_list hinge_sentinel = {.data = &hinge_type};
+	INIT_LIST_HEAD(&hinge_sentinel.entry);
+	nbt_node* hinge_nodes
+		= hinge_count ? calloc(hinge_count, sizeof(nbt_node)) : NULL;
+	struct nbt_list* hinge_items
+		= hinge_count ? calloc(hinge_count, sizeof(struct nbt_list)) : NULL;
+	if(hinge_count && (!hinge_nodes || !hinge_items))
+		hinge_count = 0;
+	for(size_t k = 0; k < hinge_count; k++) {
+		hinge_nodes[k].type = TAG_INT;
+		hinge_nodes[k].payload.tag_int = (int32_t)hinges[k];
+		hinge_items[k].data = hinge_nodes + k;
+		list_add_tail(&hinge_items[k].entry, &hinge_sentinel.entry);
+	}
+
 	struct nbt_list root_list_sentinel = (struct nbt_list) {
 		.data = NULL,
 	};
@@ -463,7 +531,7 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 		{
 			.type = TAG_BYTE_ARRAY,
 			.name = "Data",
-			.payload.tag_byte_array.data = sc->metadata,
+			.payload.tag_byte_array.data = meta_b173,
 			.payload.tag_byte_array.length
 			= CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT / 2,
 		},
@@ -501,6 +569,13 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 		{.type = TAG_INT, .name = "xPos", .payload.tag_int = x},
 		{.type = TAG_INT, .name = "zPos", .payload.tag_int = z},
 		{.type = TAG_BYTE, .name = "TerrainPopulated", .payload.tag_byte = 1},
+		/* CavEX: the metadata is b1.7.3's (block_format.h) */
+		{.type = TAG_INT, .name = "CavEXFormat", .payload.tag_int = 1},
+		{
+			.type = TAG_LIST,
+			.name = "CavEXLeftHinges",
+			.payload.tag_list = &hinge_sentinel,
+		},
 	};
 
 	struct nbt_list
@@ -512,6 +587,10 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 	}
 
 	struct buffer res = nbt_dump_compressed(&root, STRAT_INFLATE);
+	free(meta_b173);
+	free(hinges);
+	free(hinge_nodes);
+	free(hinge_items);
 
 	if(!res.data) {
 		fclose(f);

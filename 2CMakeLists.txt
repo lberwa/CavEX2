@@ -337,6 +337,7 @@ set(CAVEX_SOURCES
 				source/network/complex_block_archive.c
 				source/network/level_archive.c
 				source/network/region_archive.c
+				source/network/block_format.c
 				source/network/server_interface.c
 				source/network/server_local.c
 				source/network/server_guard.c
@@ -566,6 +567,29 @@ if(IS_PC_BUILD AND NOT WIN32)
     target_link_libraries(test_players m)
 
     # Player skins: PNG validation, skin files, recipes.
+    add_executable(test_block_format
+        source/network/test_block_format.c
+        source/network/block_format.c
+    )
+    target_include_directories(test_block_format PRIVATE source)
+    set_target_properties(test_block_format PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_block_format PRIVATE BLOCK_FORMAT_TESTING=1)
+
+    add_executable(test_region_format
+        source/network/test_region_format.c
+        source/network/region_archive.c
+        source/network/block_format.c
+        source/cNBT/buffer.c
+        source/cNBT/nbt_loading.c
+        source/cNBT/nbt_parsing.c
+        source/cNBT/nbt_treeops.c
+        source/cNBT/nbt_util.c
+    )
+    target_include_directories(test_region_format PRIVATE source)
+    set_target_properties(test_region_format PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_region_format PRIVATE PLATFORM_PC REGION_FORMAT_TESTING=1)
+    target_link_libraries(test_region_format ZLIB::ZLIB m)
+
     add_executable(test_skin
         source/game/test_skin.c
         source/game/skin.c
@@ -736,7 +760,7 @@ endif()
 # The test programs are left out of a plain "make"; build them explicitly,
 # one by name ("make test_tls") or all at once ("make tests").
 set(CAVEX_TESTS test_world test_protocol test_players test_time test_tls
-    test_deleted test_legacy test_lobby test_guard)
+    test_deleted test_legacy test_lobby test_guard test_block_format test_region_format)
 set(CAVEX_TESTS_PRESENT)
 foreach(t ${CAVEX_TESTS})
     if(TARGET ${t})
