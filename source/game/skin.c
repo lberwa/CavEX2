@@ -137,23 +137,8 @@ static bool write_file(const char* path, const void* data, size_t len) {
 	return ok;
 }
 
-bool skin_save(const char* player_id, const uint8_t* rgba,
-			   const struct skin_recipe* r) {
-	char png_path[320], json_path[320];
-	if(!skin_path(player_id, "png", png_path, sizeof(png_path))
-	   || !skin_path(player_id, "json", json_path, sizeof(json_path)))
-		return false;
-
-	uint8_t* png;
-	size_t len;
-	if(!skin_encode(rgba, &png, &len))
-		return false;
-	make_dirs();
-	bool ok = write_file(png_path, png, len);
-	free(png);
-	if(!ok)
-		return false;
-
+static bool write_json(const char* path, const struct skin_recipe* r,
+					   uint32_t rev, bool dirty) {
 	JSON_Value* root = json_value_init_object();
 	JSON_Value* parts = json_value_init_array();
 	JSON_Value* colors = json_value_init_array();
@@ -163,9 +148,74 @@ bool skin_save(const char* player_id, const uint8_t* rgba,
 	}
 	json_object_set_value(json_object(root), "part", parts);
 	json_object_set_value(json_object(root), "color", colors);
-	ok = json_serialize_to_file(root, json_path) == JSONSuccess;
+	json_object_set_number(json_object(root), "rev", rev);
+	json_object_set_boolean(json_object(root), "dirty", dirty);
+	bool ok = json_serialize_to_file(root, path) == JSONSuccess;
 	json_value_free(root);
 	return ok;
+}
+
+/* writes <id>.png (the bytes as given) and <id>.json */
+static bool write_skin(const char* player_id, const uint8_t* png, size_t len,
+					   const struct skin_recipe* r, uint32_t rev, bool dirty) {
+	char png_path[320], json_path[320];
+	if(!skin_path(player_id, "png", png_path, sizeof(png_path))
+	   || !skin_path(player_id, "json", json_path, sizeof(json_path)))
+		return false;
+	make_dirs();
+	return write_file(png_path, png, len)
+		&& write_json(json_path, r, rev, dirty);
+}
+
+bool skin_save(const char* player_id, const uint8_t* rgba,
+			   const struct skin_recipe* r) {
+	uint32_t rev = 0;
+	bool dirty;
+	if(!skin_sync_state(player_id, &rev, &dirty))
+		rev = 0;
+	uint8_t* png;
+	size_t len;
+	if(!skin_encode(rgba, &png, &len))
+		return false;
+	bool ok = write_skin(player_id, png, len, r, rev, true);
+	free(png);
+	return ok;
+}
+
+bool skin_store(const char* player_id, const uint8_t* png, size_t len,
+				const struct skin_recipe* r, uint32_t rev) {
+	uint8_t* rgba = skin_decode(png, len);
+	if(!rgba)
+		return false;
+	free(rgba);
+	return write_skin(player_id, png, len, r, rev, false);
+}
+
+bool skin_sync_state(const char* player_id, uint32_t* rev, bool* dirty) {
+	char path[320];
+	if(!skin_path(player_id, "json", path, sizeof(path)))
+		return false;
+	JSON_Value* root = json_parse_file(path);
+	JSON_Object* o = json_object(root);
+	bool ok = o != NULL;
+	if(ok) {
+		double v = json_object_get_number(o, "rev");
+		*rev = (v > 0 && v < 4294967296.0) ? (uint32_t)v : 0;
+		/* files from before the sync count as edited here */
+		int d = json_object_get_boolean(o, "dirty");
+		*dirty = d != 0;
+	}
+	json_value_free(root);
+	return ok;
+}
+
+bool skin_mark_synced(const char* player_id, uint32_t rev) {
+	char path[320];
+	struct skin_recipe r;
+	if(!skin_path(player_id, "json", path, sizeof(path))
+	   || !skin_load_recipe(player_id, &r))
+		return false;
+	return write_json(path, &r, rev, false);
 }
 
 bool skin_load_recipe(const char* player_id, struct skin_recipe* r) {

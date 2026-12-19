@@ -22,7 +22,7 @@
 
 /* The lobby service: devices, accounts with players, account friendships,
  * device linking by code, presence, host announcements and the relay
- * between a host and its friends. Single threaded (poll), data persisted
+ * between a host and its friends, skins of account players. Single threaded (poll), data persisted
  * as JSON. Devices and relay ends connect with TLS. Accounts, players and
  * friendships are made through the admin port (127.0.0.1 only, plain
  * text), which the web site uses. */
@@ -36,6 +36,7 @@
 struct lobby_config {
 	uint16_t port;
 	const char* data_file; /* devices, accounts, players, friendships */
+	const char* skin_dir;  /* skins of account players, NULL = lobby_skins */
 	bool quiet;            /* no log output (tests) */
 	uint16_t admin_port;   /* JSON line commands on 127.0.0.1, 0 = none */
 	/* TLS certificate chain and key (PEM); reloaded when they change */

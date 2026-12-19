@@ -105,6 +105,11 @@ bool lobby_client_deleted_query(int count,
 								const char ids[][LOBBY_ID_LEN + 1]);
 int lobby_client_deleted_poll(int* count, struct lobby_deleted* out, int max);
 
+/* the skin of a player was saved here: uploaded at once when it is an
+ * account player and the lobby is online (else when it plays next).
+ * Skins of the players in the local slots are synced on every connect. */
+void lobby_client_skin_saved(const char* player_id);
+
 /* lobby address in use (for net_client_start_relay) */
 void lobby_client_endpoint(char* host, size_t size, uint16_t* port);
 

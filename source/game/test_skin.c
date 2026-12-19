@@ -161,6 +161,60 @@ static void test_save_load(void) {
 	CHECK(!memcmp(&back, &r, sizeof(r)), "recipe differs");
 }
 
+/* revision of the lobby's copy and "edited here since" */
+static void test_sync_state(void) {
+	skin_delete("abc");
+	uint32_t rev = 99;
+	bool dirty = false;
+	CHECK(!skin_sync_state("abc", &rev, &dirty), "state without a skin");
+
+	struct skin_recipe r = sample_recipe();
+	skin_save("abc", pattern, &r);
+	CHECK(skin_sync_state("abc", &rev, &dirty) && rev == 0 && dirty,
+		  "new skin: rev %u dirty %d", rev, dirty);
+
+	CHECK(skin_mark_synced("abc", 5), "mark synced");
+	CHECK(skin_sync_state("abc", &rev, &dirty) && rev == 5 && !dirty,
+		  "synced: rev %u dirty %d", rev, dirty);
+	struct skin_recipe back;
+	CHECK(skin_load_recipe("abc", &back) && !memcmp(&back, &r, sizeof(r)),
+		  "recipe kept when marked synced");
+
+	/* an edit keeps the revision it is based on */
+	r.part[SKIN_CAT_HAIR] = 2;
+	skin_save("abc", pattern, &r);
+	CHECK(skin_sync_state("abc", &rev, &dirty) && rev == 5 && dirty,
+		  "edited: rev %u dirty %d", rev, dirty);
+	CHECK(!skin_mark_synced("nothere", 1), "marked a missing skin");
+}
+
+/* a skin from the lobby is written as it came */
+static void test_store(void) {
+	uint8_t* png;
+	size_t len;
+	CHECK(skin_encode(pattern, &png, &len), "encode");
+	struct skin_recipe r = sample_recipe();
+	CHECK(skin_store("xyz", png, len, &r, 7), "store");
+	uint8_t back[SKIN_PNG_MAX];
+	size_t back_len = 0;
+	CHECK(skin_load_png("xyz", back, &back_len) && back_len == len
+			  && !memcmp(back, png, len),
+		  "stored bytes");
+	uint32_t rev = 0;
+	bool dirty = true;
+	CHECK(skin_sync_state("xyz", &rev, &dirty) && rev == 7 && !dirty,
+		  "stored: rev %u dirty %d", rev, dirty);
+	struct skin_recipe rr;
+	CHECK(skin_load_recipe("xyz", &rr) && !memcmp(&rr, &r, sizeof(r)),
+		  "stored recipe");
+	/* garbage is not stored */
+	png[1] ^= 0xFF;
+	CHECK(!skin_store("bad", png, len, &r, 1), "bad png stored");
+	CHECK(!skin_load_png("bad", back, &back_len), "bad png on disk");
+	free(png);
+	skin_delete("xyz");
+}
+
 static void test_bad_json(void) {
 	struct skin_recipe r = sample_recipe();
 	skin_save("abc", pattern, &r);
@@ -356,6 +410,8 @@ int main(void) {
 	test_decode_rejects();
 	test_decode_size_bomb();
 	test_save_load();
+	test_sync_state();
+	test_store();
 	test_bad_json();
 	test_delete();
 	test_path_safety();

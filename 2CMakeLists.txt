@@ -701,6 +701,8 @@ if(IS_PC_BUILD AND NOT WIN32)
     set(CAVEX_LOBBY_SOURCES
         source/lobby/lobby_server.c
         source/lobby/sha256.c
+        source/game/skin.c
+        source/lodepng/lodepng.c
         source/network/lobby_proto.c
         source/network/wire.c
         source/network/protocol.c

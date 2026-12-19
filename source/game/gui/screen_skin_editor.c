@@ -35,6 +35,7 @@
 #include "../../platform/gfx.h"
 #include "../../platform/input.h"
 #include "../../platform/texture.h"
+#include "../../network/lobby_client.h"
 #include "../game_state.h"
 #include "../skin.h"
 #include "../skin_builder.h"
@@ -169,6 +170,8 @@ static void screen_skin_editor_update(struct screen* s, float dt) {
 			ok = skin_save(player_id, rgba, &recipe);
 			free(rgba);
 		}
+		if(ok)
+			lobby_client_skin_saved(player_id);
 		if(ok)
 			leave();
 		else

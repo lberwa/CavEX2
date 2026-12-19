@@ -18,8 +18,8 @@
 */
 
 /* cavex_lobby: friends / presence / relay service for CavEX.
- *   cavex_lobby [-p port] [-a admin port] [-d data.json] [--cert fullchain.pem]
- *               [--key privkey.pem]
+ *   cavex_lobby [-p port] [-a admin port] [-d data.json] [-s skin dir]
+ *               [--cert fullchain.pem] [--key privkey.pem]
  * kill -HUP reloads the certificate (it is also checked once a minute). */
 
 #include <signal.h>
@@ -52,6 +52,7 @@ static void usage(const char* program) {
 	printf("  -a, --admin <port>  admin port on 127.0.0.1 for the web site\n");
 	printf("                      (default %d, 0 = off)\n", LOBBY_ADMIN_PORT);
 	printf("  -d, --data <file>   data file (default lobby.json)\n");
+	printf("  -s, --skins <dir>   skins of account players (default lobby_skins)\n");
 	printf("  -c, --cert <file>   TLS certificate chain, PEM (default\n");
 	printf("                      %s)\n", DEFAULT_CERT);
 	printf("  -k, --key <file>    its private key, PEM (default\n");
@@ -65,6 +66,7 @@ int main(int argc, char** argv) {
 	struct lobby_config cfg = {
 		.port = LOBBY_DEFAULT_PORT,
 		.data_file = "lobby.json",
+		.skin_dir = "lobby_skins",
 		.quiet = false,
 		.admin_port = LOBBY_ADMIN_PORT,
 		.cert_file = DEFAULT_CERT,
@@ -92,6 +94,8 @@ int main(int argc, char** argv) {
 			cfg.admin_port = (uint16_t)p;
 		} else if((!strcmp(a, "-d") || !strcmp(a, "--data")) && i + 1 < argc) {
 			cfg.data_file = argv[++i];
+		} else if((!strcmp(a, "-s") || !strcmp(a, "--skins")) && i + 1 < argc) {
+			cfg.skin_dir = argv[++i];
 		} else if((!strcmp(a, "-c") || !strcmp(a, "--cert")) && i + 1 < argc) {
 			cfg.cert_file = argv[++i];
 		} else if((!strcmp(a, "-k") || !strcmp(a, "--key")) && i + 1 < argc) {

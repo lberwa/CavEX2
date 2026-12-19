@@ -38,6 +38,7 @@
 #include "../parson/parson.h"
 #include "lobby_server.h"
 #include "sha256.h"
+#include "../game/skin.h"
 
 #define LOGIN_TIMEOUT_MS 10000u   /* first frame must arrive by then */
 #define SESSION_TIMEOUT_MS 20000u /* both relay ends must attach by then */
@@ -112,6 +113,8 @@ struct lconn {
 	char world[48];
 	uint16_t players;
 	uint16_t game_version;
+	/* control: the console syncs skins (sent a LMSG_SKIN_*) */
+	bool skins;
 	/* relay */
 	uint32_t session;
 	struct lconn* peer;
@@ -876,6 +879,77 @@ static void handle_join(struct lconn* lc, struct wire_reader* r) {
 static void handle_player_request(struct lconn* lc, uint8_t type,
 								  struct wire_reader* r);
 
+/* ------------------------------------------------------------- skins */
+
+/* the player, if it belongs to an account linked to the console of lc */
+static int own_player(const struct lconn* lc, const char* id) {
+	int p = find_player(id);
+	if(p < 0 || !device_has_account(devices + lc->device, players[p].account))
+		return -1;
+	return p;
+}
+
+static void send_skin(struct lconn* lc, const char* id, uint32_t rev,
+					  const struct skin_recipe* r, const uint8_t* png,
+					  size_t len) {
+	size_t f = net_conn_begin(&lc->c, (enum proto_msg)LMSG_SKIN_DATA);
+	lobby_write_skin(&lc->c.out, id, rev, (const uint8_t*)r, sizeof(*r), png,
+					 (uint16_t)len);
+	net_conn_end(&lc->c, f);
+}
+
+static uint8_t skin_png[LOBBY_SKIN_PNG_MAX];
+
+static void handle_skin_put(struct lconn* lc, struct wire_reader* r) {
+	lc->skins = true;
+	char id[LOBBY_ID_LEN + 1];
+	uint32_t rev;
+	uint8_t recipe[LOBBY_SKIN_RECIPE_MAX], recipe_len;
+	uint16_t len;
+	if(!lobby_read_skin(r, id, &rev, recipe, &recipe_len, skin_png, &len))
+		return;
+	/* a newer game may know more categories: keep what fits */
+	struct skin_recipe rc;
+	memset(&rc, 0, sizeof(rc));
+	memcpy(&rc, recipe, recipe_len < sizeof(rc) ? recipe_len : sizeof(rc));
+
+	int p = own_player(lc, id);
+	uint32_t old = 0;
+	bool dirty;
+	if(p >= 0 && !skin_sync_state(id, &old, &dirty))
+		old = 0;
+	uint32_t new_rev = old + 1;
+	bool ok = p >= 0 && skin_store(id, skin_png, len, &rc, new_rev);
+
+	size_t f = net_conn_begin(&lc->c, (enum proto_msg)LMSG_SKIN_OK);
+	lobby_write_skin_rev(&lc->c.out, id, ok ? new_rev : 0);
+	net_conn_end(&lc->c, f);
+	if(!ok)
+		return;
+	lobby_log("skin of %s: revision %u", players[p].name, new_rev);
+	/* the other consoles of the account that sync skins get it at once */
+	for(int i = 0; i < conn_count; i++) {
+		struct lconn* o = conns[i];
+		if(o != lc && o->kind == CONN_CONTROL && !o->dead && o->skins
+		   && device_has_account(devices + o->device, players[p].account))
+			send_skin(o, id, new_rev, &rc, skin_png, len);
+	}
+}
+
+static void handle_skin_get(struct lconn* lc, struct wire_reader* r) {
+	lc->skins = true;
+	char id[LOBBY_ID_LEN + 1];
+	uint32_t have, rev;
+	bool dirty;
+	if(!lobby_read_skin_rev(r, id, &have) || own_player(lc, id) < 0
+	   || !skin_sync_state(id, &rev, &dirty) || rev <= have)
+		return;
+	struct skin_recipe rc;
+	size_t len;
+	if(skin_load_recipe(id, &rc) && skin_load_png(id, skin_png, &len))
+		send_skin(lc, id, rev, &rc, skin_png, len);
+}
+
 /* which of these players were deleted? (a console cleaning up a world) */
 static void handle_deleted_query(struct lconn* lc, struct wire_reader* r) {
 	char ids[LOBBY_MAX_QUERY][LOBBY_ID_LEN + 1];
@@ -993,6 +1067,8 @@ static bool handle_frames(struct lconn* lc) {
 					break;
 				case LMSG_JOIN: handle_join(lc, &r); break;
 				case LMSG_DELETED_QUERY: handle_deleted_query(lc, &r); break;
+				case LMSG_SKIN_PUT: handle_skin_put(lc, &r); break;
+				case LMSG_SKIN_GET: handle_skin_get(lc, &r); break;
 				case LMSG_PLAYER_CREATE:
 				case LMSG_PLAYER_RENAME:
 				case LMSG_PLAYER_DECOUPLE:
@@ -1135,6 +1211,7 @@ static void account_changed(int acc) {
 /* players are kept in order, so the indices above p move down by one;
  * no saving, no notifications (callers do that once) */
 static void drop_player(int p) {
+	skin_delete(players[p].id);
 	for(int i = 0; i < conn_count; i++) {
 		struct lconn* lc = conns[i];
 		if(lc->kind != CONN_CONTROL)
@@ -1847,6 +1924,7 @@ int lobby_run(const struct lobby_config* cfg, volatile sig_atomic_t* stop) {
 	uint32_t cert_checked = now_ms();
 
 	data_load();
+	skin_set_dir(cfg->skin_dir ? cfg->skin_dir : "lobby_skins");
 
 	int lfd = nsock_listen(cfg->port);
 	if(lfd < 0) {

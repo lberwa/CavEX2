@@ -340,3 +340,41 @@ bool lobby_read_player_result(struct wire_reader* r, uint8_t* request,
 	*result = wire_get_u8(r);
 	return !r->err;
 }
+
+void lobby_write_skin(struct wire_buf* b, const char* id, uint32_t rev,
+					  const uint8_t* recipe, uint8_t recipe_len,
+					  const uint8_t* png, uint16_t png_len) {
+	wire_str(b, id);
+	wire_u32(b, rev);
+	wire_u8(b, recipe_len);
+	wire_bytes(b, recipe, recipe_len);
+	wire_u16(b, png_len);
+	wire_bytes(b, png, png_len);
+}
+
+bool lobby_read_skin(struct wire_reader* r, char* id, uint32_t* rev,
+					 uint8_t* recipe, uint8_t* recipe_len, uint8_t* png,
+					 uint16_t* png_len) {
+	wire_get_str(r, id, LOBBY_ID_LEN + 1);
+	*rev = wire_get_u32(r);
+	*recipe_len = wire_get_u8(r);
+	if(*recipe_len > LOBBY_SKIN_RECIPE_MAX)
+		return false;
+	wire_get_bytes(r, recipe, *recipe_len);
+	*png_len = wire_get_u16(r);
+	if(*png_len > LOBBY_SKIN_PNG_MAX)
+		return false;
+	wire_get_bytes(r, png, *png_len);
+	return !r->err;
+}
+
+void lobby_write_skin_rev(struct wire_buf* b, const char* id, uint32_t rev) {
+	wire_str(b, id);
+	wire_u32(b, rev);
+}
+
+bool lobby_read_skin_rev(struct wire_reader* r, char* id, uint32_t* rev) {
+	wire_get_str(r, id, LOBBY_ID_LEN + 1);
+	*rev = wire_get_u32(r);
+	return !r->err;
+}

@@ -23,7 +23,9 @@
  * through the relay (data both ways), a stranger is refused, rename and
  * delete of players, unlink, wrong secret, and a restart (persistence).
  * Everything goes over TLS with a test CA; an old game in plain text is
- * told to update. */
+ * told to update. Skins of account players: upload, push to the other
+ * consoles that sync skins, refusals, revisions, persistence.
+ * CAVEX_TEST_LOBBY_PORT=<n> moves the two ports (n and n+1). */
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -43,11 +45,13 @@
 #include "../network/protocol.h"
 #include "../parson/parson.h"
 #include "../network/test_certs.h"
+#include "../game/skin.h"
 #include "lobby_server.h"
 
-#define PORT 25591
-#define ADMIN_PORT 25592
+static uint16_t PORT = 25591;
+static uint16_t ADMIN_PORT = 25592;
 #define DATA "test_lobby.json"
+#define SKINS "test_lobby_skins"
 #define CA_FILE "test_lobby_ca.pem"
 #define CERT_FILE "test_lobby_cert.pem"
 #define KEY_FILE "test_lobby_key.pem"
@@ -80,6 +84,7 @@ static void* lobby_main(void* arg) {
 	/* LOBBY_VERBOSE=1 shows the lobby's log */
 	struct lobby_config cfg = {.port = PORT,
 							   .data_file = DATA,
+							   .skin_dir = SKINS,
 							   .quiet = !getenv("LOBBY_VERBOSE"),
 							   .admin_port = ADMIN_PORT,
 							   .cert_file = CERT_FILE,
@@ -175,6 +180,15 @@ struct device {
 	struct lobby_deleted deleted[64];
 	int deleted_count;
 	bool got_deleted;
+	/* skins: last LMSG_SKIN_OK and LMSG_SKIN_DATA */
+	bool got_skin_ok;
+	uint32_t skin_ok_rev;
+	int skin_data_count;
+	char skin_id[LOBBY_ID_LEN + 1];
+	uint32_t skin_rev;
+	uint8_t skin_recipe[LOBBY_SKIN_RECIPE_MAX], skin_recipe_len;
+	uint8_t skin_png[LOBBY_SKIN_PNG_MAX];
+	uint16_t skin_len;
 };
 
 static bool dev_open(struct device* k, const char* id, const char* secret) {
@@ -236,6 +250,17 @@ static void dev_run(struct device* k, uint32_t ms) {
 					break;
 				case LMSG_JOIN_FAIL:
 					lobby_read_text(&r, k->join_fail, sizeof(k->join_fail));
+					break;
+				case LMSG_SKIN_OK: {
+					char id[LOBBY_ID_LEN + 1];
+					k->got_skin_ok
+						= lobby_read_skin_rev(&r, id, &k->skin_ok_rev);
+				} break;
+				case LMSG_SKIN_DATA:
+					if(lobby_read_skin(&r, k->skin_id, &k->skin_rev,
+									   k->skin_recipe, &k->skin_recipe_len,
+									   k->skin_png, &k->skin_len))
+						k->skin_data_count++;
 					break;
 				case LMSG_JOIN_SESSION: {
 					char n[32];
@@ -363,6 +388,35 @@ static const struct lobby_player* friend_named(const struct device* k,
 	return NULL;
 }
 
+/* upload a skin; the answer lands in k->skin_ok_rev */
+static void dev_skin_put(struct device* k, const char* id, const uint8_t* png,
+						 size_t len) {
+	k->got_skin_ok = false;
+	uint8_t recipe[18];
+	for(int i = 0; i < 18; i++)
+		recipe[i] = (uint8_t)i;
+	size_t f = net_conn_begin(&k->c, (enum proto_msg)LMSG_SKIN_PUT);
+	lobby_write_skin(&k->c.out, id, 0, recipe, sizeof(recipe), png,
+					 (uint16_t)len);
+	net_conn_end(&k->c, f);
+	dev_run(k, 150);
+}
+
+static void dev_skin_get(struct device* k, const char* id, uint32_t have) {
+	size_t f = net_conn_begin(&k->c, (enum proto_msg)LMSG_SKIN_GET);
+	lobby_write_skin_rev(&k->c.out, id, have);
+	net_conn_end(&k->c, f);
+	dev_run(k, 150);
+}
+
+/* a valid skin PNG with a pattern from seed; *png is malloc'd */
+static bool make_skin(int seed, uint8_t** png, size_t* len) {
+	static uint8_t rgba[SKIN_W * SKIN_H * 4];
+	for(int i = 0; i < SKIN_W * SKIN_H * 4; i++)
+		rgba[i] = (uint8_t)(i * seed + 255 * (i % 4 == 3));
+	return skin_encode(rgba, png, len);
+}
+
 /* raw relay end */
 static bool relay_open(struct net_conn* c, uint32_t session,
 					   enum lobby_role role, const char* id,
@@ -412,6 +466,13 @@ int main(void) {
 	const char* secB = "fedcba9876543210fedcba9876543210";
 	const char* idC = "cccccccccccccccc";
 	const char* secC = "00112233445566778899aabbccddeeff";
+	const char* idS = "5151515151515151"; /* second console of alice */
+	const char* secS = "0123456789abcdef0123456789abcdef";
+	const char* port_env = getenv("CAVEX_TEST_LOBBY_PORT");
+	if(port_env && atoi(port_env) > 0 && atoi(port_env) < 65535) {
+		PORT = (uint16_t)atoi(port_env);
+		ADMIN_PORT = (uint16_t)(PORT + 1);
+	}
 	remove(DATA);
 	write_file(CA_FILE, test_ca);
 	write_file(CERT_FILE, test_srv);
@@ -653,6 +714,71 @@ int main(void) {
 		net_conn_close(&H.c);
 	}
 
+	/* skins: S is a second console of alice that syncs skins, O one with an
+	 * older game (never sends a skin message) */
+	char alice_skin_id[LOBBY_ID_LEN + 1];
+	snprintf(alice_skin_id, sizeof(alice_skin_id), "%s", alice->id);
+	{
+		static struct device S, O;
+		dev_open(&S, idS, secS);
+		dev_run(&S, 150);
+		dev_link(&S, "alice");
+		dev_open(&O, "6161616161616161", secS);
+		dev_run(&O, 150);
+		dev_link(&O, "alice");
+		dev_skin_get(&S, alice_skin_id, 0);
+		CHECK(S.skin_data_count == 0, "no skin yet, nothing sent");
+
+		uint8_t *png1, *png2;
+		size_t len1, len2;
+		CHECK(make_skin(3, &png1, &len1) && make_skin(7, &png2, &len2),
+			  "test skins");
+		dev_skin_put(&A, alice_skin_id, png1, len1);
+		CHECK(A.got_skin_ok && A.skin_ok_rev == 1, "upload: revision %u",
+			  A.skin_ok_rev);
+		dev_run(&S, 150);
+		dev_run(&O, 150);
+		CHECK(S.skin_data_count == 1 && S.skin_rev == 1
+				  && !strcmp(S.skin_id, alice_skin_id) && S.skin_len == len1
+				  && !memcmp(S.skin_png, png1, len1)
+				  && S.skin_recipe_len == 18 && S.skin_recipe[17] == 17,
+			  "pushed to the other console (%d)", S.skin_data_count);
+		CHECK(O.skin_data_count == 0, "not to a console with an older game");
+		CHECK(A.skin_data_count == 0, "not back to the uploader");
+
+		/* asking: only a newer revision is sent */
+		dev_skin_get(&S, alice_skin_id, 1);
+		CHECK(S.skin_data_count == 1, "same revision: nothing sent");
+		dev_skin_get(&S, alice_skin_id, 0);
+		CHECK(S.skin_data_count == 2 && S.skin_rev == 1, "older: sent again");
+
+		/* the last upload wins */
+		dev_skin_put(&S, alice_skin_id, png2, len2);
+		CHECK(S.got_skin_ok && S.skin_ok_rev == 2, "second upload: %u",
+			  S.skin_ok_rev);
+		dev_run(&A, 150);
+		CHECK(A.skin_data_count == 1 && A.skin_rev == 2
+				  && !memcmp(A.skin_png, png2, len2),
+			  "the first console gets the newer skin");
+
+		/* refusals: another account's player, garbage */
+		dev_skin_put(&C, alice_skin_id, png1, len1);
+		CHECK(C.got_skin_ok && C.skin_ok_rev == 0,
+			  "a stranger cannot set alice's skin");
+		dev_skin_get(&C, alice_skin_id, 0);
+		CHECK(C.skin_data_count == 0, "nor read it");
+		png1[20] ^= 0x55;
+		dev_skin_put(&A, alice_skin_id, png1, len1);
+		CHECK(A.got_skin_ok && A.skin_ok_rev == 0, "a broken PNG is refused");
+		dev_skin_get(&S, alice_skin_id, 1);
+		CHECK(S.skin_rev == 2 && !memcmp(S.skin_png, png2, len2),
+			  "the refused upload changed nothing");
+		free(png1);
+		free(png2);
+		net_conn_close(&O.c);
+		net_conn_close(&S.c);
+	}
+
 	/* a stranger may not join */
 	dev_join(&C, 1, (const char(*)[LOBBY_ID_LEN + 1])c_id, bob->id);
 	dev_run(&C, 150);
@@ -844,6 +970,16 @@ int main(void) {
 	dev_deleted_query(&B, 1, (const char(*)[LOBBY_ID_LEN + 1])c_id);
 	CHECK(B.got_deleted && B.deleted_count == 1,
 		  "tombstones survive a restart");
+	{
+		static struct device S;
+		dev_open(&S, idS, secS);
+		dev_run(&S, 150);
+		dev_skin_get(&S, alice_skin_id, 0);
+		CHECK(S.skin_data_count == 1 && S.skin_rev == 2,
+			  "skins survive a restart (%d, rev %u)", S.skin_data_count,
+			  S.skin_rev);
+		net_conn_close(&S.c);
+	}
 
 	/* deleting an account: its players go without tombstones, and so do its
 	 * links and friendships */
@@ -926,6 +1062,9 @@ int main(void) {
 	net_conn_close(&B.c);
 
 	lobby_shutdown();
+	skin_set_dir(SKINS);
+	skin_delete(alice_skin_id);
+	rmdir(SKINS);
 	remove(DATA);
 	remove(CA_FILE);
 	remove(CERT_FILE);
