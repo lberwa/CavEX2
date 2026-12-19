@@ -80,7 +80,8 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 						struct block_info* where, struct block_info* on,
 						enum side on_side) {
 	int metadata = 0;
-	int player_id = 0;
+	/* the player placing it (split screen: not always the first) */
+	int player_id = s->active_player_id;
 	double dx = s->players[player_id]->x - (where->x + 0.5);
 	double dz = s->players[player_id]->z - (where->z + 0.5);
 
