@@ -256,6 +256,9 @@
 
 * entities doesn't despawn ones a while
 
+* no onRightClick if sneak
+
+* if you are in screen_craftingtable and the craftingtable was destroyed, the screen doesn't close
 
 
 
