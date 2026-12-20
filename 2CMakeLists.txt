@@ -377,6 +377,7 @@ set(CAVEX_SOURCES
 				source/chunk.c
 				source/daytime.c
 				source/lighting.c
+				source/light_queue.c
 				source/main.c
 				source/dedicated.c
 				source/stack.c
@@ -565,6 +566,16 @@ if(IS_PC_BUILD AND NOT WIN32)
     target_compile_definitions(test_players PRIVATE PLAYERS_TESTING=1 PLATFORM_PC)
     target_link_libraries(test_players m)
 
+    add_executable(test_light_queue
+        source/test_light_queue.c
+        source/light_queue.c
+        source/stack.c
+    )
+    target_include_directories(test_light_queue PRIVATE source source/cubiomes)
+    set_target_properties(test_light_queue PROPERTIES C_STANDARD 99 C_EXTENSIONS ON)
+    target_compile_definitions(test_light_queue PRIVATE PLATFORM_PC LIGHT_QUEUE_TESTING=1)
+    add_dependencies(test_light_queue splitscreen_config)
+
     # Player skins: PNG validation, skin files, recipes.
     add_executable(test_skin
         source/game/test_skin.c
@@ -736,7 +747,7 @@ endif()
 # The test programs are left out of a plain "make"; build them explicitly,
 # one by name ("make test_tls") or all at once ("make tests").
 set(CAVEX_TESTS test_world test_protocol test_players test_time test_tls
-    test_deleted test_legacy test_lobby test_guard)
+    test_deleted test_legacy test_lobby test_guard test_light_queue)
 set(CAVEX_TESTS_PRESENT)
 foreach(t ${CAVEX_TESTS})
     if(TARGET ${t})

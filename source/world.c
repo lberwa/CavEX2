@@ -80,6 +80,10 @@ void world_unload_section(struct world* w, w_coord_t x, w_coord_t z) {
 
 		dict_wsection_erase(w->sections, SECTION_TO_ID(x, z));
 	}
+
+	/* light updates still queued for this section would reach a missing
+	 * chunk (or recreate an empty one) when the queue gets to them */
+	lighting_updates_drop_section(&w->lighting_updates, x, z);
 }
 
 void world_unload_all(struct world* w) {

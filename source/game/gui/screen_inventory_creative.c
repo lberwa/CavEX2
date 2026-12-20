@@ -38,14 +38,15 @@
 #include "screen_inventory_creative.h"
 #include "../../network/client_interface.h"
 
-// Jede Sektion der PNG ist 390x272 Pixel.
+// Each section of the PNG is 195x136 pixels (the GUI size). Older asset sets ship
+// the PNG at twice that size; creative_texquad() scales by the loaded width.
 // Angezeigte GUI-Größe in "virtuellen" Pixeln (halbe Texturauflösung).
 #define GUI_WIDTH  195
 #define GUI_HEIGHT 136
 
-// Textur-Sektionen in der creative-inventory PNG (Pixelkoordinaten)
-#define TEX_W 390
-#define TEX_H 272
+// Texture sections in the creative inventory PNG (pixels at 1x)
+#define TEX_W 195
+#define TEX_H 136
 
 #define INVENTORY_Y_OFFSET -30
 #define INVENTORY_X_OFFSET 1
@@ -65,16 +66,16 @@
 #define ARMOR_ROW_2_Y (84 - 1 * 18 - 3)  /* 62 */
 #define ARMOR_PLAYER_Y (ARMOR_ROW_2_Y - 8)
 
-// Tab-Buttons (Textur-Bereich ab x=390 in der PNG)
-// Reihenfolge in der Textur: links(390), mitte(442), rechts(494) — ausgewählt
-// Nicht-ausgewählt: x += 156 = (442-390)*3
-// Obere Reihe (über Inventar): tex_y += TAB_BTN_H
-#define TAB_BTN_W      52
-#define TAB_BTN_H      64
+// Tab buttons (texture area from x=195 in the PNG, at 1x)
+// Order in the texture: left (195), middle (221), right (247), selected
+// Unselected: x += 78 = (221-195)*3
+// Top row (above the inventory): tex_y += TAB_BTN_H
+#define TAB_BTN_W      26
+#define TAB_BTN_H      32
 #define TAB_DISP_W     26    // halbe Texturauflösung
 #define TAB_DISP_H     32
 #define TAB_OVERLAP     4    // Pixel Überlappung mit Inventar-Rand
-#define TAB_UNSEL_XOFF 156
+#define TAB_UNSEL_XOFF 78
 #define TAB_ROW_SIZE    6    // Buttons pro Reihe (oben / unten)
 #define SEARCH_BAR_Y   (5)   // ursprüngliche Position 10, 15 Pixel höher
 #define SEARCH_BAR_X   (5 * 18 - 11)
@@ -200,8 +201,17 @@ static bool text_contains_ignore_case(const char* text, const char* query) {
 
 // Textur-x für Button-Typ an Position pos (0=links, 5=rechts, sonst mitte)
 static int tab_tex_x(int pos, bool selected) {
-	int base = (pos == 0) ? 390 : (pos == TAB_ROW_SIZE - 1) ? 494 : 442;
+	int base = (pos == 0) ? 195 : (pos == TAB_ROW_SIZE - 1) ? 247 : 221;
 	return selected ? base : base + TAB_UNSEL_XOFF;
+}
+
+/* Draws from the creative inventory texture. Coordinates are given at 1x
+ * (195 pixels per section); a PNG twice as wide (old asset sets, 780 pixels)
+ * is read at twice the coordinates. */
+static void creative_texquad(int x, int y, int tx, int ty, int sx, int sy,
+							 int width, int height) {
+	int k = texture_gui_creative_inventory.width >= 2 * 2 * TEX_W ? 2 : 1;
+	gutil_texquad(x, y, tx * k, ty * k, sx * k, sy * k, width, height);
 }
 
 // Screen-x eines Tab-Buttons.
@@ -887,19 +897,19 @@ static void screen_inventory_creative_render2D(struct screen* s, int width,
 	// Alle unausgewählten Tabs zuerst (liegen hinter dem Inventar-Rand)
 	for(int t = 0; t < TAB_ROW_SIZE; t++) {
 		if(!(t == sel_tab_pos && !sel_tab_top))
-			gutil_texquad(tab_screen_x(t, false, off_x, scale), tab_bottom_y,
+			creative_texquad(tab_screen_x(t, false, off_x, scale), tab_bottom_y,
 						  tab_tex_x(t, false), 0,
 						  TAB_BTN_W, TAB_BTN_H,
 						  TAB_DISP_W * scale, TAB_DISP_H * scale);
 		if(!(t == sel_tab_pos && sel_tab_top))
-			gutil_texquad(tab_screen_x(t, true, off_x, scale), tab_top_y,
+			creative_texquad(tab_screen_x(t, true, off_x, scale), tab_top_y,
 						  tab_tex_x(t, false), TAB_BTN_H,
 						  TAB_BTN_W, TAB_BTN_H,
 						  TAB_DISP_W * scale, TAB_DISP_H * scale);
 	}
 
 	// Inventar-Hintergrund
-	gutil_texquad(off_x, off_y, tex_x, tex_y, TEX_W, TEX_H,
+	creative_texquad(off_x, off_y, tex_x, tex_y, TEX_W, TEX_H,
 				  GUI_WIDTH * scale, GUI_HEIGHT * scale);
 
 	if(current_tab != CREATIVE_TAB_CHEST) {
@@ -913,8 +923,8 @@ static void screen_inventory_creative_render2D(struct screen* s, int width,
 		if(max_scroll > 0)
 			thumb_y += (track_h - thumb_h) * (int)creative_scroll
 				/ (int)max_scroll;
-		gutil_texquad(bar_x, thumb_y, max_scroll > 0 ? 390 : 414, 128,
-					  24, 30, 12 * scale, thumb_h);
+		creative_texquad(bar_x, thumb_y, max_scroll > 0 ? 195 : 207, 64,
+						 12, 15, 12 * scale, thumb_h);
 	}
 
 	/* Search is an ordinary creative 5x9 item window. Its query is drawn in
@@ -944,7 +954,7 @@ static void screen_inventory_creative_render2D(struct screen* s, int width,
 	{
 		int row_y  = sel_tab_top ? tab_top_y : tab_bottom_y;
 		int tex_ty = sel_tab_top ? TAB_BTN_H : 0;
-		gutil_texquad(tab_screen_x(sel_tab_pos, sel_tab_top, off_x, scale), row_y,
+		creative_texquad(tab_screen_x(sel_tab_pos, sel_tab_top, off_x, scale), row_y,
 					  tab_tex_x(sel_tab_pos, true), tex_ty,
 					  TAB_BTN_W, TAB_BTN_H,
 					  TAB_DISP_W * scale, TAB_DISP_H * scale);
@@ -976,7 +986,7 @@ static void screen_inventory_creative_render2D(struct screen* s, int width,
 	if(current_tab == CREATIVE_TAB_SEARCH) {
 		//printf("[1234]: %d", tab_tex_x(5, true));
 		gfx_bind_texture(&texture_gui_creative_inventory);
-		gutil_texquad(tab_screen_x(5, true, off_x, scale), tab_top_y,
+		creative_texquad(tab_screen_x(5, true, off_x, scale), tab_top_y,
 					  tab_tex_x(5, true), TAB_BTN_H,
 					  TAB_BTN_W, TAB_BTN_H,
 					  TAB_DISP_W * scale, TAB_DISP_H * scale);

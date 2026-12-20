@@ -108,7 +108,7 @@
   #define CAMERA_DBG_PRINTF(...) ((void)0)
 #endif
 
-#define LAVA_ALPHA 0xFF
+#define LAVA_ALPHA 0xBB
 #define WATER_ALPHA 0x80
 
 
@@ -145,13 +145,16 @@ static void panorama_capture_apply_camera(struct camera* cam) {
 		{ 0.0F, -1.0F,  0.0F},
 		{ 0.0F,  1.0F,  0.0F},
 	};
+	/* up vectors so every image lands on gutil_bg_panorama_cubemap()'s cube the
+	 * right way: its bottom face (4) has the image top at -Z, its top face (5)
+	 * at +Z; with the opposite vectors both came out turned by 180 degrees */
 	static const vec3 ups[6] = {
 		{0.0F, 1.0F,  0.0F},
 		{0.0F, 1.0F,  0.0F},
 		{0.0F, 1.0F,  0.0F},
 		{0.0F, 1.0F,  0.0F},
-		{0.0F, 0.0F,  1.0F},
 		{0.0F, 0.0F, -1.0F},
+		{0.0F, 0.0F,  1.0F},
 	};
 
 	int face = gstate.panorama_capture.face;
@@ -637,9 +640,9 @@ int main(int argc, char **argv)
  #ifndef _WIN32
 	signal(SIGPIPE, SIG_IGN);
 
-	const char* home = getenv("USERPROFILE");
- #else
 	const char* home = getenv("HOME");
+ #else
+	const char* home = getenv("USERPROFILE");
  #endif
 	if(home && home[0]) {
 		/* Prefer an existing localized directory, otherwise use the usual
