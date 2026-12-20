@@ -79,6 +79,7 @@ static void read_items(nbt_node* te, struct tile_entity* t) {
 		t->items[s].id = (uint16_t)id->payload.tag_short;
 		t->items[s].damage = damage ? (uint16_t)damage->payload.tag_short : 0;
 		t->items[s].count = (uint8_t)count->payload.tag_byte;
+		t->items[s].enchant = te_enchant_read(it);
 	}
 }
 
@@ -229,6 +230,54 @@ static nbt_node* list_of(const char* name, nbt_type type) {
 	return l;
 }
 
+/* CavEX's enchantment kinds (item_data.enchant >> 4) and Minecraft's ids */
+static const struct {
+	uint8_t kind;
+	int16_t id;
+} enchant_ids[] = {
+	{1, 16}, /* Sharpness */
+	{2, 32}, /* Efficiency */
+	{3, 0},  /* Protection */
+};
+
+uint8_t te_enchant_read(nbt_node* item) {
+	nbt_node* ench = child(child(item, "tag", TAG_COMPOUND), "ench", TAG_LIST);
+	if(!ench)
+		return 0;
+	struct list_head* pos;
+	list_for_each(pos, &ench->payload.tag_list->entry) {
+		nbt_node* e = list_entry(pos, struct nbt_list, entry)->data;
+		nbt_node* id = child(e, "id", TAG_SHORT);
+		nbt_node* lvl = child(e, "lvl", TAG_SHORT);
+		if(!id || !lvl || lvl->payload.tag_short <= 0)
+			continue;
+		int level = lvl->payload.tag_short > 15 ? 15 : lvl->payload.tag_short;
+		for(size_t k = 0; k < sizeof(enchant_ids) / sizeof(*enchant_ids); k++)
+			if(enchant_ids[k].id == id->payload.tag_short)
+				return (uint8_t)((enchant_ids[k].kind << 4) | level);
+	}
+	return 0;
+}
+
+bool te_enchant_write(nbt_node* item, uint8_t enchant) {
+	int level = enchant & 0x0F;
+	if(!enchant || !level)
+		return true;
+	for(size_t k = 0; k < sizeof(enchant_ids) / sizeof(*enchant_ids); k++) {
+		if(enchant_ids[k].kind != enchant >> 4)
+			continue;
+		nbt_node* tag = node(TAG_COMPOUND, "tag");
+		nbt_node* list = list_of("ench", TAG_COMPOUND);
+		nbt_node* e = node(TAG_COMPOUND, NULL);
+		bool ok = tag && list && e && add_short(e, "id", enchant_ids[k].id)
+			&& add_short(e, "lvl", (int16_t)level);
+		ok = ok ? add(list, e) : (te_nbt_free(e), false);
+		ok = ok ? add(tag, list) : (te_nbt_free(list), false);
+		return ok ? add(item, tag) : (te_nbt_free(tag), false);
+	}
+	return true; /* a kind Minecraft does not have: not saved */
+}
+
 static const char* kind_name(enum te_kind k) {
 	switch(k) {
 		case TE_CHEST: return "Chest";
@@ -266,7 +315,8 @@ static bool build_one(nbt_node* list, const struct tile_entity* t) {
 			ok = c && add_byte(c, "Slot", (int8_t)s)
 				&& add_short(c, "id", (int16_t)it->id)
 				&& add_short(c, "Damage", (int16_t)it->damage)
-				&& add_byte(c, "Count", (int8_t)it->count);
+				&& add_byte(c, "Count", (int8_t)it->count)
+				&& te_enchant_write(c, it->enchant);
 			ok = ok ? add(items, c) : (te_nbt_free(c), false);
 		}
 		ok = ok ? add(te, items) : (te_nbt_free(items), false);
@@ -405,6 +455,7 @@ void ce_read(nbt_node* list, struct ce_list* out) {
 			e.item.id = (uint16_t)sid->payload.tag_short;
 			e.item.damage = dmg ? (uint16_t)dmg->payload.tag_short : 0;
 			e.item.count = (uint8_t)cnt->payload.tag_byte;
+			e.item.enchant = te_enchant_read(stack);
 			e.age = age ? age->payload.tag_short : 0;
 		}
 		ce_list_add(out, &e);
@@ -449,7 +500,8 @@ static bool build_entity(nbt_node* list, const struct chunk_entity* e) {
 		nbt_node* stack = node(TAG_COMPOUND, "Item");
 		ok = stack && add_short(stack, "id", (int16_t)e->item.id)
 			&& add_short(stack, "Damage", (int16_t)e->item.damage)
-			&& add_byte(stack, "Count", (int8_t)e->item.count);
+			&& add_byte(stack, "Count", (int8_t)e->item.count)
+			&& te_enchant_write(stack, e->item.enchant);
 		ok = ok ? add(n, stack) : (te_nbt_free(stack), false);
 		ok = ok && add_short(n, "Health", 5) && add_short(n, "Age", e->age);
 	}

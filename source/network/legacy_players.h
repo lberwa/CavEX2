@@ -39,6 +39,13 @@ enum legacy_source {
 /* player2.dat of the releases: this struct written as it is in memory */
 #define LEGACY_PLAYER2_MAGIC 0x32564346U
 #define LEGACY_PLAYER2_VERSION 2
+/* struct item_data as old CavEX wrote it into player2.dat (raw, 4 bytes) */
+struct legacy_item_data {
+	uint16_t id;
+	uint8_t durability;
+	uint8_t count;
+};
+
 struct legacy_player2 {
 	uint32_t magic;
 	uint32_t version;
@@ -52,8 +59,8 @@ struct legacy_player2 {
 	bool creative;
 	bool has_pos;
 	int hotbar_slot;
-	struct item_data picked_item;
-	struct item_data items[INVENTORY_SIZE];
+	struct legacy_item_data picked_item;
+	struct legacy_item_data items[INVENTORY_SIZE];
 };
 
 /* which old sources a world still has (false for all once migrated);

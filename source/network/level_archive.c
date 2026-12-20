@@ -22,6 +22,8 @@
 #include <string.h>
 
 #include "level_archive.h"
+#include "../item/dye.h"
+#include "tile_entities.h"
 
 bool level_archive_create(struct level_archive* la, string_t filename) {
 	assert(la && filename);
@@ -144,16 +146,17 @@ bool level_archive_read_inventory(struct level_archive* la,
 											&inventory->items[slot].id, 0))
 				return false;
 
-			uint16_t durability16;
 			if(!level_archive_read_internal(obj, LEVEL_PLAYER_ITEM_DURABILITY,
-											&durability16,
+											&inventory->items[slot].durability,
 											0))
 				return false;
-											inventory->items[slot].durability = (uint8_t)durability16;
+			inventory->items[slot].enchant = te_enchant_read(obj);
 
 			if(!level_archive_read_internal(obj, LEVEL_PLAYER_ITEM_COUNT,
 											&inventory->items[slot].count, 0))
 				return false;
+			dye_from_legacy(&inventory->items[slot].id,
+							&inventory->items[slot].durability);
 		} else {
 			return false;
 		}
@@ -189,11 +192,14 @@ bool level_archive_read_creative_inventory(struct level_archive* la,
 		   || amount->type != TAG_BYTE || damage->type != TAG_SHORT)
 			continue;
 		if((uint8_t)slot->payload.tag_byte >= count) continue;
-		items[(uint8_t)slot->payload.tag_byte] = (struct item_data) {
+		struct item_data* it = &items[(uint8_t)slot->payload.tag_byte];
+		*it = (struct item_data) {
 			.id = (uint16_t)id->payload.tag_short,
 			.count = (uint8_t)amount->payload.tag_byte,
-			.durability = (uint8_t)damage->payload.tag_short,
+			.durability = (uint16_t)damage->payload.tag_short,
+			.enchant = te_enchant_read(obj),
 		};
+		dye_from_legacy(&it->id, &it->durability);
 	}
 	return true;
 }
@@ -257,6 +263,10 @@ bool level_archive_write_creative_inventory(struct level_archive* la,
 			.type = TAG_COMPOUND, .payload.tag_compound = &sentinel
 		});
 		if(!item) return false;
+		if(!te_enchant_write(item, items[k].enchant)) {
+			nbt_free(item);
+			return false;
+		}
 		struct nbt_list* link = malloc(sizeof(*link));
 		if(!link) { nbt_free(item); return false; }
 		link->data = item;
@@ -362,7 +372,9 @@ bool level_archive_write_inventory(struct level_archive* la,
 			.payload.tag_compound = &item_list_sentinel,
 		});
 
-		if(!item) {
+		if(!item || !te_enchant_write(item, inventory->items[i].enchant)) {
+			if(item)
+				nbt_free(item);
 			free(node);
 			return false;
 		}

@@ -22,6 +22,7 @@
 #include "../platform/debug_log.h"
 #include "skin_table.h"
 #include "tile_entities.h"
+#include "../item/dye.h"
 #include "../game/mii_parts.h"
 #include <math.h>
 #include <stdlib.h>
@@ -501,14 +502,15 @@ static bool te_block_is(struct server_world* w, int x, int y, int z,
 }
 
 static struct te_item te_item_of(struct item_data it) {
-	return (struct te_item) {it.id, it.durability, it.count};
+	return (struct te_item) {it.id, it.durability, it.count, it.enchant};
 }
 
 static struct item_data item_of_te(struct te_item it) {
-	/* the durability is 8 bits for now */
+	dye_from_legacy(&it.id, &it.damage);
 	return (struct item_data) {.id = it.id,
-							   .durability = (uint8_t)it.damage,
-							   .count = it.count};
+							   .durability = it.damage,
+							   .count = it.count,
+							   .enchant = it.enchant};
 }
 
 static bool in_chunk(int x, int z, w_coord_t cx, w_coord_t cz) {

@@ -344,6 +344,33 @@ static void test_client_rpcs(void) {
 		}
 	}
 
+	/* an item keeps its 16-bit damage and its enchantment */
+	{
+		struct client_rpc in;
+		memset(&in, 0, sizeof(in));
+		in.type = CRPC_INVENTORY_SLOT;
+		in.payload.inventory_slot.window = 3;
+		in.payload.inventory_slot.slot = 7;
+		in.payload.inventory_slot.item = (struct item_data) {
+			.id = 276, .durability = 1500, .count = 1, .enchant = 0x13};
+		struct wire_buf t;
+		wire_init(&t);
+		proto_write_client_rpc(&t, &in, 2);
+		struct wire_reader tr;
+		wire_reader_init(&tr, t.data, t.len);
+		struct client_rpc o;
+		uint16_t oid;
+		CHECK(proto_read_client_rpc(&tr, &o, &oid, NULL, NULL) == PROTO_OK
+				  && o.payload.inventory_slot.item.id == 276
+				  && o.payload.inventory_slot.item.durability == 1500
+				  && o.payload.inventory_slot.item.count == 1
+				  && o.payload.inventory_slot.item.enchant == 0x13,
+			  "item: damage %u, enchant %x",
+			  o.payload.inventory_slot.item.durability,
+			  o.payload.inventory_slot.item.enchant);
+		wire_free(&t);
+	}
+
 	/* semantic spot check: bool + dimension + signed values survive */
 	struct client_rpc sb;
 	memset(&sb, 0, sizeof(sb));

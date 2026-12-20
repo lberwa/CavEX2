@@ -51,7 +51,8 @@ static void sample(struct te_list* l) {
 	t.z = -3;
 	t.slots = 27;
 	t.items[0] = (struct te_item) {1, 0, 64};
-	t.items[26] = (struct te_item) {276, 300, 1}; /* a worn diamond sword */
+	/* a worn diamond sword with Sharpness III, damage above 8 bits */
+	t.items[26] = (struct te_item) {276, 1500, 1, 0x13};
 	te_list_add(l, &t);
 
 	memset(&t, 0, sizeof(t));
@@ -127,10 +128,17 @@ static void test_names_as_b173(void) {
 	nbt_node* cnt = it ? nbt_find_by_name(it, "Count") : NULL;
 	CHECK(slot && slot->type == TAG_BYTE && slot->payload.tag_byte == 26 && iid
 			  && iid->type == TAG_SHORT && iid->payload.tag_short == 276 && dmg
-			  && dmg->type == TAG_SHORT && dmg->payload.tag_short == 300 && cnt
+			  && dmg->type == TAG_SHORT && dmg->payload.tag_short == 1500 && cnt
 			  && cnt->type == TAG_BYTE && cnt->payload.tag_byte == 1,
 		  "item fields as b1.7.3 (Slot b, id s, Damage s, Count b)");
 	CHECK(items && !nbt_list_item(items, 2), "empty slots are not written");
+	nbt_node* ench = it ? nbt_find_by_path(it, ".tag.ench") : NULL;
+	nbt_node* e0 = ench ? nbt_list_item(ench, 0) : NULL;
+	nbt_node* eid = e0 ? nbt_find_by_name(e0, "id") : NULL;
+	nbt_node* elvl = e0 ? nbt_find_by_name(e0, "lvl") : NULL;
+	CHECK(eid && eid->payload.tag_short == 16 && elvl
+			  && elvl->payload.tag_short == 3,
+		  "Sharpness III as tag.ench [{id 16, lvl 3}]");
 
 	nbt_node* furnace = nbt_list_item(list, 1);
 	nbt_node* bt = furnace ? nbt_find_by_name(furnace, "BurnTime") : NULL;
@@ -339,7 +347,56 @@ static void test_entity_skips(void) {
 	ce_list_free(&l);
 }
 
+/* the enchantment as Minecraft 1.0 keeps it: tag {ench: [{id, lvl}]} */
+static void test_enchant_as_minecraft(void) {
+	static const struct {
+		uint8_t enchant;
+		int16_t id, lvl;
+	} cases[] = {
+		{0x13, 16, 3}, /* Sharpness III */
+		{0x22, 32, 2}, /* Efficiency II */
+		{0x31, 0, 1},  /* Protection I */
+	};
+	for(size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		nbt_node* stack = calloc(1, sizeof(nbt_node));
+		stack->type = TAG_COMPOUND;
+		stack->payload.tag_compound = calloc(1, sizeof(struct nbt_list));
+		INIT_LIST_HEAD(&stack->payload.tag_compound->entry);
+		CHECK(te_enchant_write(stack, cases[i].enchant), "write %zu", i);
+		nbt_node* ench = nbt_find_by_path(stack, ".tag.ench");
+		CHECK(ench && ench->type == TAG_LIST
+				  && list_length(&ench->payload.tag_list->entry) == 1,
+			  "tag.ench of %zu", i);
+		if(ench && ench->type == TAG_LIST
+		   && !list_empty(&ench->payload.tag_list->entry)) {
+			nbt_node* e = list_entry(ench->payload.tag_list->entry.flink,
+									 struct nbt_list, entry)->data;
+			nbt_node* id = nbt_find_by_name(e, "id");
+			nbt_node* lvl = nbt_find_by_name(e, "lvl");
+			CHECK(id && id->type == TAG_SHORT
+					  && id->payload.tag_short == cases[i].id,
+				  "id of %zu", i);
+			CHECK(lvl && lvl->type == TAG_SHORT
+					  && lvl->payload.tag_short == cases[i].lvl,
+				  "lvl of %zu", i);
+		}
+		CHECK(te_enchant_read(stack) == cases[i].enchant, "read back %zu", i);
+		te_nbt_free(stack);
+	}
+
+	/* nothing to write for no enchantment; unknown ones read as none */
+	nbt_node* stack = calloc(1, sizeof(nbt_node));
+	stack->type = TAG_COMPOUND;
+	stack->payload.tag_compound = calloc(1, sizeof(struct nbt_list));
+	INIT_LIST_HEAD(&stack->payload.tag_compound->entry);
+	CHECK(te_enchant_write(stack, 0), "write none");
+	CHECK(!nbt_find_by_path(stack, ".tag"), "no tag for no enchantment");
+	CHECK(te_enchant_read(stack) == 0, "read none");
+	te_nbt_free(stack);
+}
+
 int main(void) {
+	test_enchant_as_minecraft();
 	test_entity_names_as_b173();
 	test_entity_roundtrip();
 	test_entity_skips();

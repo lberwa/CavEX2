@@ -38,6 +38,13 @@
 #include "screen_inventory_creative.h"
 #include "../../network/client_interface.h"
 
+// An entry of the creative item lists: the item id (12 bits) and, in the top 4 bits,
+// its kind (item_data.durability), e.g. CREATIVE_ENTRY(351, 4) lapis lazuli.
+#define CREATIVE_ENTRY(id, kind) ((uint16_t)(((kind) << 12) | (id)))
+#define CREATIVE_ID(entry) ((uint16_t)((entry) & 0x0FFF))
+#define CREATIVE_KIND(entry) ((uint16_t)((entry) >> 12))
+
+
 // Jede Sektion der PNG ist 390x272 Pixel.
 // Angezeigte GUI-Größe in "virtuellen" Pixeln (halbe Texturauflösung).
 #define GUI_WIDTH  195
@@ -174,16 +181,43 @@ static void creative_add_armor_slots(void) {
 	};
 }
 
-static void creative_item_append(uint16_t id, const char* query) {
+/* the item a list entry stands for (CREATIVE_ENTRY) */
+static struct item_data creative_entry_item(uint16_t entry) {
+	return (struct item_data) {
+		.id = CREATIVE_ID(entry), .durability = CREATIVE_KIND(entry), .count = 1};
+}
+
+static void creative_item_append(uint16_t entry, const char* query) {
+	uint16_t id = CREATIVE_ID(entry);
 	if(id == 0 || id >= ITEMS_MAX || !items[id] || !items[id]->renderItem)
 		return;
-	struct item_data item = {.id = id, .count = 1};
+	struct item_data item = creative_entry_item(entry);
 	if(query && !text_contains_ignore_case(item_get_name(&item), query))
 		return;
 	for(size_t k = 0; k < creative_item_count; k++)
-		if(creative_item_list[k] == id) return;
+		if(creative_item_list[k] == entry) return;
 	if(creative_item_count < ITEMS_MAX)
-		creative_item_list[creative_item_count++] = id;
+		creative_item_list[creative_item_count++] = entry;
+}
+
+/* takes the item of a list entry: one of a kind as a whole stack */
+static void creative_pick_entry(int player, uint16_t entry) {
+	struct item_data item = creative_entry_item(entry);
+	if(!item.durability) {
+		svin_rpc_send(&(struct server_rpc) {
+			RPC_PLAYER_ID(player)
+			.type = SRPC_CREATIVE_SET_PICKED,
+			.payload.creative_set_picked.item_id = item.id,
+		});
+		return;
+	}
+	struct item* it = item_get(&item);
+	item.count = it ? it->max_stack : 1;
+	svin_rpc_send(&(struct server_rpc) {
+		RPC_PLAYER_ID(player)
+		.type = SRPC_CREATIVE_SET_PICKED_STACK,
+		.payload.creative_set_picked_stack.item = item,
+	});
 }
 
 static bool text_contains_ignore_case(const char* text, const char* query) {
@@ -243,8 +277,13 @@ static const uint16_t tab_list_t5[] = {0};
 // b0: Miscellaneous
 static const uint16_t tab_list_b0[] = {
     263,264,265,266,280,287,288,289,295,318,325,326,327,332,334,
-    335,336,337,338,339,340,341,344,348,351,352,353,361,362,388,426,
-    427,0};
+    335,336,337,338,339,340,341,344,348,351,
+    CREATIVE_ENTRY(351, 1),CREATIVE_ENTRY(351, 2),CREATIVE_ENTRY(351, 3),
+    CREATIVE_ENTRY(351, 4),CREATIVE_ENTRY(351, 5),CREATIVE_ENTRY(351, 6),
+    CREATIVE_ENTRY(351, 7),CREATIVE_ENTRY(351, 8),CREATIVE_ENTRY(351, 9),
+    CREATIVE_ENTRY(351, 10),CREATIVE_ENTRY(351, 11),CREATIVE_ENTRY(351, 12),
+    CREATIVE_ENTRY(351, 13),CREATIVE_ENTRY(351, 14),CREATIVE_ENTRY(351, 15),
+    352,353,361,362,388,0};
 // b1: Foodstuffs
 static const uint16_t tab_list_b1[] = {
     260,282,296,297,319,320,322,349,350,354,357,360,0};
@@ -638,13 +677,8 @@ static void screen_inventory_creative_update(struct screen* s, float dt) {
 		} else if(sel->is_saved) {
 			creative_saved_action(player, windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), sel->slot, false);
 		} else if(sel->is_virtual) {
-			if(sel->virtual_item > 0) {
-				svin_rpc_send(&(struct server_rpc) {
-					RPC_PLAYER_ID(player)
-					.type = SRPC_CREATIVE_SET_PICKED,
-					.payload.creative_set_picked.item_id = sel->virtual_item,
-				});
-			}
+			if(sel->virtual_item > 0)
+				creative_pick_entry(player, sel->virtual_item);
 		} else {
 			uint16_t action_id;
 			if(windowc_new_action(gstate_windows()[WINDOWC_INVENTORY], &action_id,
@@ -671,13 +705,8 @@ static void screen_inventory_creative_update(struct screen* s, float dt) {
 		} else if(sel->is_saved) {
 			creative_saved_action(player, windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), sel->slot, true);
 		} else if(sel->is_virtual) {
-			if(sel->virtual_item > 0) {
-				svin_rpc_send(&(struct server_rpc) {
-					RPC_PLAYER_ID(player)
-					.type = SRPC_CREATIVE_SET_PICKED,
-					.payload.creative_set_picked.item_id = sel->virtual_item,
-				});
-			}
+			if(sel->virtual_item > 0)
+				creative_pick_entry(player, sel->virtual_item);
 		} else {
 			uint16_t action_id;
 			if(windowc_new_action(gstate_windows()[WINDOWC_INVENTORY], &action_id,
@@ -1055,11 +1084,8 @@ static void screen_inventory_creative_render2D(struct screen* s, int width,
 	for(size_t k = 0; k < slots_index; k++) {
 		if(slots[k].is_virtual) {
 			if(slots[k].virtual_item > 0) {
-				struct item_data vitem = {
-					.id = slots[k].virtual_item,
-					.count = 1,
-					.durability = 0,
-				};
+				struct item_data vitem
+					= creative_entry_item(slots[k].virtual_item);
 				gutil_draw_item(&vitem, off_x + slots[k].x, off_y + slots[k].y, 1);
 			}
 		} else if(slots[k].is_saved) {
@@ -1130,11 +1156,7 @@ static void screen_inventory_creative_render2D(struct screen* s, int width,
 							off_y + selection->y, 0);
 		}
 	} else if(selection->is_virtual && selection->virtual_item > 0) {
-		struct item_data vsel = {
-			.id = selection->virtual_item,
-			.count = 1,
-			.durability = 0,
-		};
+		struct item_data vsel = creative_entry_item(selection->virtual_item);
 		creative_draw_selected_name(off_x + selection->x,
 							   off_y + selection->y, item_get_name(&vsel), scale);
 	} else if(selection->is_saved && saved_items[selection->slot].id > 0) {

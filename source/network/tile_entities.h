@@ -48,6 +48,7 @@ struct te_item {
 	uint16_t id; /* 0: empty slot */
 	uint16_t damage;
 	uint8_t count;
+	uint8_t enchant; /* item_data.enchant: kind << 4 | level, 0 none */
 };
 
 struct tile_entity {
@@ -74,6 +75,14 @@ void te_read(nbt_node* list, struct te_list* out);
 nbt_node* te_build(const struct te_list* l);
 /* frees a tree built here (names and strings included) */
 void te_nbt_free(nbt_node* node);
+
+/* An item's enchantment as Minecraft 1.0 keeps it in the item compound:
+ * tag {ench: [{id: short, lvl: short}]} (b1.7.3 ignores it). CavEX has one
+ * enchantment per item: Sharpness (1, Minecraft 16), Efficiency (2, 32) and
+ * Protection (3, 0). read: the first one CavEX knows, 0 if none; write: adds
+ * the tag to the item compound unless enchant is 0 (false: out of memory) */
+uint8_t te_enchant_read(nbt_node* item);
+bool te_enchant_write(nbt_node* item, uint8_t enchant);
 
 /* Entities as b1.7.3 keeps them in a chunk's Level.Entities: CavEX saves
  * dropped items ("Item"), minecarts ("Minecart", Type 0) and boats ("Boat")

@@ -20,6 +20,7 @@
 #include <stdarg.h>
 
 #include "recipe.h"
+#include "dye.h"
 
 array_recipe_t recipes_crafting;
 
@@ -640,7 +641,7 @@ void recipe_init() {
 		recipes_crafting,
 		(struct item_data) {.id = ITEM_COOKIE, .durability = 0, .count = 8}, 3,
 		1, (uint8_t[]) {1, 2, 1}, (struct item_data) {.id = ITEM_WHEAT}, false,
-		(struct item_data) {.id = ITEM_COCOA}, false);
+		(struct item_data) {.id = ITEM_DYE, .durability = DYE_COCOA_BEANS}, true);
 	recipe_add(
 		recipes_crafting,
 		(struct item_data) {.id = ITEM_STICK, .durability = 0, .count = 4}, 1,
