@@ -8,6 +8,12 @@
 
 ### Changes, compared to jilleb's fCavEX
 
+* Added Server multiplayer
+
+* Added Mii skin option
+
+* Added persistent saving for dropped items and entities
+
 * Added basic Redstone functionality (visuals are accurate, though bugs remain).
 
 * Added sheep and pigs and fixed a crash related to the auto-jump feature.
@@ -35,11 +41,9 @@
 
 ### Planned features <span style="font-size: 16px; font-weight: normal;">*(in no particular order, not complete)*</span>
 
-* Server multiplayer
 * Block gravity: sand and gravel drop down when there's nothing underneath them to support
 * Additional controller support
 * add more mobs
-* Persistent saving for dropped items and entities
 * All blocks from [blocks.txt](./blocks.txt)
 * General bug fixes
 

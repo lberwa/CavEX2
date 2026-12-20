@@ -46,6 +46,12 @@ struct world_modification_entry {
 	bool applied;
 };
 
+/* Removes the queued light updates inside section (cx, cz) (chunk coordinates),
+ * keeping the order of the others; returns how many were removed. Called when the
+ * section unloads: a queued update would otherwise reach a missing chunk. */
+size_t lighting_updates_drop_section(struct stack* updates, w_coord_t cx,
+									 w_coord_t cz);
+
 void lighting_heightmap_update(uint8_t* heightmap, c_coord_t x, w_coord_t y,
 							   c_coord_t z, uint8_t type,
 							   bool (*get_block)(void* user, c_coord_t x,
