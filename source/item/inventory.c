@@ -26,6 +26,12 @@
 
 bool inventory_create(struct inventory* inv, struct inventory_logic* logic,
 					  void* user, size_t capacity, w_coord_t x, w_coord_t y, w_coord_t z) {
+	return inventory_create_at(inv, logic, user, capacity, 0, x, y, z);
+}
+
+bool inventory_create_at(struct inventory* inv, struct inventory_logic* logic,
+						 void* user, size_t capacity, int dim, w_coord_t x,
+						 w_coord_t y, w_coord_t z) {
 	assert(inv && capacity > 0);
 
 	inv->user = user;
@@ -39,6 +45,7 @@ bool inventory_create(struct inventory* inv, struct inventory_logic* logic,
 	inv->x = x;
 	inv->y = y;
 	inv->z = z;
+	inv->dim = dim;
 
 	inventory_clear(inv);
 

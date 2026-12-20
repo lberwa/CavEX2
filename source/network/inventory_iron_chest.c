@@ -28,11 +28,12 @@
 static struct item_data* storage_slot(struct server_local* s,
 									  struct inventory* inv, size_t k) {
 	int first, second;
-	if(chest_double_entries(s, inv->x, inv->y, inv->z, &first, &second))
+	if(chest_double_entries(s, inv->dim, inv->x, inv->y, inv->z, &first,
+							 &second))
 		return k < CHEST_SIZE_STORAGE
 			? &s->chest_items[first][k]
 			: &s->chest_items[second][k - CHEST_SIZE_STORAGE];
-	int e = chest_entry_at(s, inv->x, inv->y, inv->z);
+	int e = chest_entry_at(s, inv->dim, inv->x, inv->y, inv->z);
 	return e >= 0 ? &s->chest_items[e][k] : NULL;
 }
 

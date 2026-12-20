@@ -35,8 +35,11 @@ extern struct inventory_logic inventory_logic_sign;
 extern struct inventory_logic inventory_logic_brewing_stand;
 extern struct inventory_logic inventory_logic_enchanting_table;
 
-struct furnace_data* furnace_data_get(struct server_local* s, w_coord_t x,
-									  w_coord_t y, w_coord_t z, bool create);
+/* the furnace at (x, y, z) in world dim (complex_block_pos.dim) */
+struct furnace_data* furnace_data_get(struct server_local* s, int dim,
+									  w_coord_t x, w_coord_t y, w_coord_t z,
+									  bool create);
 struct item_data furnace_recipe_result(struct item_data input);
-void furnace_send_updates(struct server_local* s, w_coord_t x, w_coord_t y,
-						  w_coord_t z, bool send_slots, bool send_state);
+void furnace_send_updates(struct server_local* s, int dim, w_coord_t x,
+						  w_coord_t y, w_coord_t z, bool send_slots,
+						  bool send_state);

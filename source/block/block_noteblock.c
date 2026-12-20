@@ -28,14 +28,14 @@ static struct noteblock_state* noteblock_state_get(struct server_local* s,
 	struct noteblock_state* free_slot = NULL;
 	for(int i = 0; i < MAX_NOTEBLOCKS; i++) {
 		struct noteblock_state* st = &s->noteblocks[i];
-		if(st->pos.x == x && st->pos.y == y && st->pos.z == z)
+		if(cbpos_is(&st->pos, ADIM(s), x, y, z))
 			return st;
-		if(!free_slot && st->pos.x == -1)
+		if(!free_slot && st->pos.y < 0)
 			free_slot = st;
 	}
 	if(!create || !free_slot)
 		return NULL;
-	free_slot->pos = (struct complex_block_pos) {.x = x, .y = y, .z = z};
+	free_slot->pos = cbpos(ADIM(s), x, y, z);
 	free_slot->powered = false;
 	return free_slot;
 }

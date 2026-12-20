@@ -32,13 +32,14 @@
 
 struct server_local;
 
+/* dim is the world: 0 Overworld, 1 Nether (complex_block_pos.dim) */
 /* the chest table entry at (x, y, z), -1 if none */
-int chest_entry_at(struct server_local* s, int x, int y, int z);
+int chest_entry_at(struct server_local* s, int dim, int x, int y, int z);
 /* a new empty entry at (x, y, z), -1 if the table is full */
-int chest_entry_new(struct server_local* s, int x, int y, int z);
-/* the entries of the double chest with a half at (x, y, z) in the active
- * world, the half with the lower x / z first; false if it is none */
-bool chest_double_entries(struct server_local* s, int x, int y, int z,
+int chest_entry_new(struct server_local* s, int dim, int x, int y, int z);
+/* the entries of the double chest with a half at (x, y, z), the half with
+ * the lower x / z first; false if it is none */
+bool chest_double_entries(struct server_local* s, int dim, int x, int y, int z,
 						  int* first, int* second);
 
 #endif

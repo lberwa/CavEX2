@@ -119,9 +119,8 @@ void cdbg_flush(void);
 /* Lava takes part in only every Nth fluid round -> flows N times slower. */
 #define LAVA_FLOW_SLOWDOWN 4
 
-struct complex_block_pos {
-	int x, y, z;
-};
+/* struct complex_block_pos and its table helpers */
+#include "block_pos.h"
 
 /* the items of a deleted player, waiting until the area of its last
  * position is loaded to become a chest there (see deleted_players.h) */
@@ -266,6 +265,8 @@ struct server_player {
 #define PWORLD(s, pid) (&(s)->worlds[WDIM_IDX((s)->players[pid]->dimension)])
 /* Welt des aktuell verarbeiteten Spielers */
 #define AWORLD(s) PWORLD(s, (s)->active_player_id)
+/* dimension index (complex_block_pos.dim) of the world AWORLD(s) points at */
+#define ADIM(s) WDIM_IDX((s)->players[(s)->active_player_id]->dimension)
 
 
 /* A remote connection (one console/PC) with its local players. Chunks are

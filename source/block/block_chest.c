@@ -65,38 +65,32 @@ static void chest_double_anchor(const struct block_info* block,
 	}
 }
 
-int chest_entry_at(struct server_local* s, int x, int y, int z) {
-	if(y < 0)
+int chest_entry_at(struct server_local* s, int dim, int x, int y, int z) {
+	return cbpos_find(s->chest_pos, MAX_CHESTS, dim, x, y, z);
+}
+
+int chest_entry_new(struct server_local* s, int dim, int x, int y, int z) {
+	int i = cbpos_free(s->chest_pos, MAX_CHESTS);
+	if(i < 0 || y < 0)
 		return -1;
-	for(int i = 0; i < MAX_CHESTS; i++)
-		if(s->chest_pos[i].x == x && s->chest_pos[i].y == y
-		   && s->chest_pos[i].z == z)
-			return i;
-	return -1;
+	s->chest_pos[i] = cbpos(dim, x, y, z);
+	memset(s->chest_items[i], 0, sizeof(s->chest_items[i]));
+	return i;
 }
 
-int chest_entry_new(struct server_local* s, int x, int y, int z) {
-	for(int i = 0; i < MAX_CHESTS; i++) {
-		if(s->chest_pos[i].y < 0) {
-			s->chest_pos[i] = (struct complex_block_pos) {x, y, z};
-			memset(s->chest_items[i], 0, sizeof(s->chest_items[i]));
-			return i;
-		}
-	}
-	return -1;
-}
-
-bool chest_double_entries(struct server_local* s, int x, int y, int z,
+bool chest_double_entries(struct server_local* s, int dim, int x, int y, int z,
 						  int* first, int* second) {
 	struct block_data b;
-	if(!server_world_get_block(AWORLD(s), x, y, z, &b) || b.type != BLOCK_CHEST
+	if(!server_world_get_block(&s->worlds[dim], x, y, z, &b)
+	   || b.type != BLOCK_CHEST
 	   || !(b.metadata & CHEST_DOUBLE_MASK))
 		return false;
 	int dx, dz;
 	chest_pair_offset(b.metadata, &dx, &dz);
 	int sign = (b.metadata & CHEST_DOUBLE_LEFT) ? 1 : -1;
 	int ox = x + sign * dx, oz = z + sign * dz;
-	int a = chest_entry_at(s, x, y, z), o = chest_entry_at(s, ox, y, oz);
+	int a = chest_entry_at(s, dim, x, y, z),
+		o = chest_entry_at(s, dim, ox, y, oz);
 	if(a < 0 || o < 0)
 		return false;
 	/* b1.7.3: the half with the lower x / z comes first */
@@ -108,7 +102,7 @@ bool chest_double_entries(struct server_local* s, int x, int y, int z,
 
 static int chest_storage_index(struct server_local* s,
 							 const struct block_info* block) {
-	return chest_entry_at(s, block->x, block->y, block->z);
+	return chest_entry_at(s, ADIM(s), block->x, block->y, block->z);
 }
 
 static bool chest_is_double(const struct block_info* block) {
@@ -201,7 +195,9 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 		});
 
 		struct inventory* inv = malloc(sizeof(struct inventory));
-		inventory_create(inv, logic, s, slot_count, anchor_x, on->y, anchor_z);
+		inventory_create_at(inv, logic, s, slot_count,
+							WDIM_IDX(player->dimension), anchor_x, on->y,
+							anchor_z);
 		player->active_inventory = inv;
 	}
 }
@@ -261,7 +257,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 		};
 		/* the new half owns 27 slots of its own */
 		if(chest_storage_index(s, &neighbour_info) < 0
-		   || chest_entry_new(s, where->x, where->y, where->z) < 0)
+		   || chest_entry_new(s, ADIM(s), where->x, where->y, where->z) < 0)
 			return false;
 
 		bool new_is_left = neighbour_dx == pair_dx && neighbour_dz == pair_dz;
@@ -282,7 +278,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 		return true;
 	}
 
-	if(chest_entry_new(s, where->x, where->y, where->z) >= 0) {
+	if(chest_entry_new(s, ADIM(s), where->x, where->y, where->z) >= 0) {
 		server_world_set_block(s, where->x, where->y, where->z, blk);
 		return true;
 	}
@@ -320,7 +316,7 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 		}
 
 		for(int i=0; i<MAX_CHESTS; i++) {
-			if(s->chest_pos[i].x == this->x && s->chest_pos[i].y == this->y && s->chest_pos[i].z == this->z) {
+			if(cbpos_is(&s->chest_pos[i], ADIM(s), this->x, this->y, this->z)) {
 				for(int j=0; j<MAX_CHEST_SLOTS; j++) {
 					if(s->chest_items[i][j].id) {
 						server_local_spawn_item((vec3) {this->x + 0.5F,

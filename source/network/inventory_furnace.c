@@ -24,24 +24,22 @@
 #include "inventory_logic.h"
 #include "server_local.h"
 
-struct furnace_data* furnace_data_get(struct server_local* s, w_coord_t x,
-									  w_coord_t y, w_coord_t z, bool create) {
+struct furnace_data* furnace_data_get(struct server_local* s, int dim,
+									  w_coord_t x, w_coord_t y, w_coord_t z,
+									  bool create) {
 	for(int i = 0; i < MAX_FURNACES; i++) {
-		if(s->furnaces[i].pos.x == x && s->furnaces[i].pos.y == y
-		   && s->furnaces[i].pos.z == z)
+		if(cbpos_is(&s->furnaces[i].pos, dim, x, y, z))
 			return &s->furnaces[i];
 	}
 
-	if(!create)
+	if(!create || y < 0)
 		return NULL;
 
 	for(int i = 0; i < MAX_FURNACES; i++) {
-		if(s->furnaces[i].pos.x != -1)
+		if(s->furnaces[i].pos.y >= 0)
 			continue;
 
-		s->furnaces[i].pos.x = x;
-		s->furnaces[i].pos.y = y;
-		s->furnaces[i].pos.z = z;
+		s->furnaces[i].pos = cbpos(dim, x, y, z);
 		for(int k = 0; k < FURNACE_SIZE_STORAGE; k++) {
 			s->furnaces[i].items[k].id = 0;
 			s->furnaces[i].items[k].durability = 0;
@@ -84,9 +82,10 @@ struct item_data furnace_recipe_result(struct item_data input) {
 	}
 }
 
-void furnace_send_updates(struct server_local* s, w_coord_t x, w_coord_t y,
-						  w_coord_t z, bool send_slots, bool send_state) {
-	struct furnace_data* furnace = furnace_data_get(s, x, y, z, false);
+void furnace_send_updates(struct server_local* s, int dim, w_coord_t x,
+						  w_coord_t y, w_coord_t z, bool send_slots,
+						  bool send_state) {
+	struct furnace_data* furnace = furnace_data_get(s, dim, x, y, z, false);
 	if(!furnace)
 		return;
 
@@ -96,7 +95,7 @@ void furnace_send_updates(struct server_local* s, w_coord_t x, w_coord_t y,
 		if(!inv || inv == &player->inventory || inv->logic != &inventory_logic_furnace)
 			continue;
 
-		if(inv->x != x || inv->y != y || inv->z != z)
+		if(inv->x != x || inv->y != y || inv->z != z || inv->dim != dim)
 			continue;
 
 		if(send_slots) {
@@ -171,7 +170,7 @@ static void inv_post_action(struct inventory* inv, size_t slot, bool right,
 							bool accepted, set_inv_slot_t changes) {
 	struct server_local* s = inv->user;
 	struct furnace_data* furnace
-		= furnace_data_get(s, inv->x, inv->y, inv->z, true);
+		= furnace_data_get(s, inv->dim, inv->x, inv->y, inv->z, true);
 	if(!furnace)
 		return;
 
@@ -197,7 +196,7 @@ static void inv_post_action(struct inventory* inv, size_t slot, bool right,
 		inventory_set_slot(inv, FURNACE_SLOT_OUTPUT, furnace->items[FURNACE_SLOT_OUTPUT]);
 	}
 
-	furnace_send_updates(s, inv->x, inv->y, inv->z, true, true);
+	furnace_send_updates(s, inv->dim, inv->x, inv->y, inv->z, true, true);
 }
 
 static void inv_on_close(struct inventory* inv) {
@@ -205,7 +204,7 @@ static void inv_on_close(struct inventory* inv) {
 	uint8_t pid = s->active_player_id;
 	struct server_player* player = s->players[pid];
 	struct furnace_data* furnace
-		= furnace_data_get(s, inv->x, inv->y, inv->z, true);
+		= furnace_data_get(s, inv->dim, inv->x, inv->y, inv->z, true);
 
 	if(furnace) {
 		for(size_t k = 0; k < FURNACE_SIZE_STORAGE; k++)
@@ -250,7 +249,7 @@ static void inv_on_create(struct inventory* inv) {
 	uint8_t pid = s->active_player_id;
 	struct server_player* player = s->players[pid];
 	struct furnace_data* furnace
-		= furnace_data_get(s, inv->x, inv->y, inv->z, true);
+		= furnace_data_get(s, inv->dim, inv->x, inv->y, inv->z, true);
 
 	set_inv_slot_t changes;
 	set_inv_slot_init(changes);

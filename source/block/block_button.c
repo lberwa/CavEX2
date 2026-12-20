@@ -27,18 +27,16 @@ static struct button_state* button_state_get(struct server_local* s,
 
 	for(size_t i = 0; i < MAX_BUTTONS; i++) {
 		struct button_state* st = &s->buttons[i];
-		if(st->pos.x == x && st->pos.y == y && st->pos.z == z)
+		if(cbpos_is(&st->pos, ADIM(s), x, y, z))
 			return st;
-		if(!free_slot && st->pos.x == -1)
+		if(!free_slot && st->pos.y < 0)
 			free_slot = st;
 	}
 
 	if(!create || !free_slot)
 		return NULL;
 
-	free_slot->pos.x = x;
-	free_slot->pos.y = y;
-	free_slot->pos.z = z;
+	free_slot->pos = cbpos(ADIM(s), x, y, z);
 	free_slot->timer = 0;
 	return free_slot;
 }

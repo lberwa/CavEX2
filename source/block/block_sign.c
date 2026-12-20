@@ -112,9 +112,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 
 	for (int i=0; i<MAX_CHESTS; i++) {
 		if (s->sign_pos[i].y < 0) {
-			s->sign_pos[i].x = where->x;
-			s->sign_pos[i].y = where->y;
-			s->sign_pos[i].z = where->z;
+			s->sign_pos[i] = cbpos(ADIM(s), where->x, where->y, where->z);
 			memset(&s->sign_texts[i], ' ', SIGN_SIZE * sizeof(char));
 			server_world_set_block(s, where->x, where->y, where->z, blk);
 			return true;
@@ -143,8 +141,9 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 		});
 
 		struct inventory* inv = malloc(sizeof(struct inventory));
-		inventory_create(inv, &inventory_logic_sign, s,
-			SIGN_SIZE, on->x, on->y, on->z);
+		inventory_create_at(inv, &inventory_logic_sign, s, SIGN_SIZE,
+							WDIM_IDX(s->players[pid]->dimension), on->x, on->y,
+							on->z);
 		s->players[pid]->active_inventory = inv;
 	}
 }
@@ -157,7 +156,7 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 		it->count = 1;
 	} else { //only free sign on first run of getDroppedItem
 		for(int i=0; i<MAX_SIGNS; i++) {
-			if(s->sign_pos[i].x == this->x && s->sign_pos[i].y == this->y && s->sign_pos[i].z == this->z) {
+			if(cbpos_is(&s->sign_pos[i], ADIM(s), this->x, this->y, this->z)) {
 				s->sign_pos[i].y = -1;
 				break;
 			}

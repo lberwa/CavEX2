@@ -76,7 +76,9 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 		});
 
 		struct inventory* inv = malloc(sizeof(struct inventory));
-		inventory_create(inv, &inventory_logic_iron_chest, s, IRON_CHEST_SIZE, on->x, on->y, on->z);
+		inventory_create_at(inv, &inventory_logic_iron_chest, s, IRON_CHEST_SIZE,
+							WDIM_IDX(s->players[pid]->dimension), on->x, on->y,
+							on->z);
 		s->players[pid]->active_inventory = inv;
 	}
 }
@@ -112,9 +114,7 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 
 	for (int i=0; i<MAX_CHESTS; i++) {
 		if (s->chest_pos[i].y < 0) {
-			s->chest_pos[i].x = where->x;
-			s->chest_pos[i].y = where->y;
-			s->chest_pos[i].z = where->z;
+			s->chest_pos[i] = cbpos(ADIM(s), where->x, where->y, where->z);
 			memset(&s->chest_items[i], 0, 54*sizeof(struct item_data));
 			server_world_set_block(s, where->x, where->y, where->z, blk);
 			return true;
@@ -135,7 +135,7 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 		it->count = 1;
 	} else { //only free chest on first run of getDroppedItem
 		for(int i=0; i<MAX_CHESTS; i++) {
-			if(s->chest_pos[i].x == this->x && s->chest_pos[i].y == this->y && s->chest_pos[i].z == this->z) {
+			if(cbpos_is(&s->chest_pos[i], ADIM(s), this->x, this->y, this->z)) {
 				for(int j=0; j<MAX_CHEST_SLOTS; j++) {
 					if(s->chest_items[i][j].id) {
 						server_local_spawn_item((vec3) {this->x + 0.5F,

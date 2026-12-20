@@ -439,14 +439,14 @@ static void server_local_place_pending_chests(struct server_local* s) {
 		 * so it holds the first ones */
 		int count = c->item_count;
 		if(twin) {
-			int low = chest_entry_new(s, x - 1, y, z);
+			int low = chest_entry_new(s, WDIM_IDX(c->dimension), x - 1, y, z);
 			memcpy(s->chest_items[low], c->items,
 				   sizeof(c->items[0]) * CHEST_SIZE_STORAGE);
-			int high = chest_entry_new(s, x, y, z);
+			int high = chest_entry_new(s, WDIM_IDX(c->dimension), x, y, z);
 			memcpy(s->chest_items[high], c->items + CHEST_SIZE_STORAGE,
 				   sizeof(c->items[0]) * (size_t)(count - CHEST_SIZE_STORAGE));
 		} else {
-			int one = chest_entry_new(s, x, y, z);
+			int one = chest_entry_new(s, WDIM_IDX(c->dimension), x, y, z);
 			memcpy(s->chest_items[one], c->items,
 				   sizeof(c->items[0]) * (size_t)count);
 		}
@@ -536,18 +536,6 @@ static void sign_from_te(const struct tile_entity* t, char* text) {
 	}
 }
 
-static int table_free_or_at(struct complex_block_pos* pos, int max, int x,
-							int y, int z) {
-	int free_slot = -1;
-	for(int i = 0; i < max; i++) {
-		if(pos[i].x == x && pos[i].y == y && pos[i].z == z)
-			return i;
-		if(pos[i].y < 0 && free_slot < 0)
-			free_slot = i;
-	}
-	return free_slot;
-}
-
 /* items, minecarts and boats of a chunk (no mobs: they cannot despawn yet,
  * saved they would pile up) */
 static bool ce_saved_kind(const struct entity* e, enum ce_kind* kind) {
@@ -603,6 +591,7 @@ static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
 		if(in_chunk((int)floor(c->pos[0]), (int)floor(c->pos[2]), cx, cz))
 			ce_spawn(s, w, c);
 	}
+	int dim = WDIM_IDX(w->dimension);
 	for(size_t i = 0; i < tes->count; i++) {
 		const struct tile_entity* t = &tes->items[i];
 		bool iron = false;
@@ -611,9 +600,9 @@ static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
 			continue;
 		switch(t->kind) {
 			case TE_CHEST: {
-				int e = chest_entry_at(s, t->x, t->y, t->z);
+				int e = chest_entry_at(s, dim, t->x, t->y, t->z);
 				if(e < 0)
-					e = chest_entry_new(s, t->x, t->y, t->z);
+					e = chest_entry_new(s, dim, t->x, t->y, t->z);
 				if(e < 0)
 					break;
 				memset(s->chest_items[e], 0, sizeof(s->chest_items[e]));
@@ -623,7 +612,7 @@ static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
 			} break;
 			case TE_FURNACE: {
 				struct furnace_data* f
-					= furnace_data_get(s, t->x, t->y, t->z, true);
+					= furnace_data_get(s, dim, t->x, t->y, t->z, true);
 				if(!f)
 					break;
 				for(int k = 0; k < FURNACE_SIZE_STORAGE && k < 3; k++)
@@ -635,20 +624,19 @@ static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
 				f->cook_total = f->cook_time ? 200 : 0;
 			} break;
 			case TE_SIGN: {
-				int e = table_free_or_at(s->sign_pos, MAX_SIGNS, t->x, t->y,
-										 t->z);
+				int e = cbpos_free_or_at(s->sign_pos, MAX_SIGNS, dim, t->x,
+										 t->y, t->z);
 				if(e < 0)
 					break;
-				s->sign_pos[e] = (struct complex_block_pos) {t->x, t->y, t->z};
+				s->sign_pos[e] = cbpos(dim, t->x, t->y, t->z);
 				sign_from_te(t, s->sign_texts[e]);
 			} break;
 			case TE_DISPENSER: {
-				int e = table_free_or_at(s->dispenser_pos, MAX_DISPENSERS,
+				int e = cbpos_free_or_at(s->dispenser_pos, MAX_DISPENSERS, dim,
 										 t->x, t->y, t->z);
 				if(e < 0)
 					break;
-				s->dispenser_pos[e]
-					= (struct complex_block_pos) {t->x, t->y, t->z};
+				s->dispenser_pos[e] = cbpos(dim, t->x, t->y, t->z);
 				for(int k = 0; k < DISPENSER_SIZE_STORAGE && k < 9; k++)
 					s->dispenser_items[e][k] = item_of_te(t->items[k]);
 				/* no rising edge for a dispenser powered on load */
@@ -688,10 +676,11 @@ static void te_hook_collect(void* user, struct server_world* w,
 			c.yaw = glm_deg(e->data.boat.yaw);
 		ce_list_add(ents, &c);
 	}
+	int dim = WDIM_IDX(w->dimension);
 	for(int i = 0; i < MAX_CHESTS; i++) {
 		struct complex_block_pos p = s->chest_pos[i];
 		bool iron = false;
-		if(p.y < 0 || !in_chunk(p.x, p.z, cx, cz)
+		if(p.y < 0 || p.dim != dim || !in_chunk(p.x, p.z, cx, cz)
 		   || !te_block_is(w, p.x, p.y, p.z, TE_CHEST, &iron))
 			continue;
 		memset(&t, 0, sizeof(t));
@@ -706,7 +695,8 @@ static void te_hook_collect(void* user, struct server_world* w,
 	}
 	for(int i = 0; i < MAX_FURNACES; i++) {
 		struct furnace_data* f = &s->furnaces[i];
-		if(f->pos.x == -1 || f->pos.y < 0 || !in_chunk(f->pos.x, f->pos.z, cx, cz)
+		if(f->pos.y < 0 || f->pos.dim != dim
+		   || !in_chunk(f->pos.x, f->pos.z, cx, cz)
 		   || !te_block_is(w, f->pos.x, f->pos.y, f->pos.z, TE_FURNACE, NULL))
 			continue;
 		memset(&t, 0, sizeof(t));
@@ -723,7 +713,7 @@ static void te_hook_collect(void* user, struct server_world* w,
 	}
 	for(int i = 0; i < MAX_SIGNS; i++) {
 		struct complex_block_pos p = s->sign_pos[i];
-		if(p.y < 0 || !in_chunk(p.x, p.z, cx, cz)
+		if(p.y < 0 || p.dim != dim || !in_chunk(p.x, p.z, cx, cz)
 		   || !te_block_is(w, p.x, p.y, p.z, TE_SIGN, NULL))
 			continue;
 		memset(&t, 0, sizeof(t));
@@ -736,7 +726,7 @@ static void te_hook_collect(void* user, struct server_world* w,
 	}
 	for(int i = 0; i < MAX_DISPENSERS; i++) {
 		struct complex_block_pos p = s->dispenser_pos[i];
-		if(p.y < 0 || !in_chunk(p.x, p.z, cx, cz)
+		if(p.y < 0 || p.dim != dim || !in_chunk(p.x, p.z, cx, cz)
 		   || !te_block_is(w, p.x, p.y, p.z, TE_DISPENSER, NULL))
 			continue;
 		memset(&t, 0, sizeof(t));
@@ -764,15 +754,16 @@ static void te_hook_unload(void* user, struct server_world* w, w_coord_t cx,
 		if(e && ce_saved_kind(e, &kind) && ce_in_chunk(e, w, cx, cz))
 			e->delay_destroy = 0;
 	}
+	int dim = WDIM_IDX(w->dimension);
 	for(int i = 0; i < MAX_CHESTS; i++) {
 		struct complex_block_pos p = s->chest_pos[i];
-		if(p.y >= 0 && in_chunk(p.x, p.z, cx, cz)
+		if(p.y >= 0 && p.dim == dim && in_chunk(p.x, p.z, cx, cz)
 		   && te_block_is(w, p.x, p.y, p.z, TE_CHEST, NULL))
 			s->chest_pos[i].y = -1;
 	}
 	for(int i = 0; i < MAX_FURNACES; i++) {
 		struct furnace_data* f = &s->furnaces[i];
-		if(f->pos.x != -1 && f->pos.y >= 0
+		if(f->pos.y >= 0 && f->pos.dim == dim
 		   && in_chunk(f->pos.x, f->pos.z, cx, cz)
 		   && te_block_is(w, f->pos.x, f->pos.y, f->pos.z, TE_FURNACE, NULL)) {
 			f->pos.x = -1;
@@ -781,13 +772,13 @@ static void te_hook_unload(void* user, struct server_world* w, w_coord_t cx,
 	}
 	for(int i = 0; i < MAX_SIGNS; i++) {
 		struct complex_block_pos p = s->sign_pos[i];
-		if(p.y >= 0 && in_chunk(p.x, p.z, cx, cz)
+		if(p.y >= 0 && p.dim == dim && in_chunk(p.x, p.z, cx, cz)
 		   && te_block_is(w, p.x, p.y, p.z, TE_SIGN, NULL))
 			s->sign_pos[i].y = -1;
 	}
 	for(int i = 0; i < MAX_DISPENSERS; i++) {
 		struct complex_block_pos p = s->dispenser_pos[i];
-		if(p.y >= 0 && in_chunk(p.x, p.z, cx, cz)
+		if(p.y >= 0 && p.dim == dim && in_chunk(p.x, p.z, cx, cz)
 		   && te_block_is(w, p.x, p.y, p.z, TE_DISPENSER, NULL))
 			s->dispenser_pos[i].y = -1;
 	}
@@ -974,7 +965,7 @@ static void server_local_migrate_side_files(struct server_local* s) {
 	}
 	for(int i = 0; i < MAX_FURNACES; i++) {
 		struct furnace_data* f = &s->furnaces[i];
-		if(f->pos.x == -1 || f->pos.y < 0)
+		if(f->pos.y < 0)
 			continue;
 		any = true;
 		int w = mig_world_of(s, &m, f->pos.x, f->pos.y, f->pos.z, TE_FURNACE, &b);
@@ -6512,15 +6503,15 @@ void server_local_create(struct server_local* s) {
 	string_init(s->level_name);
 
 	dict_entity_init(s->entities);
-	memset(s->chest_pos, -1, MAX_CHESTS * 3 * sizeof(int));
-	memset(s->dispenser_pos, -1, MAX_DISPENSERS * 3 * sizeof(int));
+	memset(s->chest_pos, -1, sizeof(s->chest_pos));
+	memset(s->dispenser_pos, -1, sizeof(s->dispenser_pos));
 	memset(s->dispenser_items, 0, sizeof(s->dispenser_items));
 	memset(s->dispenser_powered, 0, sizeof(s->dispenser_powered));
 	memset(s->buttons, -1, sizeof(s->buttons));
 	memset(s->repeaters, -1, sizeof(s->repeaters));
 	memset(s->noteblocks, -1, sizeof(s->noteblocks));
 	memset(s->redstone_openables, -1, sizeof(s->redstone_openables));
-	memset(s->sign_pos, -1, MAX_SIGNS * 3 * sizeof(int));
+	memset(s->sign_pos, -1, sizeof(s->sign_pos));
 	memset(s->brewing_stands, 0, sizeof(s->brewing_stands));
 	memset(s->enchanting_tables, 0, sizeof(s->enchanting_tables));
 	for(int i = 0; i < MAX_BREWING_STANDS; i++) {

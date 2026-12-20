@@ -127,8 +127,8 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 		});
 
 		struct inventory* inv = malloc(sizeof(struct inventory));
-		inventory_create(inv, &inventory_logic_furnace, s, FURNACE_SIZE, on->x,
-						 on->y, on->z);
+		inventory_create_at(inv, &inventory_logic_furnace, s, FURNACE_SIZE,
+							WDIM_IDX(player->dimension), on->x, on->y, on->z);
 		player->active_inventory = inv;
 	}
 }
@@ -191,7 +191,7 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 		it->count = 1;
 	} else {
 		struct furnace_data* furnace
-			= furnace_data_get(s, this->x, this->y, this->z, false);
+			= furnace_data_get(s, ADIM(s), this->x, this->y, this->z, false);
 
 		if(furnace) {
 			for(int i = 0; i < FURNACE_SIZE_STORAGE; i++) {
@@ -211,7 +211,7 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 
 static void onWorldTick(struct server_local* s, struct block_info* this) {
 	struct furnace_data* furnace
-		= furnace_data_get(s, this->x, this->y, this->z, true);
+		= furnace_data_get(s, ADIM(s), this->x, this->y, this->z, true);
 	if(!furnace)
 		return;
 
@@ -276,7 +276,7 @@ static void onWorldTick(struct server_local* s, struct block_info* this) {
 	}
 
 	if(changed_items || changed_state)
-		furnace_send_updates(s, this->x, this->y, this->z, changed_items,
+		furnace_send_updates(s, ADIM(s), this->x, this->y, this->z, changed_items,
 							 changed_state);
 }
 

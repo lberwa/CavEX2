@@ -7,24 +7,21 @@
 #include "server_local.h"
 
 static struct brewing_stand_data*
-brewing_stand_data_get(struct server_local* s, w_coord_t x, w_coord_t y,
-					   w_coord_t z, bool create) {
+brewing_stand_data_get(struct server_local* s, int dim, w_coord_t x,
+					   w_coord_t y, w_coord_t z, bool create) {
 	for(int i = 0; i < MAX_BREWING_STANDS; i++) {
-		if(s->brewing_stands[i].pos.x == x && s->brewing_stands[i].pos.y == y
-		   && s->brewing_stands[i].pos.z == z)
+		if(cbpos_is(&s->brewing_stands[i].pos, dim, x, y, z))
 			return &s->brewing_stands[i];
 	}
 
-	if(!create)
+	if(!create || y < 0)
 		return NULL;
 
 	for(int i = 0; i < MAX_BREWING_STANDS; i++) {
-		if(s->brewing_stands[i].pos.x != -1)
+		if(s->brewing_stands[i].pos.y >= 0)
 			continue;
 
-		s->brewing_stands[i].pos.x = x;
-		s->brewing_stands[i].pos.y = y;
-		s->brewing_stands[i].pos.z = z;
+		s->brewing_stands[i].pos = cbpos(dim, x, y, z);
 		for(int k = 0; k < BREWING_STAND_SIZE_STORAGE; k++)
 			s->brewing_stands[i].items[k] = (struct item_data) {0};
 		s->brewing_stands[i].brew_time = 0;
@@ -59,7 +56,7 @@ static void inv_on_close(struct inventory* inv) {
 	struct server_player* player = s->players[pid];
 
 	struct brewing_stand_data* stand
-		= brewing_stand_data_get(s, inv->x, inv->y, inv->z, true);
+		= brewing_stand_data_get(s, inv->dim, inv->x, inv->y, inv->z, true);
 	if(stand) {
 		for(size_t k = 0; k < BREWING_STAND_SIZE_STORAGE; k++)
 			stand->items[k] = inv->items[k];
@@ -103,7 +100,7 @@ static void inv_on_create(struct inventory* inv) {
 	uint8_t pid = s->active_player_id;
 	struct server_player* player = s->players[pid];
 	struct brewing_stand_data* stand
-		= brewing_stand_data_get(s, inv->x, inv->y, inv->z, true);
+		= brewing_stand_data_get(s, inv->dim, inv->x, inv->y, inv->z, true);
 
 	set_inv_slot_t changes;
 	set_inv_slot_init(changes);

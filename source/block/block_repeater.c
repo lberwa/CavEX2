@@ -47,18 +47,16 @@ static struct repeater_state* repeater_state_get(struct server_local* s,
 
 	for(size_t i = 0; i < MAX_REPEATERS; i++) {
 		struct repeater_state* st = &s->repeaters[i];
-		if(st->pos.x == x && st->pos.y == y && st->pos.z == z)
+		if(cbpos_is(&st->pos, ADIM(s), x, y, z))
 			return st;
-		if(!free_slot && st->pos.x == -1)
+		if(!free_slot && st->pos.y < 0)
 			free_slot = st;
 	}
 
 	if(!create || !free_slot)
 		return NULL;
 
-	free_slot->pos.x = x;
-	free_slot->pos.y = y;
-	free_slot->pos.z = z;
+	free_slot->pos = cbpos(ADIM(s), x, y, z);
 	free_slot->timer = 0;
 	free_slot->target_type = BLOCK_REPEATER_OFF;
 	return free_slot;
