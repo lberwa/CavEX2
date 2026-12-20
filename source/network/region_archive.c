@@ -252,7 +252,7 @@ const char* region_archive_read_error(void) {
 
 bool region_archive_get_blocks(struct region_archive* ra, w_coord_t x,
 							   w_coord_t z, struct server_chunk* sc,
-							   struct te_list* tes) {
+							   struct te_list* tes, struct ce_list* ents) {
 	assert(ra && sc);
 	bool chunk_exists;
 	assert(region_archive_contains(ra, x, z, &chunk_exists) && chunk_exists);
@@ -394,6 +394,8 @@ bool region_archive_get_blocks(struct region_archive* ra, w_coord_t x,
 			free(hinges);
 			if(tes)
 				te_read(nbt_find_by_path(chunk, ".Level.TileEntities"), tes);
+			if(ents)
+				ce_read(nbt_find_by_path(chunk, ".Level.Entities"), ents);
 			ok = true;
 		}
 	}
@@ -452,7 +454,8 @@ static bool file_overwrite_chunk(FILE* f, size_t offset, void* data,
 
 bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 							   w_coord_t z, struct server_chunk* sc,
-							   const struct te_list* tes) {
+							   const struct te_list* tes,
+							   const struct ce_list* ents) {
 	assert(ra && sc);
 	assert(CHUNK_REGION_COORD(x) == ra->x && CHUNK_REGION_COORD(z) == ra->z);
 
@@ -586,7 +589,10 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 
 	/* the block entities as b1.7.3 keeps them, in place of the empty list */
 	nbt_node* te_nodes = tes && tes->count ? te_build(tes) : NULL;
-	if(tes && tes->count && !te_nodes) {
+	nbt_node* ce_nodes = ents && ents->count ? ce_build(ents) : NULL;
+	if((tes && tes->count && !te_nodes) || (ents && ents->count && !ce_nodes)) {
+		te_nbt_free(te_nodes);
+		te_nbt_free(ce_nodes);
 		free(meta_b173);
 		free(hinges);
 		free(hinge_nodes);
@@ -603,6 +609,15 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 					= te_nodes->payload.tag_list;
 		}
 	}
+	if(ce_nodes) {
+		for(size_t k = 0;
+			k < sizeof(level_list_nodes) / sizeof(*level_list_nodes); k++) {
+			if(level_list_nodes[k].name
+			   && !strcmp(level_list_nodes[k].name, "Entities"))
+				level_list_nodes[k].payload.tag_list
+					= ce_nodes->payload.tag_list;
+		}
+	}
 
 	struct nbt_list
 		level_list[sizeof(level_list_nodes) / sizeof(*level_list_nodes)];
@@ -614,6 +629,7 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 
 	struct buffer res = nbt_dump_compressed(&root, STRAT_INFLATE);
 	te_nbt_free(te_nodes);
+	te_nbt_free(ce_nodes);
 	free(meta_b173);
 	free(hinges);
 	free(hinge_nodes);

@@ -548,9 +548,61 @@ static int table_free_or_at(struct complex_block_pos* pos, int max, int x,
 	return free_slot;
 }
 
+/* items, minecarts and boats of a chunk (no mobs: they cannot despawn yet,
+ * saved they would pile up) */
+static bool ce_saved_kind(const struct entity* e, enum ce_kind* kind) {
+	switch(e->type) {
+		case ENTITY_ITEM: *kind = CE_ITEM; return true;
+		case ENTITY_MINECART: *kind = CE_MINECART; return true;
+		case ENTITY_BOAT: *kind = CE_BOAT; return true;
+		default: return false;
+	}
+}
+
+static bool ce_in_chunk(const struct entity* e, struct server_world* w,
+						w_coord_t cx, w_coord_t cz) {
+	return e->world == w && e->delay_destroy < 0
+		&& in_chunk((int)floorf(e->pos[0]), (int)floorf(e->pos[2]), cx, cz);
+}
+
+static void ce_spawn(struct server_local* s, struct server_world* w,
+					 const struct chunk_entity* c) {
+	vec3 pos = {(float)c->pos[0], (float)c->pos[1], (float)c->pos[2]};
+	vec3 vel = {(float)c->motion[0], (float)c->motion[1], (float)c->motion[2]};
+	struct entity* e = NULL;
+	switch(c->kind) {
+		case CE_ITEM: {
+			struct item_data it = item_of_te(c->item);
+			e = server_local_spawn_item_velocity(pos, &it, vel, s);
+			if(e)
+				e->data.item.age = c->age;
+		} break;
+		case CE_MINECART:
+			e = server_local_spawn_minecart(pos, s);
+			if(e)
+				glm_vec3_copy(vel, e->vel);
+			break;
+		case CE_BOAT:
+			e = server_local_spawn_boat(pos, glm_rad(c->yaw), s);
+			if(e)
+				glm_vec3_copy(vel, e->vel);
+			break;
+	}
+	if(e) {
+		e->world = w;
+		e->on_ground = c->on_ground;
+	}
+}
+
 static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
-						 w_coord_t cz, const struct te_list* tes) {
+						 w_coord_t cz, const struct te_list* tes,
+						 const struct ce_list* ents) {
 	struct server_local* s = user;
+	for(size_t i = 0; i < ents->count; i++) {
+		const struct chunk_entity* c = &ents->items[i];
+		if(in_chunk((int)floor(c->pos[0]), (int)floor(c->pos[2]), cx, cz))
+			ce_spawn(s, w, c);
+	}
 	for(size_t i = 0; i < tes->count; i++) {
 		const struct tile_entity* t = &tes->items[i];
 		bool iron = false;
@@ -607,9 +659,35 @@ static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
 }
 
 static void te_hook_collect(void* user, struct server_world* w,
-							w_coord_t cx, w_coord_t cz, struct te_list* out) {
+							w_coord_t cx, w_coord_t cz, struct te_list* out,
+							struct ce_list* ents) {
 	struct server_local* s = user;
 	struct tile_entity t;
+
+	dict_entity_it_t it;
+	for(dict_entity_it(it, s->entities); !dict_entity_end_p(it);
+		dict_entity_next(it)) {
+		struct entity* e = dict_entity_ref(it)->value;
+		enum ce_kind kind;
+		if(!e || !ce_saved_kind(e, &kind) || !ce_in_chunk(e, w, cx, cz))
+			continue;
+		struct chunk_entity c;
+		memset(&c, 0, sizeof(c));
+		c.kind = kind;
+		for(int k = 0; k < 3; k++) {
+			c.pos[k] = e->pos[k];
+			c.motion[k] = e->vel[k];
+		}
+		c.on_ground = e->on_ground;
+		if(kind == CE_ITEM) {
+			c.item = te_item_of(e->data.item.item);
+			c.age = (int16_t)(e->data.item.age < 32767 ? e->data.item.age
+													   : 32767);
+		}
+		if(kind == CE_BOAT)
+			c.yaw = glm_deg(e->data.boat.yaw);
+		ce_list_add(ents, &c);
+	}
 	for(int i = 0; i < MAX_CHESTS; i++) {
 		struct complex_block_pos p = s->chest_pos[i];
 		bool iron = false;
@@ -676,6 +754,16 @@ static void te_hook_collect(void* user, struct server_world* w,
 static void te_hook_unload(void* user, struct server_world* w, w_coord_t cx,
 						   w_coord_t cz) {
 	struct server_local* s = user;
+	/* saved with the chunk: gone from the world until it loads again (the
+	 * next tick removes them and tells the clients) */
+	dict_entity_it_t it;
+	for(dict_entity_it(it, s->entities); !dict_entity_end_p(it);
+		dict_entity_next(it)) {
+		struct entity* e = dict_entity_ref(it)->value;
+		enum ce_kind kind;
+		if(e && ce_saved_kind(e, &kind) && ce_in_chunk(e, w, cx, cz))
+			e->delay_destroy = 0;
+	}
 	for(int i = 0; i < MAX_CHESTS; i++) {
 		struct complex_block_pos p = s->chest_pos[i];
 		if(p.y >= 0 && in_chunk(p.x, p.z, cx, cz)
@@ -745,7 +833,8 @@ static bool mig_block(struct server_local* s, struct mig_chunk* m, int world,
 		m->cx = cx;
 		m->cz = cz;
 		m->valid
-			= server_world_disk_load(&s->worlds[world], cx, cz, &m->c, NULL);
+			= server_world_disk_load(&s->worlds[world], cx, cz, &m->c, NULL,
+									 NULL);
 	}
 	if(!m->valid)
 		return false;
@@ -948,8 +1037,9 @@ static void server_local_migrate_side_files(struct server_local* s) {
 		struct server_world* w = &s->worlds[list[i].world];
 		w_coord_t cx = list[i].t.x >> 4, cz = list[i].t.z >> 4;
 		struct te_list tes = {0};
+		struct ce_list ents = {0}; /* kept as they are */
 		m.loaded = false; /* the buffers are used for this chunk now */
-		if(server_world_disk_load(w, cx, cz, &m.c, &tes)) {
+		if(server_world_disk_load(w, cx, cz, &m.c, &tes, &ents)) {
 			for(size_t k = i; k < j; k++) {
 				for(size_t e = 0; e < tes.count; e++) {
 					if(tes.items[e].x == list[k].t.x
@@ -959,10 +1049,11 @@ static void server_local_migrate_side_files(struct server_local* s) {
 				}
 				te_list_add(&tes, &list[k].t);
 			}
-			if(server_world_disk_save(w, cx, cz, &m.c, &tes))
+			if(server_world_disk_save(w, cx, cz, &m.c, &tes, &ents))
 				written += (int)(j - i);
 		}
 		te_list_free(&tes);
+		ce_list_free(&ents);
 		i = j;
 	}
 	if(any)
@@ -4262,6 +4353,10 @@ static void server_local_process(struct server_rpc* call, void* user) {
 			server_local_save_portal_registry(s);
 			server_world_generation_profile_save();
 
+			/* the chunks are saved with their items, minecarts and boats:
+			 * before the entities go */
+			server_world_destroy(&s->worlds[0]);
+			server_world_destroy(&s->worlds[1]);
 			dict_entity_it_t it;
 			dict_entity_it(it, s->entities);
 
@@ -4270,8 +4365,6 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				dict_entity_next(it);
 			}
 			dict_entity_reset(s->entities);
-			server_world_destroy(&s->worlds[0]);
-			server_world_destroy(&s->worlds[1]);
 			s->world_initialized = false;
 			level_archive_destroy(&s->level);
 			server_local_finish_placed_chests(s);

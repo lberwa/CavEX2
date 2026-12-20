@@ -219,19 +219,22 @@ enum server_chunk_error {
 };
 
 struct te_list;
+struct ce_list;
 struct server_world;
 
 /* The block entities of a chunk (chests, furnaces, signs, dispensers) live
  * in the server's tables while the chunk is loaded and in its TileEntities
- * on disk (b1.7.3's format). server_local fills these in. */
+ * on disk; its items, minecarts and boats in the server's entities and in
+ * its Entities (b1.7.3's format). server_local fills these in. */
 struct server_world_te_hooks {
 	void* user;
 	/* the chunk came from disk with these */
 	void (*load)(void* user, struct server_world* w, w_coord_t cx,
-				 w_coord_t cz, const struct te_list* tes);
+				 w_coord_t cz, const struct te_list* tes,
+				 const struct ce_list* ents);
 	/* the ones to save with the chunk */
 	void (*collect)(void* user, struct server_world* w, w_coord_t cx,
-					w_coord_t cz, struct te_list* out);
+					w_coord_t cz, struct te_list* out, struct ce_list* ents);
 	/* the chunk leaves memory: forget its ones */
 	void (*unload)(void* user, struct server_world* w, w_coord_t cx,
 				   w_coord_t cz);
@@ -262,9 +265,11 @@ void server_world_create(struct server_world* w, string_t level_name,
 /* a chunk straight from / to disk, around the chunk cache (migrating old
  * worlds): c needs its buffers; false if the chunk is not on disk */
 bool server_world_disk_load(struct server_world* w, w_coord_t x, w_coord_t z,
-							struct server_chunk* c, struct te_list* tes);
+							struct server_chunk* c, struct te_list* tes,
+							struct ce_list* ents);
 bool server_world_disk_save(struct server_world* w, w_coord_t x, w_coord_t z,
-							struct server_chunk* c, const struct te_list* tes);
+							struct server_chunk* c, const struct te_list* tes,
+							const struct ce_list* ents);
 void server_world_set_cuberite_defaults(struct server_world* w);
 bool server_world_is_bad_chunk(const struct server_world* w, w_coord_t x,
 							   w_coord_t z);

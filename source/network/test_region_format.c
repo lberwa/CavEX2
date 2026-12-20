@@ -140,7 +140,24 @@ int main(void) {
 	t.z = 9;
 	strcpy(t.text[1], "CavEX");
 	te_list_add(&tes, &t);
-	CHECK(region_archive_set_blocks(&ra, 0, 0, &sc, &tes), "save");
+	/* an item and a boat into its Entities */
+	struct ce_list ents = {0};
+	struct chunk_entity ce;
+	memset(&ce, 0, sizeof(ce));
+	ce.kind = CE_ITEM;
+	ce.pos[0] = 3.5;
+	ce.pos[1] = 64.1;
+	ce.pos[2] = 4.5;
+	ce.item = (struct te_item) {280, 0, 2};
+	ce_list_add(&ents, &ce);
+	memset(&ce, 0, sizeof(ce));
+	ce.kind = CE_BOAT;
+	ce.pos[0] = 6.5;
+	ce.pos[1] = 62.5;
+	ce.pos[2] = 6.5;
+	ce.yaw = 30.0F;
+	ce_list_add(&ents, &ce);
+	CHECK(region_archive_set_blocks(&ra, 0, 0, &sc, &tes, &ents), "save");
 
 	uint8_t raw[BF_BLOCKS / 2];
 	bool marker;
@@ -163,8 +180,15 @@ int main(void) {
 								.lighting_sky = sky2, .lighting_torch = torch2,
 								.heightmap = height2};
 	struct te_list tes_back = {0};
-	CHECK(region_archive_get_blocks(&ra, 0, 0, &back, &tes_back), "load: %s",
-		  region_archive_read_error());
+	struct ce_list ents_back = {0};
+	CHECK(region_archive_get_blocks(&ra, 0, 0, &back, &tes_back, &ents_back),
+		  "load: %s", region_archive_read_error());
+	CHECK(ents_back.count == 2
+			  && !memcmp(ents_back.items, ents.items,
+						 2 * sizeof(struct chunk_entity)),
+		  "entities differ after the round trip (%zu)", ents_back.count);
+	ce_list_free(&ents);
+	ce_list_free(&ents_back);
 	CHECK(!memcmp(meta, meta2, sizeof(meta)),
 		  "loaded metadata differs from what was saved");
 	CHECK(tes_back.count == 2

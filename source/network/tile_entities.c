@@ -313,3 +313,160 @@ void te_nbt_free(nbt_node* n) {
 	free(n->name);
 	free(n);
 }
+
+/* ---- entities ---- */
+
+bool ce_list_add(struct ce_list* l, const struct chunk_entity* e) {
+	if(l->count == l->cap) {
+		size_t cap = l->cap ? l->cap * 2 : 8;
+		struct chunk_entity* n = realloc(l->items, cap * sizeof(*n));
+		if(!n)
+			return false;
+		l->items = n;
+		l->cap = cap;
+	}
+	l->items[l->count++] = *e;
+	return true;
+}
+
+void ce_list_free(struct ce_list* l) {
+	free(l->items);
+	memset(l, 0, sizeof(*l));
+}
+
+/* the first n numbers of a list of doubles or floats */
+static bool read_numbers(nbt_node* list, int n, double* out) {
+	if(!list || list->type != TAG_LIST)
+		return false;
+	int k = 0;
+	struct list_head* pos;
+	list_for_each(pos, &list->payload.tag_list->entry) {
+		nbt_node* v = list_entry(pos, struct nbt_list, entry)->data;
+		if(k >= n || !v)
+			break;
+		if(v->type == TAG_DOUBLE)
+			out[k++] = v->payload.tag_double;
+		else if(v->type == TAG_FLOAT)
+			out[k++] = v->payload.tag_float;
+		else
+			return false;
+	}
+	return k == n;
+}
+
+void ce_read(nbt_node* list, struct ce_list* out) {
+	if(!list || list->type != TAG_LIST)
+		return;
+	struct list_head* pos;
+	list_for_each(pos, &list->payload.tag_list->entry) {
+		nbt_node* n = list_entry(pos, struct nbt_list, entry)->data;
+		nbt_node* id = child(n, "id", TAG_STRING);
+		if(!id || !id->payload.tag_string)
+			continue;
+		struct chunk_entity e;
+		memset(&e, 0, sizeof(e));
+		const char* name = id->payload.tag_string;
+		if(!strcmp(name, "Item"))
+			e.kind = CE_ITEM;
+		else if(!strcmp(name, "Minecart"))
+			e.kind = CE_MINECART;
+		else if(!strcmp(name, "Boat"))
+			e.kind = CE_BOAT;
+		else
+			continue; /* mobs and the rest are not saved by CavEX */
+		double p[3], m[3] = {0, 0, 0}, r[2] = {0, 0};
+		if(!read_numbers(child(n, "Pos", TAG_LIST), 3, p))
+			continue;
+		read_numbers(child(n, "Motion", TAG_LIST), 3, m);
+		read_numbers(child(n, "Rotation", TAG_LIST), 2, r);
+		for(int k = 0; k < 3; k++) {
+			e.pos[k] = p[k];
+			e.motion[k] = m[k];
+		}
+		e.yaw = (float)r[0];
+		e.pitch = (float)r[1];
+		nbt_node* ground = child(n, "OnGround", TAG_BYTE);
+		e.on_ground = ground && ground->payload.tag_byte;
+		if(e.kind == CE_MINECART) {
+			/* chest and furnace minecarts are not in CavEX yet */
+			nbt_node* type = child(n, "Type", TAG_INT);
+			if(type && type->payload.tag_int != 0)
+				continue;
+		}
+		if(e.kind == CE_ITEM) {
+			nbt_node* stack = child(n, "Item", TAG_COMPOUND);
+			nbt_node* sid = child(stack, "id", TAG_SHORT);
+			nbt_node* dmg = child(stack, "Damage", TAG_SHORT);
+			nbt_node* cnt = child(stack, "Count", TAG_BYTE);
+			nbt_node* age = child(n, "Age", TAG_SHORT);
+			if(!sid || !cnt || sid->payload.tag_short <= 0
+			   || cnt->payload.tag_byte <= 0)
+				continue;
+			e.item.id = (uint16_t)sid->payload.tag_short;
+			e.item.damage = dmg ? (uint16_t)dmg->payload.tag_short : 0;
+			e.item.count = (uint8_t)cnt->payload.tag_byte;
+			e.age = age ? age->payload.tag_short : 0;
+		}
+		ce_list_add(out, &e);
+	}
+}
+
+static bool add_number(nbt_node* list, nbt_type type, double v) {
+	nbt_node* n = node(type, NULL);
+	if(n && type == TAG_DOUBLE)
+		n->payload.tag_double = v;
+	else if(n)
+		n->payload.tag_float = (float)v;
+	return add(list, n);
+}
+
+static bool add_numbers(nbt_node* to, const char* name, nbt_type type,
+						const double* v, int count) {
+	nbt_node* l = list_of(name, type);
+	bool ok = l != NULL;
+	for(int k = 0; ok && k < count; k++)
+		ok = add_number(l, type, v[k]);
+	return ok ? add(to, l) : (te_nbt_free(l), false);
+}
+
+static bool build_entity(nbt_node* list, const struct chunk_entity* e) {
+	static const char* names[] = {"Item", "Minecart", "Boat"};
+	nbt_node* n = node(TAG_COMPOUND, NULL);
+	double rot[2] = {e->yaw, e->pitch};
+	bool ok = n && add_string(n, "id", names[e->kind])
+		&& add_numbers(n, "Pos", TAG_DOUBLE, e->pos, 3)
+		&& add_numbers(n, "Motion", TAG_DOUBLE, e->motion, 3)
+		&& add_numbers(n, "Rotation", TAG_FLOAT, rot, 2);
+	if(ok) {
+		nbt_node* fall = node(TAG_FLOAT, "FallDistance");
+		ok = add(n, fall) && add_short(n, "Fire", -1)
+			&& add_short(n, "Air", 300)
+			&& add_byte(n, "OnGround", e->on_ground ? 1 : 0);
+	}
+	if(ok && e->kind == CE_MINECART)
+		ok = add_int(n, "Type", 0);
+	if(ok && e->kind == CE_ITEM) {
+		nbt_node* stack = node(TAG_COMPOUND, "Item");
+		ok = stack && add_short(stack, "id", (int16_t)e->item.id)
+			&& add_short(stack, "Damage", (int16_t)e->item.damage)
+			&& add_byte(stack, "Count", (int8_t)e->item.count);
+		ok = ok ? add(n, stack) : (te_nbt_free(stack), false);
+		ok = ok && add_short(n, "Health", 5) && add_short(n, "Age", e->age);
+	}
+	if(!ok) {
+		te_nbt_free(n);
+		return false;
+	}
+	return add(list, n);
+}
+
+nbt_node* ce_build(const struct ce_list* l) {
+	nbt_node* list = list_of("Entities", TAG_COMPOUND);
+	for(size_t i = 0; list && i < l->count; i++) {
+		if(!build_entity(list, &l->items[i])) {
+			te_nbt_free(list);
+			return NULL;
+		}
+	}
+	return list;
+}

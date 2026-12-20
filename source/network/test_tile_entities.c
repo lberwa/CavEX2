@@ -217,7 +217,132 @@ static void test_slot_range(void) {
 	te_list_free(&l);
 }
 
+/* ---- entities: items, minecarts, boats ---- */
+
+static void sample_entities(struct ce_list* l) {
+	struct chunk_entity e;
+	memset(&e, 0, sizeof(e));
+	e.kind = CE_ITEM;
+	e.pos[0] = 10.5;
+	e.pos[1] = 64.25;
+	e.pos[2] = -3.75;
+	e.motion[1] = -0.08;
+	e.age = 1234;
+	e.on_ground = true;
+	e.item = (struct te_item) {264, 0, 3};
+	ce_list_add(l, &e);
+
+	memset(&e, 0, sizeof(e));
+	e.kind = CE_MINECART;
+	e.pos[0] = 11.5;
+	e.pos[1] = 65;
+	e.pos[2] = -2.5;
+	e.yaw = 90.0F;
+	ce_list_add(l, &e);
+
+	memset(&e, 0, sizeof(e));
+	e.kind = CE_BOAT;
+	e.pos[0] = 12.5;
+	e.pos[1] = 62.5;
+	e.pos[2] = -1.5;
+	e.yaw = -45.0F;
+	ce_list_add(l, &e);
+}
+
+static void test_entity_names_as_b173(void) {
+	struct ce_list l = {0};
+	sample_entities(&l);
+	nbt_node* list = ce_build(&l);
+	CHECK(list && list->type == TAG_LIST && !strcmp(list->name, "Entities"),
+		  "Entities list");
+	nbt_node* item = nbt_list_item(list, 0);
+	nbt_node* id = item ? nbt_find_by_name(item, "id") : NULL;
+	CHECK(id && !strcmp(id->payload.tag_string, "Item"), "Item id");
+	nbt_node* pos = item ? nbt_find_by_name(item, "Pos") : NULL;
+	nbt_node* px = pos ? nbt_list_item(pos, 0) : NULL;
+	CHECK(px && px->type == TAG_DOUBLE && px->payload.tag_double == 10.5,
+		  "Pos is a list of doubles");
+	nbt_node* mot = item ? nbt_find_by_name(item, "Motion") : NULL;
+	nbt_node* rot = item ? nbt_find_by_name(item, "Rotation") : NULL;
+	nbt_node* r0 = rot ? nbt_list_item(rot, 0) : NULL;
+	CHECK(mot && mot->type == TAG_LIST && r0 && r0->type == TAG_FLOAT,
+		  "Motion doubles, Rotation floats");
+	nbt_node* age = item ? nbt_find_by_name(item, "Age") : NULL;
+	nbt_node* hp = item ? nbt_find_by_name(item, "Health") : NULL;
+	CHECK(age && age->type == TAG_SHORT && age->payload.tag_short == 1234 && hp
+			  && hp->type == TAG_SHORT,
+		  "item Age and Health");
+	nbt_node* stack = item ? nbt_find_by_name(item, "Item") : NULL;
+	nbt_node* sid = stack ? nbt_find_by_name(stack, "id") : NULL;
+	nbt_node* scount = stack ? nbt_find_by_name(stack, "Count") : NULL;
+	CHECK(stack && stack->type == TAG_COMPOUND && sid
+			  && sid->payload.tag_short == 264 && scount
+			  && scount->payload.tag_byte == 3,
+		  "item stack");
+	nbt_node* cart = nbt_list_item(list, 1);
+	nbt_node* cid = cart ? nbt_find_by_name(cart, "id") : NULL;
+	nbt_node* type = cart ? nbt_find_by_name(cart, "Type") : NULL;
+	CHECK(cid && !strcmp(cid->payload.tag_string, "Minecart") && type
+			  && type->type == TAG_INT && type->payload.tag_int == 0,
+		  "Minecart, Type 0");
+	nbt_node* boat = nbt_list_item(list, 2);
+	nbt_node* bid = boat ? nbt_find_by_name(boat, "id") : NULL;
+	CHECK(bid && !strcmp(bid->payload.tag_string, "Boat"), "Boat");
+	te_nbt_free(list);
+	ce_list_free(&l);
+}
+
+static void test_entity_roundtrip(void) {
+	struct ce_list l = {0};
+	sample_entities(&l);
+	nbt_node* root = wrap(ce_build(&l));
+	struct buffer b = nbt_dump_binary(root);
+	te_nbt_free(root);
+	nbt_node* parsed = nbt_parse(b.data, b.len);
+	free(b.data);
+	struct ce_list back = {0};
+	ce_read(nbt_find_by_path(parsed, ".Level.Entities"), &back);
+	nbt_free(parsed);
+	CHECK(back.count == 3, "%zu entities", back.count);
+	for(size_t i = 0; i < back.count && i < l.count; i++)
+		CHECK(!memcmp(&back.items[i], &l.items[i], sizeof(struct chunk_entity)),
+			  "entity %zu differs", i);
+	ce_list_free(&back);
+	ce_list_free(&l);
+}
+
+/* mobs, arrows and the like are not taken */
+static void test_entity_skips(void) {
+	struct ce_list l = {0};
+	sample_entities(&l);
+	nbt_node* list = ce_build(&l);
+	nbt_node* boat = nbt_list_item(list, 2);
+	nbt_node* id = nbt_find_by_name(boat, "id");
+	free(id->payload.tag_string);
+	id->payload.tag_string = malloc(4);
+	strcpy(id->payload.tag_string, "Pig");
+	struct ce_list back = {0};
+	ce_read(list, &back);
+	CHECK(back.count == 2, "a Pig was taken (%zu)", back.count);
+	/* an item without a stack is no item */
+	nbt_node* item = nbt_list_item(list, 0);
+	nbt_node* stack = nbt_find_by_name(item, "Item");
+	free(stack->name);
+	stack->name = malloc(5);
+	strcpy(stack->name, "Xtem");
+	ce_list_free(&back);
+	ce_read(list, &back);
+	CHECK(back.count == 1, "an item without a stack was taken (%zu)",
+		  back.count);
+	ce_list_free(&back);
+	te_nbt_free(list);
+	ce_list_free(&l);
+}
+
 int main(void) {
+	test_entity_names_as_b173();
+	test_entity_roundtrip();
+	test_entity_skips();
 	test_names_as_b173();
 	test_roundtrip();
 	test_skips();

@@ -9796,16 +9796,19 @@ bool server_world_load_chunk(struct server_world* w, w_coord_t x, w_coord_t z,
 
 	ptime_t disk_start = time_get();
 	struct te_list tes = {0};
-	if(!region_archive_get_blocks(ra, x, z, &tmp, &tes)) {
+	struct ce_list ents = {0};
+	if(!region_archive_get_blocks(ra, x, z, &tmp, &tes, &ents)) {
 		te_list_free(&tes);
+		ce_list_free(&ents);
 		server_world_chunk_destroy(&tmp); /* Pool-Slot zurueckgeben */
 		w->load_error = SCHUNK_CORRUPT;
 		return false;
 	}
 	/* its chests, furnaces, signs and dispensers into the server's tables */
-	if(w->te.load && tes.count)
-		w->te.load(w->te.user, w, x, z, &tes);
+	if(w->te.load && (tes.count || ents.count))
+		w->te.load(w->te.user, w, x, z, &tes, &ents);
 	te_list_free(&tes);
+	ce_list_free(&ents);
 	DLOG("disk %d,%d %ums", (int)x, (int)z,
 		 (unsigned)time_diff_ms(disk_start, time_get()));
 
@@ -9838,10 +9841,12 @@ void server_world_save_chunk_obj(struct server_world* w, bool erase,
 	/* a chunk with block entities is always saved: their contents change
 	 * without any block changing */
 	struct te_list tes = {0};
+	struct ce_list ents = {0};
 	if(w->te.collect)
-		w->te.collect(w->te.user, w, x, z, &tes);
+		w->te.collect(w->te.user, w, x, z, &tes, &ents);
 
-	if(c->needs_save || tes.count) {
+	/* items, minecarts and boats move without a block changing too */
+	if(c->needs_save || tes.count || ents.count) {
 		// load region archive into cache
 		struct region_archive tmp;
 		struct region_archive* ra = server_world_chunk_region(w, x, z);
@@ -9854,7 +9859,7 @@ void server_world_save_chunk_obj(struct server_world* w, bool erase,
 			ra = &tmp;
 		}
 
-		bool saved = region_archive_set_blocks(ra, x, z, c, &tes);
+		bool saved = region_archive_set_blocks(ra, x, z, c, &tes, &ents);
 		if(saved) {
 			c->modified = false;
 			c->needs_save = false;
@@ -9866,6 +9871,7 @@ void server_world_save_chunk_obj(struct server_world* w, bool erase,
 	}
 save_done:
 	te_list_free(&tes);
+	ce_list_free(&ents);
 
 	if(erase) {
 		if(w->te.unload)
@@ -9885,17 +9891,19 @@ save_done:
 }
 
 bool server_world_disk_load(struct server_world* w, w_coord_t x, w_coord_t z,
-							struct server_chunk* c, struct te_list* tes) {
+							struct server_chunk* c, struct te_list* tes,
+							struct ce_list* ents) {
 	struct region_archive* ra = server_world_chunk_region(w, x, z);
 	bool exists = false;
 	return ra && region_archive_contains(ra, x, z, &exists) && exists
-		&& region_archive_get_blocks(ra, x, z, c, tes);
+		&& region_archive_get_blocks(ra, x, z, c, tes, ents);
 }
 
 bool server_world_disk_save(struct server_world* w, w_coord_t x, w_coord_t z,
-							struct server_chunk* c, const struct te_list* tes) {
+							struct server_chunk* c, const struct te_list* tes,
+							const struct ce_list* ents) {
 	struct region_archive* ra = server_world_chunk_region(w, x, z);
-	return ra && region_archive_set_blocks(ra, x, z, c, tes);
+	return ra && region_archive_set_blocks(ra, x, z, c, tes, ents);
 }
 
 bool server_world_disk_has_chunk(struct server_world* w, w_coord_t x,

@@ -75,4 +75,38 @@ nbt_node* te_build(const struct te_list* l);
 /* frees a tree built here (names and strings included) */
 void te_nbt_free(nbt_node* node);
 
+/* Entities as b1.7.3 keeps them in a chunk's Level.Entities: CavEX saves
+ * dropped items ("Item"), minecarts ("Minecart", Type 0) and boats ("Boat")
+ * only; every entry with Pos, Motion (doubles), Rotation (yaw, pitch
+ * floats), FallDistance, Fire, Air and OnGround, an item also with Health,
+ * Age and its Item stack. Other entities (mobs, arrows ...) are skipped. */
+
+enum ce_kind {
+	CE_ITEM,
+	CE_MINECART,
+	CE_BOAT,
+};
+
+struct chunk_entity {
+	enum ce_kind kind;
+	double pos[3], motion[3];
+	float yaw, pitch; /* degrees */
+	bool on_ground;
+	int16_t age;		  /* item: ticks lying around */
+	struct te_item item; /* item: the stack */
+};
+
+struct ce_list {
+	struct chunk_entity* items;
+	size_t count, cap;
+};
+
+bool ce_list_add(struct ce_list* l, const struct chunk_entity* e);
+void ce_list_free(struct ce_list* l);
+/* adds the entries of a Level.Entities list (NULL: none) to out */
+void ce_read(nbt_node* list, struct ce_list* out);
+/* the TAG_List "Entities" for a chunk (free with te_nbt_free); NULL if out
+ * of memory */
+nbt_node* ce_build(const struct ce_list* l);
+
 #endif
