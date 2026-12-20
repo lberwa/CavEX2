@@ -18,15 +18,10 @@
 */
 
 #include "../entity/entity_monster.h"
+#include "spawner_kinds.h"
 #include "../network/server_local.h"
 #include "blocks.h"
 
-enum spawner_type {
-	SPAWNER_TYPE_NONE = 0,
-	SPAWNER_TYPE_CREEPER = 1,
-	SPAWNER_TYPE_PIG = 2,
-	SPAWNER_TYPE_SHEEP = 3,
-};
 
 static enum block_material getMaterial(struct block_info* this) {
 	return MATERIAL_STONE;
@@ -67,12 +62,14 @@ static int spawner_type_to_monster_id(uint8_t spawner_type) {
 		case SPAWNER_TYPE_CREEPER: return MONSTER_CREEPER;
 		case SPAWNER_TYPE_PIG: return ANIMAIL_PIG;
 		case SPAWNER_TYPE_SHEEP: return ANIMAIL_SHEEP;
+		case SPAWNER_TYPE_ZOMBIE: return MONSTER_ZOMBIE;
 		default: return -1;
 	}
 }
 
 static bool spawner_requires_darkness(uint8_t spawner_type) {
-	return spawner_type == SPAWNER_TYPE_CREEPER;
+	return spawner_type == SPAWNER_TYPE_CREEPER
+		|| spawner_type == SPAWNER_TYPE_ZOMBIE;
 }
 
 static bool spawner_can_spawn_here(struct server_local* s, w_coord_t x,

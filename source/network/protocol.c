@@ -122,14 +122,16 @@ bool proto_read_reject(struct wire_reader* r, struct proto_reject* j) {
 
 static void w_item(struct wire_buf* b, const struct item_data* it) {
 	wire_u16(b, it->id);
-	wire_u8(b, it->durability);
+	wire_u16(b, it->durability);
 	wire_u8(b, it->count);
+	wire_u8(b, it->enchant);
 }
 
 static void r_item(struct wire_reader* r, struct item_data* it) {
 	it->id = wire_get_u16(r);
-	it->durability = wire_get_u8(r);
+	it->durability = wire_get_u16(r);
 	it->count = wire_get_u8(r);
+	it->enchant = wire_get_u8(r);
 }
 
 static void w_vec3(struct wire_buf* b, const float* v) {

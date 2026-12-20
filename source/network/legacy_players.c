@@ -28,6 +28,7 @@
 #define LEGACY_MKDIR(path) mkdir(path, 0755)
 #endif
 
+#include "../item/dye.h"
 #include "legacy_players.h"
 #include "level_archive.h"
 #include "player_save.h"
@@ -122,6 +123,13 @@ static bool read_player1(const char* world, struct server_player* p) {
 }
 
 /* player 2: player2.dat, the release's struct dump */
+static struct item_data item_of_legacy(struct legacy_item_data it) {
+	struct item_data r = {
+		.id = it.id, .durability = it.durability, .count = it.count};
+	dye_from_legacy(&r.id, &r.durability);
+	return r;
+}
+
 static bool read_player2(const char* world, struct server_player* p) {
 	char path[600];
 	snprintf(path, sizeof(path), "%s/player2.dat", world);
@@ -151,8 +159,9 @@ static bool read_player2(const char* world, struct server_player* p) {
 	p->fall_distance = save.fall_distance;
 	p->creative = save.creative;
 	p->inventory.hotbar_slot = save.hotbar_slot;
-	p->inventory.picked_item = save.picked_item;
-	memcpy(p->inventory.items, save.items, sizeof(save.items));
+	p->inventory.picked_item = item_of_legacy(save.picked_item);
+	for(size_t i = 0; i < INVENTORY_SIZE; i++)
+		p->inventory.items[i] = item_of_legacy(save.items[i]);
 	return true;
 }
 

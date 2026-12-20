@@ -40,7 +40,7 @@ static void inv_on_close(struct inventory* inv) {
 	set_inv_slot_init(changes);
 
 	for(int i = 0; i < MAX_CHESTS; i++) {
-		if(s->chest_pos[i].x == inv->x && s->chest_pos[i].y == inv->y && s->chest_pos[i].z == inv->z) {
+		if(cbpos_is(&s->chest_pos[i], inv->dim, inv->x, inv->y, inv->z)) {
 			for(size_t k = 0; k < CHEST_SIZE_STORAGE; k++) {
 				s->chest_items[i][k]
 					= inv->items[k + CHEST_SLOT_STORAGE];
@@ -115,7 +115,7 @@ static void inv_on_create(struct inventory* inv) {
 	}
 
 	for(int i = 0; i < MAX_CHESTS; i++) {
-		if(s->chest_pos[i].x == inv->x && s->chest_pos[i].y == inv->y && s->chest_pos[i].z == inv->z) {
+		if(cbpos_is(&s->chest_pos[i], inv->dim, inv->x, inv->y, inv->z)) {
 			for(size_t k = 0; k < CHEST_SIZE_STORAGE; k++) {
 				inv->items[k + CHEST_SLOT_STORAGE]
 					= s->chest_items[i][k];

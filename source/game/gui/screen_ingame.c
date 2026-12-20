@@ -184,6 +184,8 @@ void screen_ingame_render3D(struct screen* s, mat4 view) {
 #endif
 }
 
+static void render_name_tags(int width, int height);
+
 static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 	if(!active_inventory_window())
 		return;

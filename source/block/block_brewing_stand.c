@@ -58,8 +58,9 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 		});
 
 		struct inventory* inv = malloc(sizeof(struct inventory));
-		inventory_create(inv, &inventory_logic_brewing_stand, s,
-						 BREWING_STAND_SIZE, on->x, on->y, on->z);
+		inventory_create_at(inv, &inventory_logic_brewing_stand, s,
+							BREWING_STAND_SIZE, WDIM_IDX(player->dimension),
+							on->x, on->y, on->z);
 		player->active_inventory = inv;
 	}
 }

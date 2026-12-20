@@ -123,6 +123,9 @@ struct inventory {
 	w_coord_t x;
 	w_coord_t y;
 	w_coord_t z;
+	/* world of the block a container window belongs to (complex_block_pos.dim:
+	 * 0 Overworld, 1 Nether), set by the block when the window opens */
+	int dim;
 	struct {
 		uint16_t action_id;
 		bool action_type;
@@ -148,6 +151,11 @@ ILIST_DEF(ilist_inventory, struct inventory, M_POD_OPLIST)
 
 bool inventory_create(struct inventory* inv, struct inventory_logic* logic,
 					  void* user, size_t capacity, w_coord_t x, w_coord_t y, w_coord_t z);
+/* the window of a block at (x, y, z) in world dim (0 Overworld, 1 Nether);
+ * inventory_create() is this with dim 0 */
+bool inventory_create_at(struct inventory* inv, struct inventory_logic* logic,
+						 void* user, size_t capacity, int dim, w_coord_t x,
+						 w_coord_t y, w_coord_t z);
 void inventory_copy(struct inventory* inv, struct inventory* from);
 void inventory_destroy(struct inventory* inv);
 void inventory_clear(struct inventory* inv);

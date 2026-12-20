@@ -284,7 +284,9 @@ static void screen_enchanting_table_render2D(struct screen* s, int width, int he
 	struct item_data target;
 	const bool has_target
 		= inventory_get_slot(inv, ENCHANTING_TABLE_SLOT_ITEM, &target);
-	uint16_t sig = has_target ? (uint16_t)(target.id ^ (target.durability << 8)) : 0;
+	uint16_t sig = has_target ? (uint16_t)(target.id ^ (target.durability << 8)
+										 ^ (target.enchant << 4))
+							  : 0;
 	if(sig != offer_last_sig[player]) {
 		offer_last_sig[player] = sig;
 		generate_offer_text(player, time_seed32() ^ (uint32_t)sig);

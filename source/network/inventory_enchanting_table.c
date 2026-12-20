@@ -72,7 +72,7 @@ static bool inv_pre_action(struct inventory* inv, size_t slot, bool right,
 		// Left click handled below.
 	}
 
-	// Clicking an option applies a single enchantment (name suffix via durability nibble).
+	// Clicking an option applies a single enchantment (item_data.enchant).
 	if(slot >= ENCHANTING_TABLE_SLOT_OPTION
 	   && slot < ENCHANTING_TABLE_SLOT_OPTION + 3) {
 		struct item_data target;
@@ -144,7 +144,7 @@ static bool inv_pre_action(struct inventory* inv, size_t slot, bool right,
 		if(ench_lvl > 5)
 			ench_lvl = 5;
 
-		target.durability = (uint8_t)((ench_id << 4) | (ench_lvl & 0x0F));
+		target.enchant = ITEM_ENCHANT(ench_id, ench_lvl);
 		inventory_set_slot(inv, ENCHANTING_TABLE_SLOT_ITEM, target);
 		set_inv_slot_push(changes, ENCHANTING_TABLE_SLOT_ITEM);
 

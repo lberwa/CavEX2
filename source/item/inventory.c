@@ -26,6 +26,12 @@
 
 bool inventory_create(struct inventory* inv, struct inventory_logic* logic,
 					  void* user, size_t capacity, w_coord_t x, w_coord_t y, w_coord_t z) {
+	return inventory_create_at(inv, logic, user, capacity, 0, x, y, z);
+}
+
+bool inventory_create_at(struct inventory* inv, struct inventory_logic* logic,
+						 void* user, size_t capacity, int dim, w_coord_t x,
+						 w_coord_t y, w_coord_t z) {
 	assert(inv && capacity > 0);
 
 	inv->user = user;
@@ -39,6 +45,7 @@ bool inventory_create(struct inventory* inv, struct inventory_logic* logic,
 	inv->x = x;
 	inv->y = y;
 	inv->z = z;
+	inv->dim = dim;
 
 	inventory_clear(inv);
 
@@ -81,11 +88,13 @@ void inventory_clear(struct inventory* inv) {
 	for(size_t k = 0; k < inv->capacity; k++) {
 		inv->items[k].id = 0;
 		inv->items[k].durability = 0;
+		inv->items[k].enchant = 0;
 		inv->items[k].count = 0;
 	}
 
 	inv->picked_item.id = 0;
 	inv->picked_item.durability = 0;
+	inv->picked_item.enchant = 0;
 	inv->picked_item.count = 0;
 	inv->hotbar_slot = 0;
 }
@@ -110,6 +119,7 @@ void inventory_consume(struct inventory* inv, size_t slot) {
 		if(inv->items[slot].count == 0) {
 			inv->items[slot].id = 0;
 			inv->items[slot].durability = 0;
+			inv->items[slot].enchant = 0;
 			inv->items[slot].count = 0;
 		}
 	}
@@ -140,6 +150,7 @@ void inventory_clear_slot(struct inventory* inv, size_t slot) {
 	assert(inv && slot < inv->capacity);
 	inv->items[slot].id = 0;
 	inv->items[slot].durability = 0;
+	inv->items[slot].enchant = 0;
 	inv->items[slot].count = 0;
 }
 
@@ -155,6 +166,7 @@ void inventory_clear_picked_item(struct inventory* inv) {
 	assert(inv);
 	inv->picked_item.id = 0;
 	inv->picked_item.durability = 0;
+	inv->picked_item.enchant = 0;
 	inv->picked_item.count = 0;
 }
 
@@ -180,6 +192,7 @@ static bool inventory_pick_item(struct inventory* inv, size_t slot) {
 		inv->picked_item = inv->items[slot];
 		inv->items[slot].id = 0;
 		inv->items[slot].durability = 0;
+		inv->items[slot].enchant = 0;
 		inv->items[slot].count = 0;
 		return true;
 	} else {
@@ -207,7 +220,8 @@ static bool inventory_place_item(struct inventory* inv, size_t slot) {
 	assert(inv->picked_item.id != 0);
 
 	if(inv->items[slot].id == inv->picked_item.id
-	   && inv->items[slot].durability == inv->picked_item.durability) {
+	   && inv->items[slot].durability == inv->picked_item.durability
+	   && inv->items[slot].enchant == inv->picked_item.enchant) {
 		int total = inv->items[slot].count + inv->picked_item.count;
 		int max_stack = item_get(&inv->picked_item)->max_stack;
 
@@ -215,6 +229,7 @@ static bool inventory_place_item(struct inventory* inv, size_t slot) {
 			inv->items[slot].count = total;
 			inv->picked_item.id = 0;
 			inv->picked_item.durability = 0;
+			inv->picked_item.enchant = 0;
 			inv->picked_item.count = 0;
 		} else {
 			inv->items[slot].count = max_stack;
@@ -234,6 +249,7 @@ static bool inventory_place_one_item(struct inventory* inv, size_t slot) {
 
 	if(inv->items[slot].id == inv->picked_item.id
 	   && inv->items[slot].durability == inv->picked_item.durability
+	   && inv->items[slot].enchant == inv->picked_item.enchant
 	   && inv->items[slot].count < item_get(&inv->picked_item)->max_stack) {
 		inv->items[slot].count++;
 		inv->picked_item.count--;
@@ -248,6 +264,7 @@ static bool inventory_place_one_item(struct inventory* inv, size_t slot) {
 	if(inv->picked_item.count == 0) {
 		inv->picked_item.id = 0;
 		inv->picked_item.durability = 0;
+		inv->picked_item.enchant = 0;
 	}
 
 	return true;

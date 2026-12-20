@@ -22,22 +22,32 @@
 #include "../sound/sound.h"
 #include <math.h>
 
-static struct noteblock_state* noteblock_state_get(struct server_local* s,
-																		 w_coord_t x, w_coord_t y,
-																		 w_coord_t z, bool create) {
+struct noteblock_state* noteblock_state_at(struct server_local* s, int dim,
+										   w_coord_t x, w_coord_t y,
+										   w_coord_t z, bool create,
+										   uint8_t initial_note) {
 	struct noteblock_state* free_slot = NULL;
 	for(int i = 0; i < MAX_NOTEBLOCKS; i++) {
 		struct noteblock_state* st = &s->noteblocks[i];
-		if(st->pos.x == x && st->pos.y == y && st->pos.z == z)
+		if(cbpos_is(&st->pos, dim, x, y, z))
 			return st;
-		if(!free_slot && st->pos.x == -1)
+		if(!free_slot && st->pos.y < 0)
 			free_slot = st;
 	}
 	if(!create || !free_slot)
 		return NULL;
-	free_slot->pos = (struct complex_block_pos) {.x = x, .y = y, .z = z};
+	free_slot->pos = cbpos(dim, x, y, z);
 	free_slot->powered = false;
+	free_slot->note = initial_note % 25;
 	return free_slot;
+}
+
+/* the state of the note block being handled; one without a state yet takes
+ * its pitch from the block metadata (CavEX kept it there, 4 bits) */
+static struct noteblock_state* noteblock_state_get(struct server_local* s,
+												   struct block_info* info) {
+	return noteblock_state_at(s, ADIM(s), info->x, info->y, info->z, true,
+							  info->block->metadata);
 }
 
 static enum pcm_sound noteblock_instrument(struct server_local* s,
@@ -56,8 +66,7 @@ static enum pcm_sound noteblock_instrument(struct server_local* s,
 }
 
 static void onWorldTick(struct server_local* s, struct block_info* info) {
-	struct noteblock_state* st = noteblock_state_get(
-		s, info->x, info->y, info->z, true);
+	struct noteblock_state* st = noteblock_state_get(s, info);
 	if(!st)
 		return;
 
@@ -66,7 +75,7 @@ static void onWorldTick(struct server_local* s, struct block_info* info) {
 		sound_play_at_pitch(noteblock_instrument(s, info),
 													 info->x + 0.5F, info->y + 0.5F,
 													 info->z + 0.5F, 1.0F,
-													 powf(2.0F, info->block->metadata / 12.0F));
+													 powf(2.0F, st->note / 12.0F));
 	}
 	st->powered = powered;
 }
@@ -78,9 +87,11 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 	(void)it;
 	(void)where;
 	(void)on_side;
-	struct block_data block = *on->block;
-	block.metadata = (block.metadata + 1) % 25;
-	server_world_set_block(s, on->x, on->y, on->z, block);
+	/* the pitch lives in the state (b1.7.3's Music.note), 0..24 does not
+	 * fit the 4 bit metadata */
+	struct noteblock_state* st = noteblock_state_get(s, on);
+	if(st)
+		st->note = (uint8_t)((st->note + 1) % 25);
 	}
 
 static enum block_material getMaterial(struct block_info* this) {

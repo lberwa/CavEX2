@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "../block/blocks.h"
+#include "../item/dye.h"
 #include "../platform/displaylist.h"
 #include "../platform/gfx.h"
 #include "gui_util.h"
@@ -93,6 +94,12 @@ void render_item_flat(struct item* item, struct item_data* stack, mat4 view,
 	} else {
 		s = item->render_data.item.texture_x * 16;
 		t = item->render_data.item.texture_y * 16;
+		if(stack && stack->id == ITEM_DYE) {
+			int dx, dy;
+			dye_tile(stack->durability, &dx, &dy);
+			s = dx * 16;
+			t = dy * 16;
+		}
 
 		gfx_bind_texture(&texture_items);
 	}

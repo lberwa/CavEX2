@@ -43,9 +43,10 @@ getSideMask(struct block_info* this, enum side side, struct block_info* it) {
 static uint16_t getTextureIndex(struct block_info* this, enum side side) {
 	switch(side) {
 		case SIDE_TOP:
-			return (this->block->metadata < 7) ?
-				tex_atlas_lookup(TEXAT_FARMLAND_DRY) :
-				tex_atlas_lookup(TEXAT_FARMLAND_WET);
+			/* b1.7.3: wet while it still has moisture (1..7) */
+			return (this->block->metadata > 0) ?
+				tex_atlas_lookup(TEXAT_FARMLAND_WET) :
+				tex_atlas_lookup(TEXAT_FARMLAND_DRY);
 		default: return tex_atlas_lookup(TEXAT_DIRT);
 	}
 }
@@ -61,35 +62,41 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 	return 1;
 }
 
+/* as b1.7.3: water up to 4 blocks away, on its level or one above, keeps
+ * it at 7; without, it dries by one; dry farmland turns to dirt unless a
+ * plant grows on it */
 static void onRandomTick(struct server_local* s, struct block_info* this) {
-	const int y = 0;
 	bool water = false;
 	int8_t meta = this->block->metadata;
 
-	for(int z = -4; z <= 4; z++) {
-		for(int x = -4; x <= 4; x++) 
-		{
-			struct block_data w;
-			if((x != 0 || y != 0 || z != 0)
-			   && server_world_get_block(AWORLD(s), this->x + x,
-										 this->y + y, this->z + z, &w)
-			   && (w.type == BLOCK_WATER_STILL || w.type == BLOCK_WATER_FLOW)) 
-			{
-				water = true;
-				goto go;
+	for(int y = 0; y <= 1 && !water; y++) {
+		for(int z = -4; z <= 4 && !water; z++) {
+			for(int x = -4; x <= 4 && !water; x++) {
+				struct block_data w;
+				if((x != 0 || y != 0 || z != 0)
+				   && server_world_get_block(AWORLD(s), this->x + x,
+											 this->y + y, this->z + z, &w)
+				   && (w.type == BLOCK_WATER_STILL
+					   || w.type == BLOCK_WATER_FLOW))
+					water = true;
 			}
 		}
 	}
-	go:
 
-	if (water) {
+	if(water) {
 		meta = 7;
-	} else {
+	} else if(meta > 0) {
 		meta--;
-	}
-	if (meta < 1) {
-		server_world_set_block(s, this->x, this->y, this->z,
-			(struct block_data) { .type = BLOCK_DIRT, .metadata = 0, });
+	} else {
+		struct block_data above;
+		bool plant = server_world_get_block(AWORLD(s), this->x, this->y + 1,
+											this->z, &above)
+			&& (above.type == BLOCK_CROPS || above.type == BLOCK_PUMPKIN_STEM
+				|| above.type == BLOCK_MELON_STEM);
+		if(!plant)
+			server_world_set_block(s, this->x, this->y, this->z,
+								   (struct block_data) {.type = BLOCK_DIRT,
+														.metadata = 0});
 		return;
 	}
 

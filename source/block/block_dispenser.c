@@ -109,9 +109,8 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 	server_world_set_block(s, where->x, where->y, where->z, blk);
 	for(int i = 0; i < MAX_DISPENSERS; i++) {
 		if(s->dispenser_pos[i].y < 0) {
-			s->dispenser_pos[i] = (struct complex_block_pos) {
-				.x = where->x, .y = where->y, .z = where->z
-			};
+			s->dispenser_pos[i]
+				= cbpos(ADIM(s), where->x, where->y, where->z);
 			memset(s->dispenser_items[i], 0,
 				   sizeof(s->dispenser_items[i]));
 		s->dispenser_powered[i]
@@ -141,17 +140,16 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 	});
 
 	struct inventory* inv = malloc(sizeof(*inv));
-	inventory_create(inv, &inventory_logic_dispenser, s, DISPENSER_SIZE,
-					 on->x, on->y, on->z);
+	inventory_create_at(inv, &inventory_logic_dispenser, s, DISPENSER_SIZE,
+						WDIM_IDX(player->dimension), on->x, on->y, on->z);
 	player->active_inventory = inv;
 }
 
 static void onWorldTick(struct server_local* s, struct block_info* info) {
 	bool powered = block_redstone_is_powered(s, info->x, info->y, info->z);
 	for(int i = 0; i < MAX_DISPENSERS; i++) {
-		if(s->dispenser_pos[i].x == info->x
-		   && s->dispenser_pos[i].y == info->y
-		   && s->dispenser_pos[i].z == info->z) {
+		if(cbpos_is(&s->dispenser_pos[i], ADIM(s), info->x, info->y,
+					info->z)) {
 			if(!s->dispenser_state_initialized[i]) {
 				s->dispenser_powered[i] = powered;
 				s->dispenser_state_initialized[i] = true;
@@ -195,9 +193,8 @@ static void onWorldTick(struct server_local* s, struct block_info* info) {
 static void dispenser_drop_contents(struct block_info* this,
 									struct server_local* s) {
 	for(int i = 0; i < MAX_DISPENSERS; i++) {
-		if(s->dispenser_pos[i].x == this->x
-		   && s->dispenser_pos[i].y == this->y
-		   && s->dispenser_pos[i].z == this->z) {
+		if(cbpos_is(&s->dispenser_pos[i], ADIM(s), this->x, this->y,
+					this->z)) {
 			for(int k = 0; k < DISPENSER_SIZE_STORAGE; k++) {
 				if(s->dispenser_items[i][k].id)
 					server_local_spawn_item(

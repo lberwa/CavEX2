@@ -22,6 +22,7 @@
 
 #include "../block/blocks.h"
 #include "../graphics/render_item.h"
+#include "dye.h"
 #include "items_object.h"
 #include "../network/server_local.h"
 
@@ -183,17 +184,18 @@ const char* item_get_name(struct item_data* item) {
 
 	if(item->id == ITEM_COAL && item->durability == 1)
 		return "Charcoal";
+	if(item->id == ITEM_DYE)
+		return dye_name(item->durability);
 
-	// Enchanting table (simplified): encode a single enchantment in `durability`.
-	// High nibble = enchant id, low nibble = level (1..15).
-	uint8_t ench_id = (uint8_t)(item->durability >> 4);
-	uint8_t ench_lvl = (uint8_t)(item->durability & 0x0F);
+	// Enchanting table (simplified): one enchantment in `enchant`.
+	uint8_t ench_id = ITEM_ENCHANT_KIND(item->enchant);
+	uint8_t ench_lvl = ITEM_ENCHANT_LEVEL(item->enchant);
 	if(ench_id != 0 && ench_lvl != 0) {
 		const char* ench_name = NULL;
 		switch(ench_id) {
-			case 1: ench_name = "Sharpness"; break;
-			case 2: ench_name = "Efficiency"; break;
-			case 3: ench_name = "Protection"; break;
+			case ITEM_ENCHANT_SHARPNESS: ench_name = "Sharpness"; break;
+			case ITEM_ENCHANT_EFFICIENCY: ench_name = "Efficiency"; break;
+			case ITEM_ENCHANT_PROTECTION: ench_name = "Protection"; break;
 			default: ench_name = NULL; break;
 		}
 

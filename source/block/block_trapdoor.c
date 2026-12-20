@@ -146,18 +146,16 @@ trapdoor_power_state_get(struct server_local* s, w_coord_t x, w_coord_t y,
 
 	for(size_t i = 0; i < MAX_REDSTONE_OPENABLES; i++) {
 		struct redstone_openable_state* st = &s->redstone_openables[i];
-		if(st->pos.x == x && st->pos.y == y && st->pos.z == z)
+		if(cbpos_is(&st->pos, ADIM(s), x, y, z))
 			return st;
-		if(!free_slot && st->pos.x == -1)
+		if(!free_slot && st->pos.y < 0)
 			free_slot = st;
 	}
 
 	if(!create || !free_slot)
 		return NULL;
 
-	free_slot->pos.x = x;
-	free_slot->pos.y = y;
-	free_slot->pos.z = z;
+	free_slot->pos = cbpos(ADIM(s), x, y, z);
 	free_slot->powered = initial_powered;
 	return free_slot;
 }

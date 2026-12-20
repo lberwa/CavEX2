@@ -28,13 +28,15 @@
 #define PLAYER_SAVE_MKDIR(path) mkdir(path, 0755)
 #endif
 
+#include "../item/dye.h"
 #include "player_save.h"
 #include "server_interface.h"
 #include "server_local.h"
 #include "wire.h"
 
 #define PLAYER_SAVE_MAGIC 0x43565850u /* "CVXP" */
-#define PLAYER_SAVE_VERSION 1
+/* 2: items with 16-bit damage and the enchantment (1: 8-bit damage) */
+#define PLAYER_SAVE_VERSION 2
 #define PLAYER_SAVE_MAX (64u * 1024u)
 
 /* file name from a player name: only [A-Za-z0-9_-], never empty */
@@ -60,14 +62,20 @@ static void player_save_path(const char* world_dir, const char* name,
 
 static void w_item(struct wire_buf* b, const struct item_data* it) {
 	wire_u16(b, it->id);
-	wire_u8(b, it->durability);
+	wire_u16(b, it->durability);
 	wire_u8(b, it->count);
+	wire_u8(b, it->enchant);
 }
 
-static void r_item(struct wire_reader* r, struct item_data* it) {
+static void r_item(struct wire_reader* r, struct item_data* it,
+				   uint16_t version) {
+	memset(it, 0, sizeof(*it));
 	it->id = wire_get_u16(r);
-	it->durability = wire_get_u8(r);
+	it->durability = version >= 2 ? wire_get_u16(r) : wire_get_u8(r);
 	it->count = wire_get_u8(r);
+	if(version >= 2)
+		it->enchant = wire_get_u8(r);
+	dye_from_legacy(&it->id, &it->durability);
 }
 
 bool player_save_store(const char* world_dir, const char* name,
@@ -134,8 +142,9 @@ bool player_save_load(const char* world_dir, const char* name,
 
 	struct wire_reader r;
 	wire_reader_init(&r, data, len);
-	bool ok = wire_get_u32(&r) == PLAYER_SAVE_MAGIC
-		&& wire_get_u16(&r) == PLAYER_SAVE_VERSION;
+	bool ok = wire_get_u32(&r) == PLAYER_SAVE_MAGIC;
+	uint16_t version = wire_get_u16(&r);
+	ok = ok && version >= 1 && version <= PLAYER_SAVE_VERSION;
 	if(ok) {
 		/* read into copies first: a truncated file must not leave the
 		 * player half overwritten (inventory.items is a pointer, so it
@@ -163,14 +172,14 @@ bool player_save_load(const char* world_dir, const char* name,
 		uint16_t inv_count = wire_get_u16(&r);
 		for(size_t i = 0; i < inv_count; i++) {
 			struct item_data it;
-			r_item(&r, &it);
+			r_item(&r, &it, version);
 			if(i < INVENTORY_SIZE)
 				items[i] = it;
 		}
 		uint16_t ender_count = wire_get_u16(&r);
 		for(size_t i = 0; i < ender_count; i++) {
 			struct item_data it;
-			r_item(&r, &it);
+			r_item(&r, &it, version);
 			if(i < CHEST_SIZE_STORAGE)
 				t.ender_chest_items[i] = it;
 		}

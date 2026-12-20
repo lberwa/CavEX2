@@ -20,8 +20,8 @@ static void inv_on_close(struct inventory* inv) {
 	set_inv_slot_init(changes);
 
 	for(int i = 0; i < MAX_DISPENSERS; i++) {
-		if(s->dispenser_pos[i].x == inv->x && s->dispenser_pos[i].y == inv->y
-		   && s->dispenser_pos[i].z == inv->z) {
+		if(cbpos_is(&s->dispenser_pos[i], inv->dim, inv->x, inv->y,
+					inv->z)) {
 			for(size_t k = 0; k < DISPENSER_SIZE_STORAGE; k++)
 				s->dispenser_items[i][k] = inv->items[DISPENSER_SLOT_STORAGE + k];
 			break;
@@ -75,8 +75,8 @@ static void inv_on_create(struct inventory* inv) {
 		set_inv_slot_push(changes, k + DISPENSER_SLOT_MAIN);
 	}
 	for(int i = 0; i < MAX_DISPENSERS; i++) {
-		if(s->dispenser_pos[i].x == inv->x && s->dispenser_pos[i].y == inv->y
-		   && s->dispenser_pos[i].z == inv->z) {
+		if(cbpos_is(&s->dispenser_pos[i], inv->dim, inv->x, inv->y,
+					inv->z)) {
 			for(size_t k = 0; k < DISPENSER_SIZE_STORAGE; k++) {
 				inv->items[DISPENSER_SLOT_STORAGE + k] = s->dispenser_items[i][k];
 				set_inv_slot_push(changes, DISPENSER_SLOT_STORAGE + k);

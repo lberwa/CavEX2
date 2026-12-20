@@ -27,9 +27,21 @@
 
 struct item_data {
 	uint16_t id;
-	uint8_t durability;
+	/* damage of a tool or armour (16 bit as b1.7.3's Damage), the kind of
+	 * other items (wool colour, dye, log type ...) */
+	uint16_t durability;
 	uint8_t count;
+	/* enchantment: high nibble kind (ITEM_ENCHANT_*), low nibble level;
+	 * 0 none */
+	uint8_t enchant;
 };
+
+#define ITEM_ENCHANT_SHARPNESS 1
+#define ITEM_ENCHANT_EFFICIENCY 2
+#define ITEM_ENCHANT_PROTECTION 3
+#define ITEM_ENCHANT(kind, level) ((uint8_t)(((kind) << 4) | ((level) & 0x0F)))
+#define ITEM_ENCHANT_KIND(e) ((e) >> 4)
+#define ITEM_ENCHANT_LEVEL(e) ((e) & 0x0F)
 
 enum item_type {
 	ITEM_IRON_SHOVEL = 256,

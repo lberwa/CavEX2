@@ -29,7 +29,10 @@
 static bool creative_inventory_excluded(uint16_t id) {
 	return id == BLOCK_BED || id == BLOCK_DOOR_WOOD || id == BLOCK_DOOR_IRON
 		|| id == BLOCK_REDSTONE_TORCH /* only the lit torch is offered */
-		|| id == BLOCK_LIT_REDSTONE_LAMP; /* only the unlit lamp is offered */
+		|| id == BLOCK_LIT_REDSTONE_LAMP /* only the unlit lamp is offered */
+		/* CavEX's old lapis and cocoa items: b1.7.3 has them as dye 351:4
+		 * and 351:3, saves convert them (item/dye.h) */
+		|| id == ITEM_LAPIS_LAZULI || id == ITEM_COCOA;
 }
 
 /* ============================================================
