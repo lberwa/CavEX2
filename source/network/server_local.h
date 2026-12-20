@@ -99,6 +99,11 @@ void cdbg_flush(void);
 #define MAX_REPEATERS 256
 #define MAX_REDSTONE_OPENABLES 256
 #define MAX_NOTEBLOCKS 256
+/* spawners of a mob CavEX cannot spawn: their EntityId, kept for saving */
+#define MAX_FOREIGN_SPAWNERS 64
+#define SPAWNER_ENTITY_LEN 32
+/* jukeboxes holding a disc */
+#define MAX_JUKEBOXES 64
 
 #define MAX_OXYGEN 351
 #define OXYGEN_THRESHOLD 0
@@ -186,7 +191,16 @@ struct redstone_openable_state {
 struct noteblock_state {
 	struct complex_block_pos pos;
 	bool powered;
+	uint8_t note; /* pitch 0..24 (b1.7.3's Music.note) */
 };
+
+struct server_local;
+/* the state of the note block at (x, y, z) in world dim; created with
+ * initial_note if missing and create is set (block_noteblock.c) */
+struct noteblock_state* noteblock_state_at(struct server_local* s, int dim,
+										   w_coord_t x, w_coord_t y,
+										   w_coord_t z, bool create,
+										   uint8_t initial_note);
 
 struct server_placement_record {
 	bool valid;
@@ -347,6 +361,10 @@ struct server_local {
 	struct noteblock_state noteblocks[MAX_NOTEBLOCKS];
 	struct complex_block_pos sign_pos[MAX_SIGNS];
 	char sign_texts[MAX_SIGNS][SIGN_SIZE];
+	struct complex_block_pos foreign_spawner_pos[MAX_FOREIGN_SPAWNERS];
+	char foreign_spawner_entity[MAX_FOREIGN_SPAWNERS][SPAWNER_ENTITY_LEN];
+	struct complex_block_pos jukebox_pos[MAX_JUKEBOXES];
+	uint16_t jukebox_record[MAX_JUKEBOXES];
 	uint64_t world_time;
 	string_t level_name;
 	struct level_archive level;

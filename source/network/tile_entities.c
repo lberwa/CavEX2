@@ -83,6 +83,11 @@ static void read_items(nbt_node* te, struct tile_entity* t) {
 	}
 }
 
+/* the kinds with an Items list */
+static bool te_has_items(enum te_kind k) {
+	return k == TE_CHEST || k == TE_FURNACE || k == TE_DISPENSER;
+}
+
 void te_read(nbt_node* list, struct te_list* out) {
 	if(!list || list->type != TAG_LIST)
 		return;
@@ -123,10 +128,29 @@ void te_read(nbt_node* list, struct te_list* out) {
 					strncpy(t.text[k], line->payload.tag_string,
 							TE_SIGN_LINE - 1);
 			}
+		} else if(!strcmp(name, "Music")) {
+			t.kind = TE_MUSIC;
+			nbt_node* note = child(te, "note", TAG_BYTE);
+			int n = note ? note->payload.tag_byte : 0;
+			t.note = (uint8_t)(n < 0 ? 0 : (n > 24 ? 24 : n));
+		} else if(!strcmp(name, "MobSpawner")) {
+			t.kind = TE_MOB_SPAWNER;
+			nbt_node* ent = child(te, "EntityId", TAG_STRING);
+			nbt_node* delay = child(te, "Delay", TAG_SHORT);
+			strncpy(t.entity_id,
+					ent && ent->payload.tag_string ? ent->payload.tag_string
+												   : "Pig",
+					TE_ENTITY_ID - 1);
+			t.delay = delay ? delay->payload.tag_short : 20;
+		} else if(!strcmp(name, "RecordPlayer")) {
+			t.kind = TE_RECORD_PLAYER;
+			nbt_node* rec = child(te, "Record", TAG_INT);
+			t.record = rec && rec->payload.tag_int > 0 ? rec->payload.tag_int
+													   : 0;
 		} else {
 			continue; /* not one CavEX keeps */
 		}
-		if(t.kind != TE_SIGN)
+		if(te_has_items(t.kind))
 			read_items(te, &t);
 		te_list_add(out, &t);
 	}
@@ -283,6 +307,9 @@ static const char* kind_name(enum te_kind k) {
 		case TE_CHEST: return "Chest";
 		case TE_FURNACE: return "Furnace";
 		case TE_SIGN: return "Sign";
+		case TE_MUSIC: return "Music";
+		case TE_MOB_SPAWNER: return "MobSpawner";
+		case TE_RECORD_PLAYER: return "RecordPlayer";
 		default: return "Trap";
 	}
 }
@@ -304,7 +331,18 @@ static bool build_one(nbt_node* list, const struct tile_entity* t) {
 			ok = add_string(te, key, line);
 		}
 	}
-	if(ok && t->kind != TE_SIGN) {
+	if(ok && t->kind == TE_MUSIC)
+		ok = add_byte(te, "note", (int8_t)t->note);
+	if(ok && t->kind == TE_MOB_SPAWNER) {
+		char ent[TE_ENTITY_ID];
+		memcpy(ent, t->entity_id, TE_ENTITY_ID);
+		ent[TE_ENTITY_ID - 1] = 0;
+		ok = add_string(te, "EntityId", ent[0] ? ent : "Pig")
+			&& add_short(te, "Delay", t->delay);
+	}
+	if(ok && t->kind == TE_RECORD_PLAYER)
+		ok = add_int(te, "Record", t->record);
+	if(ok && te_has_items(t->kind)) {
 		nbt_node* items = list_of("Items", TAG_COMPOUND);
 		ok = items != NULL;
 		for(int s = 0; ok && s < t->slots && s < TE_ITEMS_MAX; s++) {

@@ -92,6 +92,9 @@ struct server_world_pending_chunk {
 
 #define MAX_REGIONS 4
 #define S_CHUNK_ID(x, z) (((int64_t)(z) << 32) | (((int64_t)(x) & 0xFFFFFFFF)))
+/* a block's index in struct server_chunk's arrays (b1.7.3's order) */
+#define S_CHUNK_IDX(x, y, z)                                                   \
+	((y) + (W2C_COORD(z) + W2C_COORD(x) * CHUNK_SIZE) * WORLD_HEIGHT)
 #define S_CHUNK_X(id) ((int32_t)((id) & 0xFFFFFFFF))
 #define S_CHUNK_Z(id) ((int32_t)((id) >> 32))
 
@@ -228,13 +231,14 @@ struct server_world;
  * its Entities (b1.7.3's format). server_local fills these in. */
 struct server_world_te_hooks {
 	void* user;
-	/* the chunk came from disk with these */
+	/* the chunk came from disk with these; c: its blocks, not yet in w */
 	void (*load)(void* user, struct server_world* w, w_coord_t cx,
-				 w_coord_t cz, const struct te_list* tes,
-				 const struct ce_list* ents);
-	/* the ones to save with the chunk */
+				 w_coord_t cz, struct server_chunk* c,
+				 const struct te_list* tes, const struct ce_list* ents);
+	/* the ones to save with the chunk c */
 	void (*collect)(void* user, struct server_world* w, w_coord_t cx,
-					w_coord_t cz, struct te_list* out, struct ce_list* ents);
+					w_coord_t cz, const struct server_chunk* c,
+					struct te_list* out, struct ce_list* ents);
 	/* the chunk leaves memory: forget its ones */
 	void (*unload)(void* user, struct server_world* w, w_coord_t cx,
 				   w_coord_t cz);

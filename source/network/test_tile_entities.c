@@ -189,11 +189,11 @@ static void test_skips(void) {
 	t.slots = 27;
 	te_list_add(&l, &t);
 	nbt_node* list = te_build(&l);
-	/* the chest's id becomes "MobSpawner", the Items list loses its slot */
+	/* the chest's id becomes "Piston" (a moving piston, not kept) */
 	nbt_node* chest = nbt_list_item(list, 0);
 	nbt_node* id = nbt_find_by_name(chest, "id");
 	free(id->payload.tag_string);
-	id->payload.tag_string = strdup("MobSpawner");
+	id->payload.tag_string = strdup("Piston");
 	struct te_list back = {0};
 	te_read(list, &back);
 	CHECK(back.count == 0, "an unknown block entity was taken");
@@ -395,7 +395,80 @@ static void test_enchant_as_minecraft(void) {
 	te_nbt_free(stack);
 }
 
+/* note block, mob spawner and jukebox as b1.7.3 keeps them */
+static void test_music_spawner_record(void) {
+	struct te_list l = {0};
+	struct tile_entity t;
+
+	memset(&t, 0, sizeof(t));
+	t.kind = TE_MUSIC;
+	t.x = 1;
+	t.y = 2;
+	t.z = 3;
+	t.note = 24;
+	te_list_add(&l, &t);
+
+	memset(&t, 0, sizeof(t));
+	t.kind = TE_MOB_SPAWNER;
+	t.x = -40;
+	t.y = 20;
+	t.z = 7;
+	strcpy(t.entity_id, "Skeleton");
+	t.delay = 120;
+	te_list_add(&l, &t);
+
+	memset(&t, 0, sizeof(t));
+	t.kind = TE_RECORD_PLAYER;
+	t.x = 5;
+	t.y = 64;
+	t.z = 5;
+	t.record = 2256;
+	te_list_add(&l, &t);
+
+	nbt_node* list = te_build(&l);
+	nbt_node* music = list ? nbt_list_item(list, 0) : NULL;
+	nbt_node* id = music ? nbt_find_by_name(music, "id") : NULL;
+	nbt_node* note = music ? nbt_find_by_name(music, "note") : NULL;
+	CHECK(id && !strcmp(id->payload.tag_string, "Music") && note
+			  && note->type == TAG_BYTE && note->payload.tag_byte == 24,
+		  "Music {note b}");
+	CHECK(music && !nbt_find_by_name(music, "Items"), "Music without Items");
+
+	nbt_node* sp = list ? nbt_list_item(list, 1) : NULL;
+	nbt_node* sid = sp ? nbt_find_by_name(sp, "id") : NULL;
+	nbt_node* ent = sp ? nbt_find_by_name(sp, "EntityId") : NULL;
+	nbt_node* delay = sp ? nbt_find_by_name(sp, "Delay") : NULL;
+	CHECK(sid && !strcmp(sid->payload.tag_string, "MobSpawner") && ent
+			  && ent->type == TAG_STRING
+			  && !strcmp(ent->payload.tag_string, "Skeleton") && delay
+			  && delay->type == TAG_SHORT && delay->payload.tag_short == 120,
+		  "MobSpawner {EntityId, Delay s}");
+
+	nbt_node* rp = list ? nbt_list_item(list, 2) : NULL;
+	nbt_node* rid = rp ? nbt_find_by_name(rp, "id") : NULL;
+	nbt_node* rec = rp ? nbt_find_by_name(rp, "Record") : NULL;
+	CHECK(rid && !strcmp(rid->payload.tag_string, "RecordPlayer") && rec
+			  && rec->type == TAG_INT && rec->payload.tag_int == 2256,
+		  "RecordPlayer {Record i}");
+
+	nbt_node* root = wrap(list);
+	struct buffer b = nbt_dump_binary(root);
+	te_nbt_free(root);
+	nbt_node* parsed = nbt_parse(b.data, b.len);
+	free(b.data);
+	struct te_list back = {0};
+	te_read(nbt_find_by_path(parsed, ".Level.TileEntities"), &back);
+	nbt_free(parsed);
+	CHECK(back.count == 3, "%zu read back", back.count);
+	for(size_t i = 0; i < back.count && i < l.count; i++)
+		CHECK(!memcmp(&back.items[i], &l.items[i], sizeof(struct tile_entity)),
+			  "block entity %zu differs", i);
+	te_list_free(&back);
+	te_list_free(&l);
+}
+
 int main(void) {
+	test_music_spawner_record();
 	test_enchant_as_minecraft();
 	test_entity_names_as_b173();
 	test_entity_roundtrip();

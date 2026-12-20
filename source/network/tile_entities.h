@@ -42,7 +42,12 @@ enum te_kind {
 	TE_FURNACE,
 	TE_SIGN,
 	TE_DISPENSER,
+	TE_MUSIC,		  /* note block: "Music" {note} */
+	TE_MOB_SPAWNER,	  /* "MobSpawner" {EntityId, Delay} */
+	TE_RECORD_PLAYER, /* jukebox: "RecordPlayer" {Record} */
 };
+
+#define TE_ENTITY_ID 32 /* a spawner's EntityId and its end */
 
 struct te_item {
 	uint16_t id; /* 0: empty slot */
@@ -58,6 +63,10 @@ struct tile_entity {
 	struct te_item items[TE_ITEMS_MAX];
 	int16_t burn_time, cook_time;		  /* furnace */
 	char text[TE_SIGN_LINES][TE_SIGN_LINE]; /* sign */
+	uint8_t note;					  /* note block: 0..24 */
+	char entity_id[TE_ENTITY_ID];	  /* spawner: "Pig", "Zombie" ... */
+	int16_t delay;					  /* spawner: ticks until it spawns */
+	int32_t record;					  /* jukebox: item id of the disc, 0 none */
 };
 
 struct te_list {

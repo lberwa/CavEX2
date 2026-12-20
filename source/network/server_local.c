@@ -23,6 +23,7 @@
 #include "skin_table.h"
 #include "tile_entities.h"
 #include "../item/dye.h"
+#include "../block/spawner_kinds.h"
 #include "../game/mii_parts.h"
 #include <math.h>
 #include <stdlib.h>
@@ -584,9 +585,17 @@ static void ce_spawn(struct server_local* s, struct server_world* w,
 	}
 }
 
+/* the type of block (x, y, z) in chunk c (coordinates of the world) */
+static uint8_t chunk_block_type(const struct server_chunk* c, int x, int y,
+								int z) {
+	if(y < 0 || y >= WORLD_HEIGHT)
+		return BLOCK_AIR;
+	return c->ids[S_CHUNK_IDX(x, y, z)];
+}
+
 static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
-						 w_coord_t cz, const struct te_list* tes,
-						 const struct ce_list* ents) {
+						 w_coord_t cz, struct server_chunk* c,
+						 const struct te_list* tes, const struct ce_list* ents) {
 	struct server_local* s = user;
 	for(size_t i = 0; i < ents->count; i++) {
 		const struct chunk_entity* c = &ents->items[i];
@@ -597,9 +606,53 @@ static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
 	for(size_t i = 0; i < tes->count; i++) {
 		const struct tile_entity* t = &tes->items[i];
 		bool iron = false;
-		if(!in_chunk(t->x, t->z, cx, cz)
-		   || !te_block_is(w, t->x, t->y, t->z, t->kind, &iron))
+		if(!in_chunk(t->x, t->z, cx, cz))
 			continue;
+		/* note blocks, spawners and jukeboxes: the chunk is not in the world
+		 * yet, its own blocks tell */
+		uint8_t type = chunk_block_type(c, t->x, t->y, t->z);
+		if(t->kind == TE_MUSIC) {
+			if(type == BLOCK_NOTEBLOCK) {
+				struct noteblock_state* st = noteblock_state_at(
+					s, dim, t->x, t->y, t->z, true, t->note);
+				if(st)
+					st->note = t->note % 25;
+			}
+			continue;
+		}
+		if(t->kind == TE_MOB_SPAWNER) {
+			if(type == BLOCK_SPAWNER) {
+				/* the mob into the block metadata; one CavEX cannot spawn is
+				 * kept to be saved again, the spawner stays idle */
+				enum spawner_type kind = spawner_kind_of_entity(t->entity_id);
+				nibble_write(c->metadata, S_CHUNK_IDX(t->x, t->y, t->z), kind);
+				int e = cbpos_free_or_at(s->foreign_spawner_pos,
+										 MAX_FOREIGN_SPAWNERS, dim, t->x,
+										 t->y, t->z);
+				if(kind == SPAWNER_TYPE_NONE && e >= 0) {
+					s->foreign_spawner_pos[e] = cbpos(dim, t->x, t->y, t->z);
+					snprintf(s->foreign_spawner_entity[e], SPAWNER_ENTITY_LEN,
+							 "%s", t->entity_id);
+				}
+			}
+			continue;
+		}
+		if(t->kind == TE_RECORD_PLAYER) {
+			if(type == BLOCK_JUKEBOX && t->record > 0 && t->record < ITEMS_MAX
+			   && items[t->record]) {
+				int e = cbpos_free_or_at(s->jukebox_pos, MAX_JUKEBOXES, dim,
+										 t->x, t->y, t->z);
+				if(e >= 0) {
+					s->jukebox_pos[e] = cbpos(dim, t->x, t->y, t->z);
+					s->jukebox_record[e] = (uint16_t)t->record;
+				}
+			}
+			continue;
+		}
+		enum te_kind k;
+		if(!te_kind_of(type, &k) || k != t->kind)
+			continue;
+		iron = type == BLOCK_IRON_CHEST;
 		switch(t->kind) {
 			case TE_CHEST: {
 				int e = chest_entry_at(s, dim, t->x, t->y, t->z);
@@ -648,9 +701,61 @@ static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
 	}
 }
 
+/* note blocks, spawners and jukeboxes of chunk c as b1.7.3's block
+ * entities: CavEX keeps their state in the blocks and small tables */
+static void collect_block_states(struct server_local* s, int dim,
+								 w_coord_t cx, w_coord_t cz,
+								 const struct server_chunk* c,
+								 struct te_list* out) {
+	struct tile_entity t;
+	for(int lx = 0; lx < CHUNK_SIZE; lx++) {
+		for(int lz = 0; lz < CHUNK_SIZE; lz++) {
+			for(int y = 0; y < WORLD_HEIGHT; y++) {
+				size_t idx = S_CHUNK_IDX(lx, y, lz);
+				uint8_t type = c->ids[idx];
+				if(type != BLOCK_NOTEBLOCK && type != BLOCK_SPAWNER
+				   && type != BLOCK_JUKEBOX)
+					continue;
+				memset(&t, 0, sizeof(t));
+				t.x = cx * CHUNK_SIZE + lx;
+				t.y = y;
+				t.z = cz * CHUNK_SIZE + lz;
+				uint8_t meta = nibble_read(c->metadata, idx);
+				if(type == BLOCK_NOTEBLOCK) {
+					t.kind = TE_MUSIC;
+					struct noteblock_state* st = noteblock_state_at(
+						s, dim, t.x, t.y, t.z, false, 0);
+					/* without a state yet: the pitch CavEX kept in the
+					 * metadata */
+					t.note = st ? st->note : meta;
+				} else if(type == BLOCK_SPAWNER) {
+					t.kind = TE_MOB_SPAWNER;
+					t.delay = 20;
+					const char* name = spawner_entity_of_kind(meta);
+					int e = cbpos_find(s->foreign_spawner_pos,
+									   MAX_FOREIGN_SPAWNERS, dim, t.x, t.y,
+									   t.z);
+					if(!name && e >= 0)
+						name = s->foreign_spawner_entity[e];
+					if(!name)
+						continue; /* an empty CavEX spawner */
+					snprintf(t.entity_id, sizeof(t.entity_id), "%s", name);
+				} else {
+					t.kind = TE_RECORD_PLAYER;
+					int e = cbpos_find(s->jukebox_pos, MAX_JUKEBOXES, dim, t.x,
+									   t.y, t.z);
+					t.record = e >= 0 ? s->jukebox_record[e] : 0;
+				}
+				te_list_add(out, &t);
+			}
+		}
+	}
+}
+
 static void te_hook_collect(void* user, struct server_world* w,
-							w_coord_t cx, w_coord_t cz, struct te_list* out,
-							struct ce_list* ents) {
+							w_coord_t cx, w_coord_t cz,
+							const struct server_chunk* chunk,
+							struct te_list* out, struct ce_list* ents) {
 	struct server_local* s = user;
 	struct tile_entity t;
 
@@ -679,6 +784,7 @@ static void te_hook_collect(void* user, struct server_world* w,
 		ce_list_add(ents, &c);
 	}
 	int dim = WDIM_IDX(w->dimension);
+	collect_block_states(s, dim, cx, cz, chunk, out);
 	for(int i = 0; i < MAX_CHESTS; i++) {
 		struct complex_block_pos p = s->chest_pos[i];
 		bool iron = false;
@@ -746,6 +852,27 @@ static void te_hook_collect(void* user, struct server_world* w,
 static void te_hook_unload(void* user, struct server_world* w, w_coord_t cx,
 						   w_coord_t cz) {
 	struct server_local* s = user;
+	{
+		/* saved with the chunk (Music, MobSpawner, RecordPlayer) */
+		int d = WDIM_IDX(w->dimension);
+		for(int i = 0; i < MAX_NOTEBLOCKS; i++) {
+			struct complex_block_pos* p = &s->noteblocks[i].pos;
+			if(p->y >= 0 && p->dim == d && in_chunk(p->x, p->z, cx, cz))
+				p->y = -1;
+		}
+		for(int i = 0; i < MAX_FOREIGN_SPAWNERS; i++) {
+			struct complex_block_pos* p = &s->foreign_spawner_pos[i];
+			if(p->y >= 0 && p->dim == d && in_chunk(p->x, p->z, cx, cz))
+				p->y = -1;
+		}
+		for(int i = 0; i < MAX_JUKEBOXES; i++) {
+			struct complex_block_pos* p = &s->jukebox_pos[i];
+			if(p->y >= 0 && p->dim == d && in_chunk(p->x, p->z, cx, cz)) {
+				p->y = -1;
+				s->jukebox_record[i] = 0;
+			}
+		}
+	}
 	/* saved with the chunk: gone from the world until it loads again (the
 	 * next tick removes them and tells the clients) */
 	dict_entity_it_t it;
@@ -906,6 +1033,9 @@ static void side_tables_clear(struct server_local* s) {
 	}
 	memset(s->sign_pos, -1, sizeof(s->sign_pos));
 	memset(s->sign_texts, ' ', sizeof(s->sign_texts));
+	memset(s->foreign_spawner_pos, -1, sizeof(s->foreign_spawner_pos));
+	memset(s->jukebox_pos, -1, sizeof(s->jukebox_pos));
+	memset(s->jukebox_record, 0, sizeof(s->jukebox_record));
 }
 
 /* The tables hold what an old world's side files had (chests.dat ...):
@@ -6514,6 +6644,9 @@ void server_local_create(struct server_local* s) {
 	memset(s->noteblocks, -1, sizeof(s->noteblocks));
 	memset(s->redstone_openables, -1, sizeof(s->redstone_openables));
 	memset(s->sign_pos, -1, sizeof(s->sign_pos));
+	memset(s->foreign_spawner_pos, -1, sizeof(s->foreign_spawner_pos));
+	memset(s->jukebox_pos, -1, sizeof(s->jukebox_pos));
+	memset(s->jukebox_record, 0, sizeof(s->jukebox_record));
 	memset(s->brewing_stands, 0, sizeof(s->brewing_stands));
 	memset(s->enchanting_tables, 0, sizeof(s->enchanting_tables));
 	for(int i = 0; i < MAX_BREWING_STANDS; i++) {

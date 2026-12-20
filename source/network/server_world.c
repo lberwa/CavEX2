@@ -32,6 +32,8 @@
 #include "server_local.h"
 #include "server_world.h"
 #include "tile_entities.h"
+#include "chest_loot.h"
+#include "../block/spawner_kinds.h"
 
 #if defined(__GNUC__)
 #define CAVEX_UNUSED __attribute__((unused))
@@ -80,8 +82,6 @@ static bool server_world_is_redstone_visual_block(uint8_t type) {
 #define CHUNK_DIST2(x1, x2, z1, z2)                                            \
 	(((x1) - (x2)) * ((x1) - (x2)) + ((z1) - (z2)) * ((z1) - (z2)))
 
-#define S_CHUNK_IDX(x, y, z)                                                   \
-	((y) + (W2C_COORD(z) + W2C_COORD(x) * CHUNK_SIZE) * WORLD_HEIGHT)
 
 #define GEN_SEA_LEVEL 62
 #define GEN_BIOME_CACHE_MARGIN 8
@@ -3428,7 +3428,8 @@ static void gen_try_place_dungeon(struct server_chunk* sc, uint32_t seed,
 	}
 
 	gen_set_block(sc, cx, cy - 1, cz, BLOCK_COBBLESTONE);
-	gen_set_block(sc, cx, cy, cz, BLOCK_SPAWNER);
+	/* b1.7.3 picks skeleton, zombie or spider: zombies are what CavEX has */
+	gen_set_block_with_meta(sc, cx, cy, cz, BLOCK_SPAWNER, SPAWNER_TYPE_ZOMBIE);
 }
 
 static void gen_fill_box(struct server_chunk* sc, int x0, int y0, int z0,
@@ -7902,8 +7903,9 @@ static void gen_place_dungeons(struct server_chunk* sc, int64_t world_seed,
 					gen_set_block(sc, nx, ny, nz, b);
 				}
 
-		/* Spawner */
-		gen_set_block(sc, lx, ly + 1, lz, BLOCK_SPAWNER);
+		/* Spawner: b1.7.3 picks skeleton, zombie or spider, CavEX has zombies */
+		gen_set_block_with_meta(sc, lx, ly + 1, lz, BLOCK_SPAWNER,
+								SPAWNER_TYPE_ZOMBIE);
 
 		/* Truhen an den Ecken */
 		if(lx - w2 + 1 >= 0 && lz - d2 + 1 >= 0
@@ -8607,6 +8609,40 @@ static void gen_generate_deco_columns(struct server_world* w, struct server_chun
 #undef FEAT_INT
 }
 
+/* every chest the generator put into chunk sc gets some loot: handed to the
+ * server's tables as if the chunk had come from disk with it */
+static void gen_fill_chests(struct server_world* w, struct server_chunk* sc,
+							w_coord_t cx, w_coord_t cz) {
+	if(!w->te.load)
+		return;
+	struct te_list tes = {0};
+	struct ce_list ents = {0};
+	struct tile_entity t;
+	for(int lx = 0; lx < CHUNK_SIZE; lx++) {
+		for(int lz = 0; lz < CHUNK_SIZE; lz++) {
+			for(int y = 0; y < WORLD_HEIGHT; y++) {
+				if(sc->ids[S_CHUNK_IDX(lx, y, lz)] != BLOCK_CHEST)
+					continue;
+				memset(&t, 0, sizeof(t));
+				t.kind = TE_CHEST;
+				t.x = cx * CHUNK_SIZE + lx;
+				t.y = y;
+				t.z = cz * CHUNK_SIZE + lz;
+				t.slots = CHEST_LOOT_SLOTS;
+				chest_loot_fill((uint64_t)w->world_seed
+									^ (w->dimension == WORLD_DIM_NETHER
+										   ? 0x4E45ULL
+										   : 0),
+								t.x, t.y, t.z, t.items);
+				te_list_add(&tes, &t);
+			}
+		}
+	}
+	if(tes.count)
+		w->te.load(w->te.user, w, cx, cz, sc, &tes, &ents);
+	te_list_free(&tes);
+}
+
 static bool gen_finalize_chunk_step(struct server_world* w, struct server_chunk* sc,
 									Generator* biome_gen,
 									const struct gen_cuberite_runtime_args* gen_args,
@@ -8652,6 +8688,7 @@ static bool gen_finalize_chunk_step(struct server_world* w, struct server_chunk*
 	case 2:
 		gen_recompute_height_and_skylight(sc);
 		gen_propagate_lighting(sc, w->dimension == WORLD_DIM_NETHER);
+		gen_fill_chests(w, sc, x, z);
 		dict_server_chunks_set_at(w->chunks, S_CHUNK_ID(x, z), *sc);
 		*out = dict_server_chunks_get(w->chunks, S_CHUNK_ID(x, z));
 		if(*out != NULL) {
@@ -9804,9 +9841,9 @@ bool server_world_load_chunk(struct server_world* w, w_coord_t x, w_coord_t z,
 		w->load_error = SCHUNK_CORRUPT;
 		return false;
 	}
-	/* its chests, furnaces, signs and dispensers into the server's tables */
+	/* its block entities into the server's tables (and the chunk's blocks) */
 	if(w->te.load && (tes.count || ents.count))
-		w->te.load(w->te.user, w, x, z, &tes, &ents);
+		w->te.load(w->te.user, w, x, z, &tmp, &tes, &ents);
 	te_list_free(&tes);
 	ce_list_free(&ents);
 	DLOG("disk %d,%d %ums", (int)x, (int)z,
@@ -9843,7 +9880,7 @@ void server_world_save_chunk_obj(struct server_world* w, bool erase,
 	struct te_list tes = {0};
 	struct ce_list ents = {0};
 	if(w->te.collect)
-		w->te.collect(w->te.user, w, x, z, &tes, &ents);
+		w->te.collect(w->te.user, w, x, z, c, &tes, &ents);
 
 	/* items, minecarts and boats move without a block changing too */
 	if(c->needs_save || tes.count || ents.count) {

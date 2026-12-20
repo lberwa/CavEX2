@@ -339,6 +339,7 @@ set(CAVEX_SOURCES
 				source/network/region_archive.c
 				source/network/block_format.c
 				source/network/tile_entities.c
+				source/network/chest_loot.c
 				source/network/server_interface.c
 				source/network/server_local.c
 				source/network/server_guard.c
@@ -599,6 +600,22 @@ if(IS_PC_BUILD AND NOT WIN32)
     set_target_properties(test_dye PROPERTIES C_STANDARD 99)
     target_compile_definitions(test_dye PRIVATE DYE_TESTING=1)
 
+    add_executable(test_spawner_kinds
+        source/block/test_spawner_kinds.c
+    )
+    target_include_directories(test_spawner_kinds PRIVATE source)
+    set_target_properties(test_spawner_kinds PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_spawner_kinds PRIVATE SPAWNER_KINDS_TESTING=1)
+
+    add_executable(test_chest_loot
+        source/network/test_chest_loot.c
+        source/network/chest_loot.c
+    )
+    target_include_directories(test_chest_loot PRIVATE source source/cubiomes)
+    set_target_properties(test_chest_loot PROPERTIES C_STANDARD 99)
+    target_compile_definitions(test_chest_loot PRIVATE PLATFORM_PC CHEST_LOOT_TESTING=1)
+    add_dependencies(test_chest_loot splitscreen_config)
+
     add_executable(test_block_pos
         source/network/test_block_pos.c
     )
@@ -799,7 +816,7 @@ endif()
 # The test programs are left out of a plain "make"; build them explicitly,
 # one by name ("make test_tls") or all at once ("make tests").
 set(CAVEX_TESTS test_world test_protocol test_players test_time test_tls
-    test_deleted test_legacy test_lobby test_guard test_block_format test_region_format test_tile_entities test_block_pos test_side_files test_dye)
+    test_deleted test_legacy test_lobby test_guard test_block_format test_region_format test_tile_entities test_block_pos test_side_files test_dye test_spawner_kinds test_chest_loot)
 set(CAVEX_TESTS_PRESENT)
 foreach(t ${CAVEX_TESTS})
     if(TARGET ${t})
