@@ -248,7 +248,7 @@ void sign_archive_read(struct complex_block_pos* pos, char* texts, string_t path
 #endif
 	}
 	fread(pos, 1, MAX_CHESTS*sizeof(struct complex_block_pos), f);
-	fread(texts, 1, MAX_CHEST_SLOTS*MAX_CHESTS*sizeof(struct item_data), f);
+	fread(texts, 1, MAX_SIGNS*SIGN_SIZE*sizeof(char), f);
 	fclose(f);
 
 	swap_endianness(pos, NULL);

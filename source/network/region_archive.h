@@ -28,6 +28,7 @@
 #include "../world.h"
 
 struct server_chunk;
+struct te_list;
 
 struct region_archive {
 	w_coord_t x, z;
@@ -54,11 +55,16 @@ bool region_archive_create(struct region_archive* ra, string_t world_name,
 void region_archive_destroy(struct region_archive* ra);
 bool region_archive_contains(struct region_archive* ra, w_coord_t x,
 							 w_coord_t z, bool* chunk_exists);
+/* tes: the chunk's block entities are added to it (NULL: not wanted) */
 bool region_archive_get_blocks(struct region_archive* ra, w_coord_t x,
-							   w_coord_t z, struct server_chunk* sc);
+							   w_coord_t z, struct server_chunk* sc,
+							   struct te_list* tes);
 /* which step of the last failed region_archive_get_blocks() went wrong */
 const char* region_archive_read_error(void);
+/* tes: the chunk's block entities, written as b1.7.3's TileEntities
+ * (NULL: none) */
 bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
-							   w_coord_t z, struct server_chunk* sc);
+							   w_coord_t z, struct server_chunk* sc,
+							   const struct te_list* tes);
 
 #endif

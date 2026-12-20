@@ -36,6 +36,7 @@
 #include "block_format.h"
 #include "region_archive.h"
 #include "server_world.h"
+#include "tile_entities.h"
 
 typedef char block_format_size_check[BF_BLOCKS == CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT ? 1 : -1];
 
@@ -250,7 +251,8 @@ const char* region_archive_read_error(void) {
 }
 
 bool region_archive_get_blocks(struct region_archive* ra, w_coord_t x,
-							   w_coord_t z, struct server_chunk* sc) {
+							   w_coord_t z, struct server_chunk* sc,
+							   struct te_list* tes) {
 	assert(ra && sc);
 	bool chunk_exists;
 	assert(region_archive_contains(ra, x, z, &chunk_exists) && chunk_exists);
@@ -390,6 +392,8 @@ bool region_archive_get_blocks(struct region_archive* ra, w_coord_t x,
 							  sc->metadata, block_is_opaque, hinges,
 							  hinge_count);
 			free(hinges);
+			if(tes)
+				te_read(nbt_find_by_path(chunk, ".Level.TileEntities"), tes);
 			ok = true;
 		}
 	}
@@ -447,7 +451,8 @@ static bool file_overwrite_chunk(FILE* f, size_t offset, void* data,
 }
 
 bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
-							   w_coord_t z, struct server_chunk* sc) {
+							   w_coord_t z, struct server_chunk* sc,
+							   const struct te_list* tes) {
 	assert(ra && sc);
 	assert(CHUNK_REGION_COORD(x) == ra->x && CHUNK_REGION_COORD(z) == ra->z);
 
@@ -565,6 +570,7 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 			.name = "TileEntities",
 			.payload.tag_list = &empty_list_sentinel,
 		},
+		/* replaced by the chunk's block entities below */
 		{.type = TAG_LONG, .name = "LastUpdate", .payload.tag_long = 0},
 		{.type = TAG_INT, .name = "xPos", .payload.tag_int = x},
 		{.type = TAG_INT, .name = "zPos", .payload.tag_int = z},
@@ -578,6 +584,26 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 		},
 	};
 
+	/* the block entities as b1.7.3 keeps them, in place of the empty list */
+	nbt_node* te_nodes = tes && tes->count ? te_build(tes) : NULL;
+	if(tes && tes->count && !te_nodes) {
+		free(meta_b173);
+		free(hinges);
+		free(hinge_nodes);
+		free(hinge_items);
+		fclose(f);
+		return false;
+	}
+	if(te_nodes) {
+		for(size_t k = 0;
+			k < sizeof(level_list_nodes) / sizeof(*level_list_nodes); k++) {
+			if(level_list_nodes[k].name
+			   && !strcmp(level_list_nodes[k].name, "TileEntities"))
+				level_list_nodes[k].payload.tag_list
+					= te_nodes->payload.tag_list;
+		}
+	}
+
 	struct nbt_list
 		level_list[sizeof(level_list_nodes) / sizeof(*level_list_nodes)];
 
@@ -587,6 +613,7 @@ bool region_archive_set_blocks(struct region_archive* ra, w_coord_t x,
 	}
 
 	struct buffer res = nbt_dump_compressed(&root, STRAT_INFLATE);
+	te_nbt_free(te_nodes);
 	free(meta_b173);
 	free(hinges);
 	free(hinge_nodes);

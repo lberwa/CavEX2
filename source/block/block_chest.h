@@ -20,11 +20,25 @@
 #ifndef BLOCK_CHEST_H
 #define BLOCK_CHEST_H
 
-/* chest metadata: bits 0-1 facing, then the halves of a double chest. The
- * left half is the anchor (its position is the chest's storage position);
- * the right half sits at anchor + chest_pair_offset(facing). */
+#include <stdbool.h>
+
+/* chest metadata: bits 0-1 facing, then the halves of a double chest: the
+ * right half sits at the left one + chest_pair_offset(facing). Every half
+ * owns 27 slots of the server's chest table, as b1.7.3's chests do; a
+ * double chest's window joins them, the half with the lower x / z first. */
 #define CHEST_DOUBLE_LEFT 0x04
 #define CHEST_DOUBLE_RIGHT 0x08
 #define CHEST_DOUBLE_MASK (CHEST_DOUBLE_LEFT | CHEST_DOUBLE_RIGHT)
+
+struct server_local;
+
+/* the chest table entry at (x, y, z), -1 if none */
+int chest_entry_at(struct server_local* s, int x, int y, int z);
+/* a new empty entry at (x, y, z), -1 if the table is full */
+int chest_entry_new(struct server_local* s, int x, int y, int z);
+/* the entries of the double chest with a half at (x, y, z) in the active
+ * world, the half with the lower x / z first; false if it is none */
+bool chest_double_entries(struct server_local* s, int x, int y, int z,
+						  int* first, int* second);
 
 #endif

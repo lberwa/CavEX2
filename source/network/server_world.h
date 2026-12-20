@@ -218,8 +218,28 @@ enum server_chunk_error {
 	SCHUNK_CORRUPT,   /* the chunk is in the region file but cannot be read */
 };
 
+struct te_list;
+struct server_world;
+
+/* The block entities of a chunk (chests, furnaces, signs, dispensers) live
+ * in the server's tables while the chunk is loaded and in its TileEntities
+ * on disk (b1.7.3's format). server_local fills these in. */
+struct server_world_te_hooks {
+	void* user;
+	/* the chunk came from disk with these */
+	void (*load)(void* user, struct server_world* w, w_coord_t cx,
+				 w_coord_t cz, const struct te_list* tes);
+	/* the ones to save with the chunk */
+	void (*collect)(void* user, struct server_world* w, w_coord_t cx,
+					w_coord_t cz, struct te_list* out);
+	/* the chunk leaves memory: forget its ones */
+	void (*unload)(void* user, struct server_world* w, w_coord_t cx,
+				   w_coord_t cz);
+};
+
 struct server_world {
 	dict_server_chunks_t chunks;
+	struct server_world_te_hooks te;
 	enum world_dim dimension;
 	int64_t world_seed;
 	struct server_world_cuberite_config generator;
@@ -239,6 +259,12 @@ struct server_world {
 
 void server_world_create(struct server_world* w, string_t level_name,
 						 enum world_dim dimension);
+/* a chunk straight from / to disk, around the chunk cache (migrating old
+ * worlds): c needs its buffers; false if the chunk is not on disk */
+bool server_world_disk_load(struct server_world* w, w_coord_t x, w_coord_t z,
+							struct server_chunk* c, struct te_list* tes);
+bool server_world_disk_save(struct server_world* w, w_coord_t x, w_coord_t z,
+							struct server_chunk* c, const struct te_list* tes);
 void server_world_set_cuberite_defaults(struct server_world* w);
 bool server_world_is_bad_chunk(const struct server_world* w, w_coord_t x,
 							   w_coord_t z);

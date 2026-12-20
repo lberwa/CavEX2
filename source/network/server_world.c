@@ -31,6 +31,7 @@
 #include "server_interface.h"
 #include "server_local.h"
 #include "server_world.h"
+#include "tile_entities.h"
 
 #if defined(__GNUC__)
 #define CAVEX_UNUSED __attribute__((unused))
@@ -9296,6 +9297,8 @@ void server_world_create(struct server_world* w, string_t level_name,
 	w->bad_chunk_next = 0;
 	server_world_set_cuberite_defaults(w);
 	w->loaded_regions_length = 0;
+	/* server_local sets them after creating the world */
+	memset(&w->te, 0, sizeof(w->te));
 	w->initialized = true;
 }
 
@@ -9792,11 +9795,17 @@ bool server_world_load_chunk(struct server_world* w, w_coord_t x, w_coord_t z,
 	tmp.modified = false; /* frisch von Disk -> unveraendert, kein Save noetig */
 
 	ptime_t disk_start = time_get();
-	if(!region_archive_get_blocks(ra, x, z, &tmp)) {
+	struct te_list tes = {0};
+	if(!region_archive_get_blocks(ra, x, z, &tmp, &tes)) {
+		te_list_free(&tes);
 		server_world_chunk_destroy(&tmp); /* Pool-Slot zurueckgeben */
 		w->load_error = SCHUNK_CORRUPT;
 		return false;
 	}
+	/* its chests, furnaces, signs and dispensers into the server's tables */
+	if(w->te.load && tes.count)
+		w->te.load(w->te.user, w, x, z, &tes);
+	te_list_free(&tes);
 	DLOG("disk %d,%d %ums", (int)x, (int)z,
 		 (unsigned)time_diff_ms(disk_start, time_get()));
 
@@ -9826,7 +9835,13 @@ void server_world_save_chunk_obj(struct server_world* w, bool erase,
 	 * neu generiert. Der Save ist best-effort: schlaegt er unter Speicher-
 	 * druck fehl, wird der Chunk trotzdem verworfen (siehe erase unten) -
 	 * das verhindert den OOM-Deadlock. */
-	if(c->needs_save) {
+	/* a chunk with block entities is always saved: their contents change
+	 * without any block changing */
+	struct te_list tes = {0};
+	if(w->te.collect)
+		w->te.collect(w->te.user, w, x, z, &tes);
+
+	if(c->needs_save || tes.count) {
 		// load region archive into cache
 		struct region_archive tmp;
 		struct region_archive* ra = server_world_chunk_region(w, x, z);
@@ -9839,7 +9854,7 @@ void server_world_save_chunk_obj(struct server_world* w, bool erase,
 			ra = &tmp;
 		}
 
-		bool saved = region_archive_set_blocks(ra, x, z, c);
+		bool saved = region_archive_set_blocks(ra, x, z, c, &tes);
 		if(saved) {
 			c->modified = false;
 			c->needs_save = false;
@@ -9850,8 +9865,11 @@ void server_world_save_chunk_obj(struct server_world* w, bool erase,
 #endif
 	}
 save_done:
+	te_list_free(&tes);
 
 	if(erase) {
+		if(w->te.unload)
+			w->te.unload(w->te.user, w, x, z);
 		/* IMMER verwerfen — auch wenn das Speichern gerade fehlgeschlagen ist.
 		 * Früher wurde ein noch-nicht-gespeicherter (needs_save) Chunk im RAM
 		 * behalten, um Datenverlust zu vermeiden. Das erzeugte aber einen fatalen
@@ -9864,6 +9882,20 @@ save_done:
 		server_world_chunk_destroy(c);
 		dict_server_chunks_erase(w->chunks, S_CHUNK_ID(x, z));
 	}
+}
+
+bool server_world_disk_load(struct server_world* w, w_coord_t x, w_coord_t z,
+							struct server_chunk* c, struct te_list* tes) {
+	struct region_archive* ra = server_world_chunk_region(w, x, z);
+	bool exists = false;
+	return ra && region_archive_contains(ra, x, z, &exists) && exists
+		&& region_archive_get_blocks(ra, x, z, c, tes);
+}
+
+bool server_world_disk_save(struct server_world* w, w_coord_t x, w_coord_t z,
+							struct server_chunk* c, const struct te_list* tes) {
+	struct region_archive* ra = server_world_chunk_region(w, x, z);
+	return ra && region_archive_set_blocks(ra, x, z, c, tes);
 }
 
 bool server_world_disk_has_chunk(struct server_world* w, w_coord_t x,

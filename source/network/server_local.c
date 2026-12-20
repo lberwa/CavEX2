@@ -21,6 +21,7 @@
 #include "../platform/big_bss.h"
 #include "../platform/debug_log.h"
 #include "skin_table.h"
+#include "tile_entities.h"
 #include "../game/mii_parts.h"
 #include <math.h>
 #include <stdlib.h>
@@ -424,19 +425,31 @@ static void server_local_place_pending_chests(struct server_local* s) {
 		   || !server_world_get_block(w, c->x, c->y, c->z, &probe))
 			continue; /* not loaded yet */
 
-		int storage = -1;
-		for(int k = 0; k < MAX_CHESTS && storage < 0; k++)
-			if(s->chest_pos[k].y < 0)
-				storage = k;
 		bool twin = c->item_count > CHEST_SIZE_STORAGE;
+		int free_entries = 0;
+		for(int k = 0; k < MAX_CHESTS; k++)
+			if(s->chest_pos[k].y < 0)
+				free_entries++;
 		int x, y, z;
-		if(storage < 0 || !find_chest_spot(w, c->x, c->y, c->z, twin, &x, &y, &z))
+		if(free_entries < (twin ? 2 : 1)
+		   || !find_chest_spot(w, c->x, c->y, c->z, twin, &x, &y, &z))
 			continue; /* no room (yet): try again later */
 
-		s->chest_pos[storage] = (struct complex_block_pos) {x, y, z};
-		memset(s->chest_items[storage], 0, sizeof(s->chest_items[storage]));
-		memcpy(s->chest_items[storage], c->items,
-			   sizeof(c->items[0]) * (size_t)c->item_count);
+		/* every half owns 27 slots; the right half (x - 1) is the lower x,
+		 * so it holds the first ones */
+		int count = c->item_count;
+		if(twin) {
+			int low = chest_entry_new(s, x - 1, y, z);
+			memcpy(s->chest_items[low], c->items,
+				   sizeof(c->items[0]) * CHEST_SIZE_STORAGE);
+			int high = chest_entry_new(s, x, y, z);
+			memcpy(s->chest_items[high], c->items + CHEST_SIZE_STORAGE,
+				   sizeof(c->items[0]) * (size_t)(count - CHEST_SIZE_STORAGE));
+		} else {
+			int one = chest_entry_new(s, x, y, z);
+			memcpy(s->chest_items[one], c->items,
+				   sizeof(c->items[0]) * (size_t)count);
+		}
 		/* facing 0: the right half of a double chest is at x - 1 */
 		server_world_set_block_in(s, w, x, y, z,
 								  (struct block_data) {
@@ -451,6 +464,526 @@ static void server_local_place_pending_chests(struct server_local* s) {
 									  });
 		c->placed = true;
 	}
+}
+
+/* ---------------------------------------------- block entities in chunks
+ * Chests, furnaces, signs and dispensers live in the tables below while
+ * their chunk is loaded and in the chunk's TileEntities on disk, in
+ * b1.7.3's format (tile_entities.h). A table entry only counts for a world
+ * if that world has the matching block there (Overworld and Nether share
+ * the tables). */
+
+#define BLOCK_FURNACE_LIT 62
+
+static bool te_kind_of(uint8_t type, enum te_kind* kind) {
+	switch(type) {
+		case BLOCK_CHEST:
+		case BLOCK_IRON_CHEST: *kind = TE_CHEST; return true;
+		case BLOCK_FURNACE:
+		case BLOCK_FURNACE_LIT: *kind = TE_FURNACE; return true;
+		case BLOCK_SIGN: *kind = TE_SIGN; return true;
+		case BLOCK_DISPENSER: *kind = TE_DISPENSER; return true;
+		default: return false;
+	}
+}
+
+/* the block at (x, y, z) of w carries a block entity of this kind */
+static bool te_block_is(struct server_world* w, int x, int y, int z,
+						enum te_kind kind, bool* iron) {
+	struct block_data b;
+	enum te_kind k;
+	if(!server_world_get_block(w, x, y, z, &b) || !te_kind_of(b.type, &k)
+	   || k != kind)
+		return false;
+	if(iron)
+		*iron = b.type == BLOCK_IRON_CHEST;
+	return true;
+}
+
+static struct te_item te_item_of(struct item_data it) {
+	return (struct te_item) {it.id, it.durability, it.count};
+}
+
+static struct item_data item_of_te(struct te_item it) {
+	/* the durability is 8 bits for now */
+	return (struct item_data) {.id = it.id,
+							   .durability = (uint8_t)it.damage,
+							   .count = it.count};
+}
+
+static bool in_chunk(int x, int z, w_coord_t cx, w_coord_t cz) {
+	return (x >> 4) == cx && (z >> 4) == cz;
+}
+
+/* the sign's four lines of 16 (space padded) <-> b1.7.3's 15 characters */
+static void sign_to_te(const char* text, struct tile_entity* t) {
+	for(int k = 0; k < TE_SIGN_LINES; k++) {
+		int n = 15;
+		memcpy(t->text[k], text + k * 16, 15);
+		while(n > 0 && t->text[k][n - 1] == ' ')
+			n--;
+		t->text[k][n] = 0;
+	}
+}
+
+static void sign_from_te(const struct tile_entity* t, char* text) {
+	memset(text, ' ', SIGN_SIZE);
+	for(int k = 0; k < TE_SIGN_LINES; k++) {
+		size_t n = 0;
+		while(n < TE_SIGN_LINE - 1 && t->text[k][n])
+			n++;
+		memcpy(text + k * 16, t->text[k], n);
+	}
+}
+
+static int table_free_or_at(struct complex_block_pos* pos, int max, int x,
+							int y, int z) {
+	int free_slot = -1;
+	for(int i = 0; i < max; i++) {
+		if(pos[i].x == x && pos[i].y == y && pos[i].z == z)
+			return i;
+		if(pos[i].y < 0 && free_slot < 0)
+			free_slot = i;
+	}
+	return free_slot;
+}
+
+static void te_hook_load(void* user, struct server_world* w, w_coord_t cx,
+						 w_coord_t cz, const struct te_list* tes) {
+	struct server_local* s = user;
+	for(size_t i = 0; i < tes->count; i++) {
+		const struct tile_entity* t = &tes->items[i];
+		bool iron = false;
+		if(!in_chunk(t->x, t->z, cx, cz)
+		   || !te_block_is(w, t->x, t->y, t->z, t->kind, &iron))
+			continue;
+		switch(t->kind) {
+			case TE_CHEST: {
+				int e = chest_entry_at(s, t->x, t->y, t->z);
+				if(e < 0)
+					e = chest_entry_new(s, t->x, t->y, t->z);
+				if(e < 0)
+					break;
+				memset(s->chest_items[e], 0, sizeof(s->chest_items[e]));
+				int slots = iron ? MAX_CHEST_SLOTS : CHEST_SIZE_STORAGE;
+				for(int k = 0; k < slots; k++)
+					s->chest_items[e][k] = item_of_te(t->items[k]);
+			} break;
+			case TE_FURNACE: {
+				struct furnace_data* f
+					= furnace_data_get(s, t->x, t->y, t->z, true);
+				if(!f)
+					break;
+				for(int k = 0; k < FURNACE_SIZE_STORAGE && k < 3; k++)
+					f->items[k] = item_of_te(t->items[k]);
+				f->burn_time = t->burn_time > 0 ? (uint16_t)t->burn_time : 0;
+				f->cook_time = t->cook_time > 0 ? (uint16_t)t->cook_time : 0;
+				/* b1.7.3 keeps no totals: the fuel left counts as all */
+				f->burn_total = f->burn_time;
+				f->cook_total = f->cook_time ? 200 : 0;
+			} break;
+			case TE_SIGN: {
+				int e = table_free_or_at(s->sign_pos, MAX_SIGNS, t->x, t->y,
+										 t->z);
+				if(e < 0)
+					break;
+				s->sign_pos[e] = (struct complex_block_pos) {t->x, t->y, t->z};
+				sign_from_te(t, s->sign_texts[e]);
+			} break;
+			case TE_DISPENSER: {
+				int e = table_free_or_at(s->dispenser_pos, MAX_DISPENSERS,
+										 t->x, t->y, t->z);
+				if(e < 0)
+					break;
+				s->dispenser_pos[e]
+					= (struct complex_block_pos) {t->x, t->y, t->z};
+				for(int k = 0; k < DISPENSER_SIZE_STORAGE && k < 9; k++)
+					s->dispenser_items[e][k] = item_of_te(t->items[k]);
+				/* no rising edge for a dispenser powered on load */
+				s->dispenser_state_initialized[e] = false;
+			} break;
+		}
+	}
+}
+
+static void te_hook_collect(void* user, struct server_world* w,
+							w_coord_t cx, w_coord_t cz, struct te_list* out) {
+	struct server_local* s = user;
+	struct tile_entity t;
+	for(int i = 0; i < MAX_CHESTS; i++) {
+		struct complex_block_pos p = s->chest_pos[i];
+		bool iron = false;
+		if(p.y < 0 || !in_chunk(p.x, p.z, cx, cz)
+		   || !te_block_is(w, p.x, p.y, p.z, TE_CHEST, &iron))
+			continue;
+		memset(&t, 0, sizeof(t));
+		t.kind = TE_CHEST;
+		t.x = p.x;
+		t.y = p.y;
+		t.z = p.z;
+		t.slots = iron ? MAX_CHEST_SLOTS : CHEST_SIZE_STORAGE;
+		for(int k = 0; k < t.slots; k++)
+			t.items[k] = te_item_of(s->chest_items[i][k]);
+		te_list_add(out, &t);
+	}
+	for(int i = 0; i < MAX_FURNACES; i++) {
+		struct furnace_data* f = &s->furnaces[i];
+		if(f->pos.x == -1 || f->pos.y < 0 || !in_chunk(f->pos.x, f->pos.z, cx, cz)
+		   || !te_block_is(w, f->pos.x, f->pos.y, f->pos.z, TE_FURNACE, NULL))
+			continue;
+		memset(&t, 0, sizeof(t));
+		t.kind = TE_FURNACE;
+		t.x = f->pos.x;
+		t.y = f->pos.y;
+		t.z = f->pos.z;
+		t.slots = 3;
+		for(int k = 0; k < FURNACE_SIZE_STORAGE && k < 3; k++)
+			t.items[k] = te_item_of(f->items[k]);
+		t.burn_time = (int16_t)f->burn_time;
+		t.cook_time = (int16_t)f->cook_time;
+		te_list_add(out, &t);
+	}
+	for(int i = 0; i < MAX_SIGNS; i++) {
+		struct complex_block_pos p = s->sign_pos[i];
+		if(p.y < 0 || !in_chunk(p.x, p.z, cx, cz)
+		   || !te_block_is(w, p.x, p.y, p.z, TE_SIGN, NULL))
+			continue;
+		memset(&t, 0, sizeof(t));
+		t.kind = TE_SIGN;
+		t.x = p.x;
+		t.y = p.y;
+		t.z = p.z;
+		sign_to_te(s->sign_texts[i], &t);
+		te_list_add(out, &t);
+	}
+	for(int i = 0; i < MAX_DISPENSERS; i++) {
+		struct complex_block_pos p = s->dispenser_pos[i];
+		if(p.y < 0 || !in_chunk(p.x, p.z, cx, cz)
+		   || !te_block_is(w, p.x, p.y, p.z, TE_DISPENSER, NULL))
+			continue;
+		memset(&t, 0, sizeof(t));
+		t.kind = TE_DISPENSER;
+		t.x = p.x;
+		t.y = p.y;
+		t.z = p.z;
+		t.slots = 9;
+		for(int k = 0; k < DISPENSER_SIZE_STORAGE && k < 9; k++)
+			t.items[k] = te_item_of(s->dispenser_items[i][k]);
+		te_list_add(out, &t);
+	}
+}
+
+static void te_hook_unload(void* user, struct server_world* w, w_coord_t cx,
+						   w_coord_t cz) {
+	struct server_local* s = user;
+	for(int i = 0; i < MAX_CHESTS; i++) {
+		struct complex_block_pos p = s->chest_pos[i];
+		if(p.y >= 0 && in_chunk(p.x, p.z, cx, cz)
+		   && te_block_is(w, p.x, p.y, p.z, TE_CHEST, NULL))
+			s->chest_pos[i].y = -1;
+	}
+	for(int i = 0; i < MAX_FURNACES; i++) {
+		struct furnace_data* f = &s->furnaces[i];
+		if(f->pos.x != -1 && f->pos.y >= 0
+		   && in_chunk(f->pos.x, f->pos.z, cx, cz)
+		   && te_block_is(w, f->pos.x, f->pos.y, f->pos.z, TE_FURNACE, NULL)) {
+			f->pos.x = -1;
+			f->pos.y = -1;
+		}
+	}
+	for(int i = 0; i < MAX_SIGNS; i++) {
+		struct complex_block_pos p = s->sign_pos[i];
+		if(p.y >= 0 && in_chunk(p.x, p.z, cx, cz)
+		   && te_block_is(w, p.x, p.y, p.z, TE_SIGN, NULL))
+			s->sign_pos[i].y = -1;
+	}
+	for(int i = 0; i < MAX_DISPENSERS; i++) {
+		struct complex_block_pos p = s->dispenser_pos[i];
+		if(p.y >= 0 && in_chunk(p.x, p.z, cx, cz)
+		   && te_block_is(w, p.x, p.y, p.z, TE_DISPENSER, NULL))
+			s->dispenser_pos[i].y = -1;
+	}
+}
+
+/* ---- old worlds: the side files go into the chunks, then they go ---- */
+
+struct mig_chunk {
+	struct server_chunk c;
+	int world;
+	w_coord_t cx, cz;
+	bool loaded, valid;
+};
+
+static bool mig_chunk_alloc(struct server_chunk* c) {
+	memset(c, 0, sizeof(*c));
+	c->ids = malloc(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
+	c->metadata = malloc(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT / 2);
+	c->lighting_sky = malloc(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT / 2);
+	c->lighting_torch = malloc(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT / 2);
+	c->heightmap = malloc(CHUNK_SIZE * CHUNK_SIZE);
+	return c->ids && c->metadata && c->lighting_sky && c->lighting_torch
+		&& c->heightmap;
+}
+
+static void mig_chunk_free(struct server_chunk* c) {
+	free(c->ids);
+	free(c->metadata);
+	free(c->lighting_sky);
+	free(c->lighting_torch);
+	free(c->heightmap);
+}
+
+/* a block straight from disk (one chunk cached) */
+static bool mig_block(struct server_local* s, struct mig_chunk* m, int world,
+					  int x, int y, int z, struct block_data* out) {
+	if(y < 0 || y >= WORLD_HEIGHT)
+		return false;
+	w_coord_t cx = x >> 4, cz = z >> 4;
+	if(!m->loaded || m->world != world || m->cx != cx || m->cz != cz) {
+		m->loaded = true;
+		m->world = world;
+		m->cx = cx;
+		m->cz = cz;
+		m->valid
+			= server_world_disk_load(&s->worlds[world], cx, cz, &m->c, NULL);
+	}
+	if(!m->valid)
+		return false;
+	size_t i = (size_t)y + (size_t)(z & 15) * WORLD_HEIGHT
+		+ (size_t)(x & 15) * WORLD_HEIGHT * CHUNK_SIZE;
+	out->type = m->c.ids[i];
+	out->metadata = (m->c.metadata[i / 2] >> ((i % 2) * 4)) & 0xF;
+	return true;
+}
+
+/* the world (0 Overworld, 1 Nether) whose disk has a block of this kind
+ * at (x, y, z), -1 if none */
+static int mig_world_of(struct server_local* s, struct mig_chunk* m, int x,
+						int y, int z, enum te_kind kind,
+						struct block_data* b) {
+	for(int w = 0; w < 2; w++) {
+		enum te_kind k;
+		if(mig_block(s, m, w, x, y, z, b) && te_kind_of(b->type, &k)
+		   && k == kind)
+			return w;
+	}
+	return -1;
+}
+
+struct mig_te {
+	int world;
+	struct tile_entity t;
+};
+
+static void mig_add(struct mig_te** list, size_t* n, size_t* cap, int world,
+					const struct tile_entity* t) {
+	if(*n == *cap) {
+		size_t c = *cap ? *cap * 2 : 32;
+		struct mig_te* l = realloc(*list, c * sizeof(**list));
+		if(!l)
+			return;
+		*list = l;
+		*cap = c;
+	}
+	(*list)[(*n)++] = (struct mig_te) {world, *t};
+}
+
+static int mig_cmp(const void* a, const void* b) {
+	const struct mig_te *x = a, *y = b;
+	if(x->world != y->world)
+		return x->world - y->world;
+	if((x->t.x >> 4) != (y->t.x >> 4))
+		return (x->t.x >> 4) < (y->t.x >> 4) ? -1 : 1;
+	if((x->t.z >> 4) != (y->t.z >> 4))
+		return (x->t.z >> 4) < (y->t.z >> 4) ? -1 : 1;
+	return 0;
+}
+
+static void side_files_delete(struct server_local* s) {
+	static const char* names[] = {"chests.dat", "furnaces.dat", "signs.dat",
+								  "dispenser.dat"};
+	for(size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		string_t path;
+		string_init_printf(path, "%s/%s", string_get_cstr(s->level_name),
+						   names[i]);
+		remove(string_get_cstr(path));
+		string_clear(path);
+	}
+}
+
+static void side_tables_clear(struct server_local* s) {
+	memset(s->chest_pos, -1, sizeof(s->chest_pos));
+	memset(s->chest_items, 0, sizeof(s->chest_items));
+	memset(s->dispenser_pos, -1, sizeof(s->dispenser_pos));
+	memset(s->dispenser_items, 0, sizeof(s->dispenser_items));
+	for(int i = 0; i < MAX_FURNACES; i++) {
+		memset(&s->furnaces[i], 0, sizeof(s->furnaces[i]));
+		s->furnaces[i].pos.x = -1;
+		s->furnaces[i].pos.y = -1;
+		s->furnaces[i].pos.z = -1;
+	}
+	memset(s->sign_pos, -1, sizeof(s->sign_pos));
+	memset(s->sign_texts, ' ', sizeof(s->sign_texts));
+}
+
+/* The tables hold what an old world's side files had (chests.dat ...):
+ * every entry becomes a block entity in its chunk on disk, the files are
+ * deleted, the tables emptied (the chunks fill them again as they load). */
+static void server_local_migrate_side_files(struct server_local* s) {
+	struct mig_chunk m;
+	memset(&m, 0, sizeof(m));
+	struct mig_te* list = NULL;
+	size_t n = 0, cap = 0;
+	struct tile_entity t;
+	struct block_data b;
+	bool any = false;
+
+	if(!mig_chunk_alloc(&m.c)) {
+		mig_chunk_free(&m.c);
+		return; /* try again next time, the files stay */
+	}
+
+	for(int i = 0; i < MAX_CHESTS; i++) {
+		struct complex_block_pos p = s->chest_pos[i];
+		if(p.y < 0)
+			continue;
+		any = true;
+		int w = mig_world_of(s, &m, p.x, p.y, p.z, TE_CHEST, &b);
+		if(w < 0)
+			continue;
+		memset(&t, 0, sizeof(t));
+		t.kind = TE_CHEST;
+		t.x = p.x;
+		t.y = p.y;
+		t.z = p.z;
+		if(b.type == BLOCK_IRON_CHEST || !(b.metadata & CHEST_DOUBLE_MASK)) {
+			t.slots = b.type == BLOCK_IRON_CHEST ? MAX_CHEST_SLOTS
+												 : CHEST_SIZE_STORAGE;
+			for(int k = 0; k < t.slots; k++)
+				t.items[k] = te_item_of(s->chest_items[i][k]);
+			mig_add(&list, &n, &cap, w, &t);
+			continue;
+		}
+		/* a double chest kept all 54 slots at one half: b1.7.3 gives each
+		 * half 27, the lower x / z the first ones */
+		static const int off[4][2] = {{-1, 0}, {0, -1}, {1, 0}, {0, 1}};
+		int sign = (b.metadata & CHEST_DOUBLE_LEFT) ? 1 : -1;
+		struct tile_entity o = t;
+		o.x = p.x + sign * off[b.metadata & 3][0];
+		o.z = p.z + sign * off[b.metadata & 3][1];
+		bool this_first = o.x > t.x || o.z > t.z;
+		struct tile_entity* first = this_first ? &t : &o;
+		struct tile_entity* second = this_first ? &o : &t;
+		first->slots = second->slots = CHEST_SIZE_STORAGE;
+		for(int k = 0; k < CHEST_SIZE_STORAGE; k++) {
+			first->items[k] = te_item_of(s->chest_items[i][k]);
+			second->items[k]
+				= te_item_of(s->chest_items[i][k + CHEST_SIZE_STORAGE]);
+		}
+		mig_add(&list, &n, &cap, w, &t);
+		mig_add(&list, &n, &cap, w, &o);
+	}
+	for(int i = 0; i < MAX_FURNACES; i++) {
+		struct furnace_data* f = &s->furnaces[i];
+		if(f->pos.x == -1 || f->pos.y < 0)
+			continue;
+		any = true;
+		int w = mig_world_of(s, &m, f->pos.x, f->pos.y, f->pos.z, TE_FURNACE, &b);
+		if(w < 0)
+			continue;
+		memset(&t, 0, sizeof(t));
+		t.kind = TE_FURNACE;
+		t.x = f->pos.x;
+		t.y = f->pos.y;
+		t.z = f->pos.z;
+		t.slots = 3;
+		for(int k = 0; k < FURNACE_SIZE_STORAGE && k < 3; k++)
+			t.items[k] = te_item_of(f->items[k]);
+		t.burn_time = (int16_t)f->burn_time;
+		t.cook_time = (int16_t)f->cook_time;
+		mig_add(&list, &n, &cap, w, &t);
+	}
+	for(int i = 0; i < MAX_SIGNS; i++) {
+		struct complex_block_pos p = s->sign_pos[i];
+		if(p.y < 0)
+			continue;
+		any = true;
+		int w = mig_world_of(s, &m, p.x, p.y, p.z, TE_SIGN, &b);
+		if(w < 0)
+			continue;
+		memset(&t, 0, sizeof(t));
+		t.kind = TE_SIGN;
+		t.x = p.x;
+		t.y = p.y;
+		t.z = p.z;
+		sign_to_te(s->sign_texts[i], &t);
+		mig_add(&list, &n, &cap, w, &t);
+	}
+	for(int i = 0; i < MAX_DISPENSERS; i++) {
+		struct complex_block_pos p = s->dispenser_pos[i];
+		if(p.y < 0)
+			continue;
+		any = true;
+		int w = mig_world_of(s, &m, p.x, p.y, p.z, TE_DISPENSER, &b);
+		if(w < 0)
+			continue;
+		memset(&t, 0, sizeof(t));
+		t.kind = TE_DISPENSER;
+		t.x = p.x;
+		t.y = p.y;
+		t.z = p.z;
+		t.slots = 9;
+		for(int k = 0; k < DISPENSER_SIZE_STORAGE && k < 9; k++)
+			t.items[k] = te_item_of(s->dispenser_items[i][k]);
+		mig_add(&list, &n, &cap, w, &t);
+	}
+
+	/* chunk by chunk: what it holds, plus ours (ours win) */
+	qsort(list, n, sizeof(*list), mig_cmp);
+	int written = 0;
+	for(size_t i = 0; i < n;) {
+		size_t j = i;
+		while(j < n && !mig_cmp(&list[i], &list[j]))
+			j++;
+		struct server_world* w = &s->worlds[list[i].world];
+		w_coord_t cx = list[i].t.x >> 4, cz = list[i].t.z >> 4;
+		struct te_list tes = {0};
+		m.loaded = false; /* the buffers are used for this chunk now */
+		if(server_world_disk_load(w, cx, cz, &m.c, &tes)) {
+			for(size_t k = i; k < j; k++) {
+				for(size_t e = 0; e < tes.count; e++) {
+					if(tes.items[e].x == list[k].t.x
+					   && tes.items[e].y == list[k].t.y
+					   && tes.items[e].z == list[k].t.z)
+						tes.items[e--] = tes.items[--tes.count];
+				}
+				te_list_add(&tes, &list[k].t);
+			}
+			if(server_world_disk_save(w, cx, cz, &m.c, &tes))
+				written += (int)(j - i);
+		}
+		te_list_free(&tes);
+		i = j;
+	}
+	if(any)
+		printf("[world] %d block entities moved from the old side files "
+			   "into the chunks\n",
+			   written);
+
+	free(list);
+	mig_chunk_free(&m.c);
+	side_files_delete(s);
+	side_tables_clear(s);
+}
+
+static void te_hooks_set(struct server_local* s) {
+	for(int i = 0; i < 2; i++)
+		s->worlds[i].te = (struct server_world_te_hooks) {
+			.user = s,
+			.load = te_hook_load,
+			.collect = te_hook_collect,
+			.unload = te_hook_unload,
+		};
 }
 
 static const int server_local_spawn_animals[] = {
@@ -3724,10 +4257,8 @@ static void server_local_process(struct server_rpc* call, void* user) {
 
 			level_archive_write(&s->level, LEVEL_PLAYER_HEALTH, &player->health);
 
-			chest_archive_write(s->chest_pos, s->chest_items[0], s->level_name);
-			dispenser_archive_write(s->dispenser_pos, s->dispenser_items[0], s->level_name);
-			furnace_archive_write(s->furnaces, s->level_name);
-			sign_archive_write(s->sign_pos, s->sign_texts[0], s->level_name);
+			/* chests, furnaces, signs and dispensers are saved with their
+			 * chunks (server_world_destroy below) */
 			server_local_save_portal_registry(s);
 			server_world_generation_profile_save();
 
@@ -4213,6 +4744,10 @@ static void server_local_process(struct server_rpc* call, void* user) {
 				DLOG("srv: furnaces read");
 				sign_archive_read(s->sign_pos, s->sign_texts[0], s->level_name);
 				DLOG("srv: signs read");
+				/* old worlds: their contents into the chunks, the files go;
+				 * from now on the chunks fill the tables */
+				server_local_migrate_side_files(s);
+				te_hooks_set(s);
 				server_local_load_portal_registry(s);
 				DLOG("srv: portals read");
 

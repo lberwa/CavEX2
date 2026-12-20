@@ -21,6 +21,20 @@
 #include "../item/window_container.h"
 #include "inventory_logic.h"
 #include "server_local.h"
+#include "../block/block_chest.h"
+
+/* where storage slot k of this window lives: a double chest's halves (the
+ * lower x / z first, 27 slots each) or the iron chest's 54; NULL if gone */
+static struct item_data* storage_slot(struct server_local* s,
+									  struct inventory* inv, size_t k) {
+	int first, second;
+	if(chest_double_entries(s, inv->x, inv->y, inv->z, &first, &second))
+		return k < CHEST_SIZE_STORAGE
+			? &s->chest_items[first][k]
+			: &s->chest_items[second][k - CHEST_SIZE_STORAGE];
+	int e = chest_entry_at(s, inv->x, inv->y, inv->z);
+	return e >= 0 ? &s->chest_items[e][k] : NULL;
+}
 
 static bool inv_pre_action(struct inventory* inv, size_t slot, bool right,
 						   set_inv_slot_t changes) {
@@ -39,21 +53,18 @@ static void inv_on_close(struct inventory* inv) {
 	set_inv_slot_t changes;
 	set_inv_slot_init(changes);
 
-	for(int i = 0; i < MAX_CHESTS; i++) {
-		if(s->chest_pos[i].x == inv->x && s->chest_pos[i].y == inv->y && s->chest_pos[i].z == inv->z) {
-			for(size_t k = 0; k < IRON_CHEST_SIZE_STORAGE; k++) {
-				s->chest_items[i][k]
-					= inv->items[k + IRON_CHEST_SLOT_STORAGE];
-
-				struct item_data item;
-				inventory_get_slot(inv, k, &item);
-
-				if (item.id != 0) {
-					inventory_clear_slot(inv, k);
-					set_inv_slot_push(changes, k);
-				}
-			}
+	for(size_t k = 0; k < IRON_CHEST_SIZE_STORAGE; k++) {
+		struct item_data* slot = storage_slot(s, inv, k);
+		if(!slot)
 			break;
+		*slot = inv->items[k + IRON_CHEST_SLOT_STORAGE];
+
+		struct item_data item;
+		inventory_get_slot(inv, k, &item);
+
+		if (item.id != 0) {
+			inventory_clear_slot(inv, k);
+			set_inv_slot_push(changes, k);
 		}
 	}
 
@@ -114,15 +125,12 @@ static void inv_on_create(struct inventory* inv) {
 		set_inv_slot_push(changes, k + IRON_CHEST_SLOT_MAIN);
 	}
 
-	for(int i = 0; i < MAX_CHESTS; i++) {
-		if(s->chest_pos[i].x == inv->x && s->chest_pos[i].y == inv->y && s->chest_pos[i].z == inv->z) {
-			for(size_t k = 0; k < IRON_CHEST_SIZE_STORAGE; k++) {
-				inv->items[k + IRON_CHEST_SLOT_STORAGE]
-					= s->chest_items[i][k];
-				set_inv_slot_push(changes, k + IRON_CHEST_SLOT_STORAGE);
-			}
+	for(size_t k = 0; k < IRON_CHEST_SIZE_STORAGE; k++) {
+		struct item_data* slot = storage_slot(s, inv, k);
+		if(!slot)
 			break;
-		}
+		inv->items[k + IRON_CHEST_SLOT_STORAGE] = *slot;
+		set_inv_slot_push(changes, k + IRON_CHEST_SLOT_STORAGE);
 	}
 	
 	server_local_send_inv_changes(pid, changes, inv, WINDOWC_IRON_CHEST);

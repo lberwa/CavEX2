@@ -34,6 +34,7 @@
 #include "block_format.h"
 #include "region_archive.h"
 #include "server_world.h"
+#include "tile_entities.h"
 
 /* no blocks table here: nothing counts as opaque */
 struct block* blocks[256];
@@ -121,7 +122,25 @@ int main(void) {
 	struct server_chunk sc = {.ids = ids, .metadata = meta,
 							  .lighting_sky = sky, .lighting_torch = torch,
 							  .heightmap = height};
-	CHECK(region_archive_set_blocks(&ra, 0, 0, &sc), "save");
+	/* a chest and a sign go into the chunk's TileEntities */
+	struct te_list tes = {0};
+	struct tile_entity t;
+	memset(&t, 0, sizeof(t));
+	t.kind = TE_CHEST;
+	t.x = 9;
+	t.y = 64;
+	t.z = 9;
+	t.slots = 27;
+	t.items[5] = (struct te_item) {264, 0, 7};
+	te_list_add(&tes, &t);
+	memset(&t, 0, sizeof(t));
+	t.kind = TE_SIGN;
+	t.x = 9;
+	t.y = 65;
+	t.z = 9;
+	strcpy(t.text[1], "CavEX");
+	te_list_add(&tes, &t);
+	CHECK(region_archive_set_blocks(&ra, 0, 0, &sc, &tes), "save");
 
 	uint8_t raw[BF_BLOCKS / 2];
 	bool marker;
@@ -143,10 +162,16 @@ int main(void) {
 	struct server_chunk back = {.ids = ids2, .metadata = meta2,
 								.lighting_sky = sky2, .lighting_torch = torch2,
 								.heightmap = height2};
-	CHECK(region_archive_get_blocks(&ra, 0, 0, &back), "load: %s",
+	struct te_list tes_back = {0};
+	CHECK(region_archive_get_blocks(&ra, 0, 0, &back, &tes_back), "load: %s",
 		  region_archive_read_error());
 	CHECK(!memcmp(meta, meta2, sizeof(meta)),
 		  "loaded metadata differs from what was saved");
+	CHECK(tes_back.count == 2
+			  && !memcmp(tes_back.items, tes.items, 2 * sizeof(struct tile_entity)),
+		  "block entities differ after the round trip (%zu)", tes_back.count);
+	te_list_free(&tes);
+	te_list_free(&tes_back);
 
 	region_archive_destroy(&ra);
 	string_clear(name);

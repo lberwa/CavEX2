@@ -65,17 +65,50 @@ static void chest_double_anchor(const struct block_info* block,
 	}
 }
 
-static int chest_storage_index(struct server_local* s,
-							 const struct block_info* block) {
-	w_coord_t x, z;
-	chest_double_anchor(block, &x, &z);
-
-	for(int i = 0; i < MAX_CHESTS; i++) {
-		if(s->chest_pos[i].x == x && s->chest_pos[i].y == block->y
+int chest_entry_at(struct server_local* s, int x, int y, int z) {
+	if(y < 0)
+		return -1;
+	for(int i = 0; i < MAX_CHESTS; i++)
+		if(s->chest_pos[i].x == x && s->chest_pos[i].y == y
 		   && s->chest_pos[i].z == z)
 			return i;
+	return -1;
+}
+
+int chest_entry_new(struct server_local* s, int x, int y, int z) {
+	for(int i = 0; i < MAX_CHESTS; i++) {
+		if(s->chest_pos[i].y < 0) {
+			s->chest_pos[i] = (struct complex_block_pos) {x, y, z};
+			memset(s->chest_items[i], 0, sizeof(s->chest_items[i]));
+			return i;
+		}
 	}
 	return -1;
+}
+
+bool chest_double_entries(struct server_local* s, int x, int y, int z,
+						  int* first, int* second) {
+	struct block_data b;
+	if(!server_world_get_block(AWORLD(s), x, y, z, &b) || b.type != BLOCK_CHEST
+	   || !(b.metadata & CHEST_DOUBLE_MASK))
+		return false;
+	int dx, dz;
+	chest_pair_offset(b.metadata, &dx, &dz);
+	int sign = (b.metadata & CHEST_DOUBLE_LEFT) ? 1 : -1;
+	int ox = x + sign * dx, oz = z + sign * dz;
+	int a = chest_entry_at(s, x, y, z), o = chest_entry_at(s, ox, y, oz);
+	if(a < 0 || o < 0)
+		return false;
+	/* b1.7.3: the half with the lower x / z comes first */
+	bool this_first = ox > x || oz > z;
+	*first = this_first ? a : o;
+	*second = this_first ? o : a;
+	return true;
+}
+
+static int chest_storage_index(struct server_local* s,
+							 const struct block_info* block) {
+	return chest_entry_at(s, block->x, block->y, block->z);
 }
 
 static bool chest_is_double(const struct block_info* block) {
@@ -226,8 +259,9 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 			.y = where->y,
 			.z = where->z + neighbour_dz,
 		};
-		int storage = chest_storage_index(s, &neighbour_info);
-		if(storage < 0)
+		/* the new half owns 27 slots of its own */
+		if(chest_storage_index(s, &neighbour_info) < 0
+		   || chest_entry_new(s, where->x, where->y, where->z) < 0)
 			return false;
 
 		bool new_is_left = neighbour_dx == pair_dx && neighbour_dz == pair_dz;
@@ -238,18 +272,9 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 		left.metadata = left_metadata;
 		right.metadata = right_metadata;
 
-		if(new_is_left) {
-			s->chest_pos[storage].x = where->x;
-			s->chest_pos[storage].z = where->z;
-		} else {
-			s->chest_pos[storage].x = neighbour_info.x;
-			s->chest_pos[storage].z = neighbour_info.z;
-		}
-		memset(s->chest_items[storage] + CHEST_SIZE_STORAGE, 0,
-		       CHEST_SIZE_STORAGE * sizeof(struct item_data));
-		server_world_set_block(s, s->chest_pos[storage].x,
-							 s->chest_pos[storage].y,
-							 s->chest_pos[storage].z, left);
+		server_world_set_block(s, new_is_left ? where->x : neighbour_info.x,
+							 where->y,
+							 new_is_left ? where->z : neighbour_info.z, left);
 		server_world_set_block(s,
 							 new_is_left ? neighbour_info.x : where->x,
 							 where->y,
@@ -257,15 +282,9 @@ static bool onItemPlace(struct server_local* s, struct item_data* it,
 		return true;
 	}
 
-	for (int i=0; i<MAX_CHESTS; i++) {
-		if (s->chest_pos[i].y < 0) {
-			s->chest_pos[i].x = where->x;
-			s->chest_pos[i].y = where->y;
-			s->chest_pos[i].z = where->z;
-			memset(&s->chest_items[i], 0, MAX_CHEST_SLOTS * sizeof(struct item_data));
-			server_world_set_block(s, where->x, where->y, where->z, blk);
-			return true;
-		}
+	if(chest_entry_new(s, where->x, where->y, where->z) >= 0) {
+		server_world_set_block(s, where->x, where->y, where->z, blk);
+		return true;
 	}
 
 #if 0
@@ -282,56 +301,21 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 		it->count = 1;
 	} else { //only free chest on first run of getDroppedItem
 		if(chest_is_double(this)) {
-			int storage = chest_storage_index(s, this);
-			if(storage >= 0) {
-				uint8_t metadata = this->block->metadata;
-				uint8_t direction = metadata & 0x03;
-				bool broken_left = metadata & CHEST_DOUBLE_LEFT;
-				int pair_dx, pair_dz;
-				w_coord_t remaining_x = this->x;
-				w_coord_t remaining_z = this->z;
-				int first_slot;
-
-				chest_pair_offset(direction, &pair_dx, &pair_dz);
-				if(broken_left) {
-					remaining_x += pair_dx;
-					remaining_z += pair_dz;
-					first_slot = 0;
-				} else {
-					remaining_x -= pair_dx;
-					remaining_z -= pair_dz;
-					first_slot = CHEST_SIZE_STORAGE;
-				}
-
-				struct block_data remaining;
-				if(server_world_get_block(AWORLD(s), remaining_x, this->y,
-									 remaining_z, &remaining)) {
-					remaining.metadata = direction;
-					server_world_set_block(s, remaining_x, this->y, remaining_z,
-										 remaining);
-					s->chest_pos[storage].x = remaining_x;
-					s->chest_pos[storage].z = remaining_z;
-
-					for(int j = 0; j < CHEST_SIZE_STORAGE; j++) {
-						struct item_data* item
-							= &s->chest_items[storage][first_slot + j];
-						if(item->id) {
-							server_local_spawn_item(
-									(vec3) {this->x + 0.5F, this->y + 0.5F,
-											this->z + 0.5F},
-									item, false, s);
-						}
-						memset(item, 0, sizeof(*item));
-					}
-					if(broken_left) {
-						memmove(s->chest_items[storage],
-								s->chest_items[storage] + CHEST_SIZE_STORAGE,
-								CHEST_SIZE_STORAGE * sizeof(struct item_data));
-					}
-					memset(s->chest_items[storage] + CHEST_SIZE_STORAGE, 0,
-						   CHEST_SIZE_STORAGE * sizeof(struct item_data));
-					return 1;
-				}
+			/* the other half stays a single chest with its own slots */
+			uint8_t metadata = this->block->metadata;
+			uint8_t direction = metadata & 0x03;
+			int pair_dx, pair_dz;
+			chest_pair_offset(direction, &pair_dx, &pair_dz);
+			int sign = (metadata & CHEST_DOUBLE_LEFT) ? 1 : -1;
+			w_coord_t remaining_x = this->x + sign * pair_dx;
+			w_coord_t remaining_z = this->z + sign * pair_dz;
+			struct block_data remaining;
+			if(server_world_get_block(AWORLD(s), remaining_x, this->y,
+									  remaining_z, &remaining)
+			   && remaining.type == BLOCK_CHEST) {
+				remaining.metadata = direction;
+				server_world_set_block(s, remaining_x, this->y, remaining_z,
+									   remaining);
 			}
 		}
 
