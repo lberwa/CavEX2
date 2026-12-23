@@ -97,6 +97,8 @@ void cdbg_flush(void);
 #define MAX_SIGNS 256
 #define MAX_BUTTONS 256
 #define MAX_REPEATERS 256
+/* redstone torches waiting for their switch delay (b1.7.3: 2 ticks) */
+#define MAX_REDSTONE_TORCH_DELAYS 256
 #define MAX_REDSTONE_OPENABLES 256
 #define MAX_NOTEBLOCKS 256
 /* spawners of a mob CavEX cannot spawn: their EntityId, kept for saving */
@@ -179,6 +181,11 @@ struct repeater_state {
 	struct complex_block_pos pos;
 	uint8_t timer;
 	uint8_t target_type;
+};
+
+struct redstone_torch_state {
+	struct complex_block_pos pos;
+	uint64_t due; /* world_time at which the torch switches */
 };
 
 struct redstone_openable_state {
@@ -357,6 +364,7 @@ struct server_local {
 	struct enchanting_table_data enchanting_tables[MAX_ENCHANTING_TABLES];
 	struct button_state buttons[MAX_BUTTONS];
 	struct repeater_state repeaters[MAX_REPEATERS];
+	struct redstone_torch_state redstone_torches[MAX_REDSTONE_TORCH_DELAYS];
 	struct redstone_openable_state redstone_openables[MAX_REDSTONE_OPENABLES];
 	struct noteblock_state noteblocks[MAX_NOTEBLOCKS];
 	struct complex_block_pos sign_pos[MAX_SIGNS];

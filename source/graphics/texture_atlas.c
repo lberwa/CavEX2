@@ -622,8 +622,8 @@ void* tex_atlas_block(const char* filename, size_t* width, size_t* height) {
 	tex_atlas_reg(atlas, TEXAT_BED_SIDE_1, 6, 9);
 	tex_atlas_reg(atlas, TEXAT_BED_SIDE_2, 7, 9);
 	tex_atlas_reg(atlas, TEXAT_BED_FRONT, 8, 9);
-	tex_atlas_reg(atlas, TEXAT_MELON_SIDE, 8, 8);
-	tex_atlas_reg(atlas, TEXAT_MELON_TOP, 9, 8);
+	tex_atlas_reg(atlas, TEXAT_MELON_TOP, 8, 8);
+	tex_atlas_reg(atlas, TEXAT_MELON_SIDE, 9, 8);
 
 	#define TEXAT_MELON_STEM_R 146 
 	#define TEXAT_MELON_STEM_G 127

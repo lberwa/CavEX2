@@ -17,6 +17,8 @@
 	along with CavEX2.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <string.h>
+
 #include "../network/server_local.h"
 #include "blocks.h"
 #include "../particle.h"
@@ -126,34 +128,125 @@ static bool torch_support_pos(struct block_info* blk, w_coord_t* sx,
 	}
 }
 
-static void redstone_torch_sync(struct server_local* s, struct block_info* blk) {
+/* b1.7.3 BlockRedstoneTorch.tickRate(): a torch switches 2 ticks after its
+ * support block changed power. Without the delay a torch that powers its own
+ * support (a clock) flipped several times inside one server tick, so a note
+ * block never saw a new edge and the clients got a flood of block updates. */
+#define REDSTONE_TORCH_DELAY_TICKS 2
+
+static struct redstone_torch_state*
+redstone_torch_state_get(struct server_local* s, w_coord_t x, w_coord_t y,
+						 w_coord_t z, bool create) {
+	struct redstone_torch_state* free_slot = NULL;
+
+	for(size_t i = 0; i < MAX_REDSTONE_TORCH_DELAYS; i++) {
+		struct redstone_torch_state* st = &s->redstone_torches[i];
+		if(cbpos_is(&st->pos, ADIM(s), x, y, z)) {
+			/* left over from another world or a reset clock */
+			if(st->due > s->world_time + REDSTONE_TORCH_DELAY_TICKS)
+				st->due = s->world_time + REDSTONE_TORCH_DELAY_TICKS;
+			return st;
+		}
+		if(!free_slot && st->pos.y < 0)
+			free_slot = st;
+	}
+
+	if(!create)
+		return NULL;
+
+	if(!free_slot) {
+		/* reclaim a slot whose torch was removed while it was waiting */
+		for(size_t i = 0; i < MAX_REDSTONE_TORCH_DELAYS && !free_slot; i++) {
+			struct redstone_torch_state* st = &s->redstone_torches[i];
+			struct block_data b;
+			if(st->pos.dim != ADIM(s)
+			   || !server_world_get_block(AWORLD(s), st->pos.x, st->pos.y,
+										  st->pos.z, &b)
+			   || (b.type != BLOCK_REDSTONE_TORCH
+				   && b.type != BLOCK_REDSTONE_TORCH_LIT))
+				free_slot = st;
+		}
+		if(!free_slot)
+			return NULL;
+	}
+
+	free_slot->pos = cbpos(ADIM(s), x, y, z);
+	free_slot->due = s->world_time + REDSTONE_TORCH_DELAY_TICKS;
+	return free_slot;
+}
+
+static void redstone_torch_state_free(struct redstone_torch_state* st) {
+	memset(&st->pos, -1, sizeof(st->pos));
+	st->due = 0;
+}
+
+/* the type the torch should have now: off while its support is powered */
+static bool redstone_torch_target(struct server_local* s,
+								  struct block_info* blk, uint8_t* type) {
 	w_coord_t sx, sy, sz;
 	struct block_data support;
-	bool support_powered;
-	struct block_data next = *blk->block;
 
 	if(!torch_support_pos(blk, &sx, &sy, &sz))
-		return;
+		return false;
 	if(!server_world_get_block(AWORLD(s), sx, sy, sz, &support))
+		return false;
+
+	*type = block_redstone_is_powered(s, sx, sy, sz) ?
+		BLOCK_REDSTONE_TORCH :
+		BLOCK_REDSTONE_TORCH_LIT;
+	return true;
+}
+
+/* A neighbour changed: start the delay (b1.7.3 schedules a block update
+ * tickRate() ticks ahead). The world tick counts it down. */
+static void redstone_torch_onNeighbourBlockChange(struct server_local* s,
+												  struct block_info* blk) {
+	uint8_t type;
+	if(!redstone_torch_target(s, blk, &type) || type == blk->block->type)
 		return;
 
-	support_powered = block_redstone_is_powered(s, sx, sy, sz);
-	next.type = support_powered ? BLOCK_REDSTONE_TORCH : BLOCK_REDSTONE_TORCH_LIT;
+	struct redstone_torch_state* st
+		= redstone_torch_state_get(s, blk->x, blk->y, blk->z, true);
+	if(st)
+		return;
 
-	if(next.type != blk->block->type) {
-		server_world_set_block(s, blk->x, blk->y, blk->z, next);
-		notifyNeighbours(s, blk->x, blk->y, blk->z);
-	}
+	/* no free slot: switch at once rather than never */
+	struct block_data next = *blk->block;
+	next.type = type;
+	server_world_set_block(s, blk->x, blk->y, blk->z, next);
+	notifyNeighbours(s, blk->x, blk->y, blk->z);
 }
 
 static void redstone_torch_onWorldTick(struct server_local* s,
 									   struct block_info* blk) {
-	redstone_torch_sync(s, blk);
-}
+	uint8_t type;
+	if(!redstone_torch_target(s, blk, &type))
+		return;
 
-static void redstone_torch_onNeighbourBlockChange(struct server_local* s,
-												  struct block_info* blk) {
-	redstone_torch_sync(s, blk);
+	struct redstone_torch_state* st
+		= redstone_torch_state_get(s, blk->x, blk->y, blk->z, false);
+
+	if(type == blk->block->type) {
+		/* the input went back before the delay ran out: nothing to do */
+		if(st)
+			redstone_torch_state_free(st);
+		return;
+	}
+
+	/* a change no neighbour reported (e.g. after loading): start the delay
+	 * now */
+	if(!st)
+		st = redstone_torch_state_get(s, blk->x, blk->y, blk->z, true);
+
+	if(st && s->world_time < st->due)
+		return;
+	if(st)
+		redstone_torch_state_free(st);
+
+	struct block_data next = *blk->block;
+	next.type = type;
+	server_world_set_block(s, blk->x, blk->y, blk->z, next);
+	notifyNeighbours(s, blk->x, blk->y, blk->z);
 }
 
 static void onWorldTick(struct server_local* s, struct block_info* blk) {

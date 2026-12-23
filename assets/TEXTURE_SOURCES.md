@@ -501,8 +501,8 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (3, 8) redstone_repeated_off, repeater_off: Pixel Perfection CE `repeater_on.png` (difference 37.9)
 - tile (6, 8) bed_top_1, bed_top_foot: Earth & Ash `same tile` (difference 54.7)
 - tile (7, 8) bed_top_2, bed_top_head: Earth & Ash `same tile` (difference 51.5)
-- tile (8, 8) melon_side: VoxeLibre `textures/farming_melon_side.png` (difference 37.0)
-- tile (9, 8) melon_top: VoxeLibre `textures/farming_melon_side.png` (difference 34.6)
+- tile (8, 8) melon_top (top and bottom): VoxeLibre `textures/farming_melon_top.png`
+- tile (9, 8) melon_side: VoxeLibre `textures/farming_melon_side.png` (difference 34.6)
 - tile (10, 8) : VoxeLibre `textures/mcl_farming_pumpkin_stem_connected.png` (difference 22.9)
 - tile (11, 8) : Pixel Perfection CE `ghast_tear.png` (difference 24.9)
 - tile (12, 8) cake_item: Pixel Perfection CE `cake.png` (difference 43.2)

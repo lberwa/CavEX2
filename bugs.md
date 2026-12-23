@@ -266,6 +266,8 @@
 
 * you can't fire anything
 
+* leaves should decay when not connected to a log
+
 
 
 * save:

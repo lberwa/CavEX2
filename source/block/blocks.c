@@ -622,9 +622,10 @@ bool block_redstone_powers_side(const struct block_data* blk,
 		case BLOCK_LEVER:
 			return (meta & 0x08) != 0
 				&& !redstone_lever_support_matches(blk, side_to_target);
+		/* b1.7.3 BlockButton.isPoweringTo(): a pressed button powers every
+		 * neighbour (wire next to it too), not only its support block */
 		case BLOCK_STONE_BUTTON:
-			return (meta & 0x08) != 0
-				&& redstone_button_support_matches(blk, side_to_target);
+			return (meta & 0x08) != 0;
 		case BLOCK_STONE_PRESSURE_PLATE:
 		case BLOCK_WOOD_PRESSURE_PLATE:
 			return (meta & 0x01) != 0;

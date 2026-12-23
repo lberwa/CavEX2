@@ -29,8 +29,8 @@ getSideMask(struct block_info* this, enum side side, struct block_info* it) {
 static uint16_t getTextureIndex(struct block_info* this, enum side side) {
 	(void)this;
 	return side == SIDE_TOP || side == SIDE_BOTTOM
-		? tex_atlas_lookup(TEXAT_MELON_SIDE)
-		: tex_atlas_lookup(TEXAT_MELON_TOP);
+		? tex_atlas_lookup(TEXAT_MELON_TOP)
+		: tex_atlas_lookup(TEXAT_MELON_SIDE);
 }
 
 static size_t getDroppedItem(struct block_info* this, struct item_data* it,

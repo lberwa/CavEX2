@@ -223,6 +223,9 @@ static uint16_t getTextureIndex(struct block_info* this, enum side side) {
 	return tex_atlas_lookup(TEXAT_REDSTONE_WIRE_L1 + (lvl - 1));
 }
 
+static void redstone_wire_notify_diagonal(struct server_local* s, w_coord_t x,
+										  w_coord_t y, w_coord_t z);
+
 static void onWorldTick(struct server_local* s, struct block_info* blk) {
     if (!blk->neighbours) return;
     struct block_data cur = *blk->block;
@@ -357,8 +360,84 @@ static void onWorldTick(struct server_local* s, struct block_info* blk) {
                                    .metadata = desired
                                });
         notifyNeighbours(s, blk->x, blk->y, blk->z);
-
+        redstone_wire_notify_diagonal(s, blk->x, blk->y, blk->z);
     }
+}
+
+/* Wire changes settle within the tick they happen in, as in b1.7.3: a wire
+ * whose neighbour changed computes its power at once instead of on its next
+ * world tick. Before, power crept along one block per tick in the direction
+ * against the tick order, so a fast clock switched off again before the far
+ * end of a line was reached. A queue instead of recursion keeps the stack
+ * small on long lines (Wii); the outermost call works it off. */
+#define REDSTONE_WIRE_UPDATE_QUEUE 1024
+
+static struct wire_pos wire_update_queue[REDSTONE_WIRE_UPDATE_QUEUE];
+static int wire_update_head, wire_update_tail;
+static bool wire_update_running;
+
+static void redstone_wire_update_at(struct server_local* s, w_coord_t x,
+									w_coord_t y, w_coord_t z) {
+	struct block_data cur;
+	struct block_data neighbour_data[SIDE_MAX];
+
+	if(!server_world_get_block(AWORLD(s), x, y, z, &cur)
+	   || cur.type != BLOCK_REDSTONE_WIRE)
+		return;
+
+	for(int side = 0; side < SIDE_MAX; side++) {
+		int ox, oy, oz;
+		blocks_side_offset((enum side)side, &ox, &oy, &oz);
+		if(!server_world_get_block(AWORLD(s), x + ox, y + oy, z + oz,
+								   &neighbour_data[side]))
+			neighbour_data[side] = (struct block_data) {.type = BLOCK_AIR};
+	}
+
+	onWorldTick(s, &(struct block_info) {
+		.block = &cur,
+		.neighbours = neighbour_data,
+		.x = x,
+		.y = y,
+		.z = z,
+	});
+}
+
+static void onNeighbourBlockChange(struct server_local* s,
+								   struct block_info* blk) {
+	if(wire_update_tail < REDSTONE_WIRE_UPDATE_QUEUE)
+		wire_update_queue[wire_update_tail++]
+			= (struct wire_pos) {blk->x, blk->y, blk->z};
+	/* a full queue drops the update; the next world tick catches up */
+
+	if(wire_update_running)
+		return;
+
+	wire_update_running = true;
+	while(wire_update_head < wire_update_tail) {
+		struct wire_pos p = wire_update_queue[wire_update_head++];
+		redstone_wire_update_at(s, p.x, p.y, p.z);
+	}
+	wire_update_head = wire_update_tail = 0;
+	wire_update_running = false;
+}
+
+/* Wire one block up or down a step is connected but not a direct neighbour,
+ * so notifyNeighbours() does not reach it. */
+static void redstone_wire_notify_diagonal(struct server_local* s, w_coord_t x,
+										  w_coord_t y, w_coord_t z) {
+	static const int horiz[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+	for(int i = 0; i < 4; i++) {
+		for(int dy = -1; dy <= 1; dy += 2) {
+			struct block_data nb;
+			w_coord_t nx = x + horiz[i][0], ny = y + dy, nz = z + horiz[i][1];
+			if(server_world_get_block(AWORLD(s), nx, ny, nz, &nb)
+			   && nb.type == BLOCK_REDSTONE_WIRE)
+				onNeighbourBlockChange(s, &(struct block_info) {
+					.block = &nb, .neighbours = NULL,
+					.x = nx, .y = ny, .z = nz,
+				});
+		}
+	}
 }
 
 static size_t getDroppedItem(struct block_info* this,
@@ -384,6 +463,7 @@ struct block block_redstone_wire = {
 	.onRandomTick = NULL,
 	.onRightClick = NULL,
 	.onWorldTick = onWorldTick,
+	.onNeighbourBlockChange = onNeighbourBlockChange,
 	.transparent = false,
 	.renderBlock = render_block_redstone_wire,
 	.renderBlockAlways = NULL,

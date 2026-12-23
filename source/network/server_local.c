@@ -6663,6 +6663,7 @@ void server_local_create(struct server_local* s) {
 	memset(s->dispenser_powered, 0, sizeof(s->dispenser_powered));
 	memset(s->buttons, -1, sizeof(s->buttons));
 	memset(s->repeaters, -1, sizeof(s->repeaters));
+	memset(s->redstone_torches, -1, sizeof(s->redstone_torches));
 	memset(s->noteblocks, -1, sizeof(s->noteblocks));
 	memset(s->redstone_openables, -1, sizeof(s->redstone_openables));
 	memset(s->sign_pos, -1, sizeof(s->sign_pos));

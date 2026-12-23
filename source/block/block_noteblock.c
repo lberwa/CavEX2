@@ -94,6 +94,23 @@ static void onRightClick(struct server_local* s, struct item_data* it,
 		st->note = (uint8_t)((st->note + 1) % 25);
 	}
 
+/* A new note block starts at the lowest pitch (b1.7.3: a new TileEntityMusic
+ * has note 0). The state of a note block that stood here before is dropped,
+ * however that block went (mined, creative, explosion). */
+static bool onItemPlace(struct server_local* s, struct item_data* it,
+						struct block_info* where, struct block_info* on,
+						enum side on_side) {
+	if(!block_place_default(s, it, where, on, on_side))
+		return false;
+	struct noteblock_state* st = noteblock_state_get(s, where);
+	if(st) {
+		st->note = 0;
+		st->powered = block_redstone_is_powered(s, where->x, where->y,
+												where->z);
+	}
+	return true;
+}
+
 static enum block_material getMaterial(struct block_info* this) {
 	return MATERIAL_WOOD;
 }
@@ -141,7 +158,7 @@ struct block block_noteblock = {
 		.has_damage = false,
 		.max_stack = 64,
 		.renderItem = render_item_block,
-		.onItemPlace = block_place_default,
+		.onItemPlace = onItemPlace,
 		.fuel = 0,
 		.render_data.block.has_default = false,
 		.armor.is_armor = false,
