@@ -119,9 +119,10 @@ static void screen_enchanting_table_reset(struct screen* s, int width, int heigh
 		};
 	}
 
-	// item slot (left)
+	/* item slot: the left of the texture's two input fields (there is no
+	 * lapis slot, the right field stays empty) */
 	slots[slots_index++] = (struct inv_slot) {
-		.x = 25 * scale,
+		.x = 15 * scale,
 		.y = 47 * scale,
 		.slot = ENCHANTING_TABLE_SLOT_ITEM,
 	};
@@ -273,9 +274,10 @@ static void screen_enchanting_table_render2D(struct screen* s, int width, int he
 	int off_y = (height - GUI_HEIGHT * scale) / 2;
 
 	// background
+	/* gui/enchanting_table.png is drawn at twice the GUI size (512x512) */
 	gfx_bind_texture(&texture_gui_enchanting_table);
-	gutil_texquad(off_x, off_y, 0, 0, GUI_WIDTH, GUI_HEIGHT, GUI_WIDTH * scale,
-				  GUI_HEIGHT * scale);
+	gutil_texquad(off_x, off_y, 0, 0, GUI_WIDTH * 2, GUI_HEIGHT * 2,
+				  GUI_WIDTH * scale, GUI_HEIGHT * scale);
 
 	gutil_text(off_x + 60 * scale, off_y + 6 * scale, "\2478enchant", 8 * scale,
 			   false);

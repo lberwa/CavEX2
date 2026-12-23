@@ -2,7 +2,7 @@ sticky_piston        ✅
 piston               ✅
 piston_head          ✅
 moving_piston        
-gobweb               ✅
+cobweb               ✅
 dead_bush            ✅
 mob_spawner          ✅
 lit_furnace          ✅

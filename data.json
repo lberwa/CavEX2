@@ -3368,10 +3368,6 @@
       "source/block/block_glass_pane.c"
     ],
     [
-      "source/block/block_gobweb.c",
-      "source/block/block_gobweb.c"
-    ],
-    [
       "source/block/block_nether_wart.c",
       "source/block/block_nether_wart.c"
     ],

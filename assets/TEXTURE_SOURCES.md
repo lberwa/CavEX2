@@ -17,6 +17,7 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - **OpenGameArt**: CC0-1.0, "Assorted Minecraft style textures", https://opengameart.org/node/154577
 - **Pixel Perfection (Minetest)**: CC BY-SA 4.0, Hugh "XSSheep" Rutland, https://github.com/minetest-texture-packs/Pixel-Perfection
 - **Pixel Perfection CE**: CC BY-SA 4.0, XSSheep and the Pixel Perfection CE contributors, https://github.com/Athemis/PixelPerfectionCE
+- **REFI Textures**: CC BY-SA 4.0, MysticTempest, https://github.com/MysticTempest/REFI_Textures
 - **VoxeLibre**: CC BY-SA 4.0 (Pixel Perfection by XSSheep; per-mod details in VoxeLibre's LEGAL.md), https://git.minetest.land/VoxeLibre/VoxeLibre
 
 ## Files
@@ -63,6 +64,7 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 | `gui_2.png` | mixed | per region, see below |
 | `items.png` | mixed | per tile, see below |
 | `misc/lava.png` | Pixel Perfection CE | block/lava_still.png, crop (difference 53.0) |
+| `misc/pumpkin.png` | CavEX | drawn by tools/make_pumpkin_blur.py; hole layout after LibreProg textures/terrain/pumpkin_front.png (mirrored), no pixels copied |
 | `misc/shadow.png` | LibreProg | textures/misc/shadow.png |
 | `misc/water.png` | Pixel Perfection CE | misc/underwater.png (difference 32.7) |
 | `mob/char.png` | LibreProg | textures/mob/steve.png |
@@ -184,7 +186,7 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (15, 2) : VoxeLibre `textures/mcl_inventory_empty_armor_slot_helmet.png` (difference 17.2)
 - tile (0, 3) Leather Boots, leather_boots: Pixel Perfection CE `leather_boots.png` (difference 24.3)
 - tile (1, 3) Chain Boots, chainmail_boots: Pixel Perfection CE `chainmail_boots.png` (difference 20.3)
-- tile (6, 3) compass: Pixel Perfection CE `compass_16.png` (difference 30.7)
+- tile (6, 3) compass: REFI Textures `textures/mcl_compass/mcl_compass_compass_00.png`
 - tile (11, 3) Book, book: Pixel Perfection CE `written_book.png` (difference 45.4)
 - tile (13, 3) Emerald: OpenGameArt `assorted_textures_2/emerald.png` (difference 28.0)
 - tile (15, 3) : VoxeLibre `textures/mcl_inventory_empty_armor_slot_boots.png` (difference 11.9)
@@ -192,10 +194,10 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (6, 4) clock: Pixel Perfection CE `clock_01.png` (difference 59.3)
 - tile (7, 4) Bowl, bowl: Pixel Perfection CE `bowl.png` (difference 21.7)
 - tile (8, 4) Mushroom Stew, mushroom_stew: Earth & Ash `same tile` (difference 13.2)
-- tile (10, 4) Bucket, bucket: OpenGameArt `assorted_textures_1/lott_mapgen_bucket_mordor_water.png` (difference 19.0)
-- tile (11, 4) Water Bucket, water_bucket: OpenGameArt `assorted_textures_1/lott_mapgen_bucket_mordor_water.png` (difference 21.5)
-- tile (12, 4) Lava Bucket, lava_bucket: Pixel Perfection CE `lava_bucket.png` (difference 21.5)
-- tile (13, 4) Milk, milk_bucket: OpenGameArt `assorted_textures_1/animalia_milk_bucket.png` (difference 20.4)
+- tile (10, 4) Bucket, bucket: OpenGameArt `assorted_textures_1/bucket.png`
+- tile (11, 4) Water Bucket, water_bucket: OpenGameArt `assorted_textures_1/bucket_water.png`
+- tile (12, 4) Lava Bucket, lava_bucket: OpenGameArt `assorted_textures_1/bucket_lava.png`
+- tile (13, 4) Milk, milk_bucket: OpenGameArt `assorted_textures_1/animalia_milk_bucket.png`
 - tile (14, 4) Ink Sac, black_dye: Earth & Ash `same tile` (difference 15.1)
 - tile (15, 4) gray_dye: Pixel Perfection CE `gray_dye.png` (difference 27.6)
 - tile (0, 5) Wooden Shovel, wooden_shovel: Pixel Perfection CE `wooden_shovel.png` (difference 21.4)
@@ -212,7 +214,7 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (13, 5) Shears, shears: Pixel Perfection CE `shears.png` (difference 23.2)
 - tile (14, 5) red_dye: Pixel Perfection CE `red_dye.png` (difference 29.7)
 - tile (15, 5) pink_dye: Pixel Perfection CE `pink_dye.png` (difference 39.6)
-- tile (7, 6) Leather: Pixel Perfection CE `leather.png` (difference 41.9)
+- tile (7, 6) Leather: REFI Textures `textures/mcl_mobitems/mcl_mobitems_leather.png`
 - tile (8, 6) Saddle: Pixel Perfection CE `saddle.png` (difference 35.8)
 - tile (9, 6) Cocoa Beans, leather: Pixel Perfection CE `cocoa_beans.png` (difference 41.7)
 - tile (10, 6) Melon Seeds, saddle: Pixel Perfection CE `melon_seeds.png` (difference 35.7)
@@ -239,13 +241,13 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (13, 8) : VoxeLibre `textures/mcl_core_palette_water_alt.png` (difference 8.3)
 - tile (14, 8) Lapis Lazuli, blue_dye: Pixel Perfection CE `blue_dye.png` (difference 35.0)
 - tile (15, 8) light_blue_dye: Pixel Perfection CE `light_blue_dye.png` (difference 38.1)
-- tile (0, 9) Compass: Pixel Perfection CE `compass_16.png` (difference 42.5)
-- tile (1, 9) : Pixel Perfection CE `compass_15.png` (difference 42.4)
-- tile (2, 9) : Pixel Perfection CE `compass_15.png` (difference 42.6)
-- tile (3, 9) : Pixel Perfection CE `compass_15.png` (difference 42.4)
-- tile (4, 9) : Pixel Perfection CE `compass_15.png` (difference 42.7)
-- tile (5, 9) : Pixel Perfection CE `compass_15.png` (difference 42.4)
-- tile (6, 9) : Pixel Perfection CE `compass_15.png` (difference 42.7)
+- tile (0, 9) Compass, animation frame 0: REFI Textures `textures/mcl_compass/mcl_compass_compass_16.png`
+- tile (1, 9) compass animation frame 1: REFI Textures `textures/mcl_compass/mcl_compass_compass_15.png`
+- tile (2, 9) compass animation frame 2: REFI Textures `textures/mcl_compass/mcl_compass_compass_14.png`
+- tile (3, 9) compass animation frame 3: REFI Textures `textures/mcl_compass/mcl_compass_compass_13.png`
+- tile (4, 9) compass animation frame 4: REFI Textures `textures/mcl_compass/mcl_compass_compass_12.png`
+- tile (5, 9) compass animation frame 5: REFI Textures `textures/mcl_compass/mcl_compass_compass_11.png`
+- tile (6, 9) compass animation frame 6: REFI Textures `textures/mcl_compass/mcl_compass_compass_10.png`
 - tile (7, 9) : Pixel Perfection CE `clay_ball.png` (difference 25.1)
 - tile (8, 9) Pig Egg: Pixel Perfection CE `turtle_egg.png` (difference 46.4)
 - tile (9, 9) Creeper Egg, minecart_with_chest: Pixel Perfection CE `chest_minecart.png` (difference 46.0)
@@ -253,41 +255,41 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (13, 9) : VoxeLibre `textures/mcl_core_palette_water_alt.png` (difference 8.3)
 - tile (14, 9) purple_dye: Pixel Perfection CE `purple_dye.png` (difference 34.7)
 - tile (15, 9) magenta_dye: Pixel Perfection CE `magenta_dye.png` (difference 36.0)
-- tile (0, 10) : Pixel Perfection CE `compass_15.png` (difference 42.6)
-- tile (1, 10) : Pixel Perfection CE `compass_13.png` (difference 42.7)
-- tile (2, 10) : Pixel Perfection CE `compass_15.png` (difference 42.7)
-- tile (3, 10) : Pixel Perfection CE `compass_15.png` (difference 42.6)
-- tile (4, 10) : Pixel Perfection CE `compass_15.png` (difference 42.4)
-- tile (5, 10) : Pixel Perfection CE `compass_15.png` (difference 42.5)
-- tile (6, 10) : Pixel Perfection CE `compass_15.png` (difference 42.5)
+- tile (0, 10) compass animation frame 7: REFI Textures `textures/mcl_compass/mcl_compass_compass_09.png`
+- tile (1, 10) compass animation frame 8: REFI Textures `textures/mcl_compass/mcl_compass_compass_08.png`
+- tile (2, 10) compass animation frame 9: REFI Textures `textures/mcl_compass/mcl_compass_compass_07.png`
+- tile (3, 10) compass animation frame 10: REFI Textures `textures/mcl_compass/mcl_compass_compass_06.png`
+- tile (4, 10) compass animation frame 11: REFI Textures `textures/mcl_compass/mcl_compass_compass_05.png`
+- tile (5, 10) compass animation frame 12: REFI Textures `textures/mcl_compass/mcl_compass_compass_04.png`
+- tile (6, 10) compass animation frame 13: REFI Textures `textures/mcl_compass/mcl_compass_compass_03.png`
 - tile (7, 10) : Pixel Perfection CE `clay_ball.png` (difference 28.8)
 - tile (13, 10) : VoxeLibre `textures/mcl_core_palette_water_alt.png` (difference 8.3)
 - tile (14, 10) cyan_dye: Pixel Perfection CE `cyan_dye.png` (difference 32.9)
 - tile (15, 10) orange_dye: Pixel Perfection CE `orange_dye.png` (difference 32.0)
-- tile (0, 11) : Pixel Perfection CE `compass_15.png` (difference 42.6)
-- tile (1, 11) : Pixel Perfection CE `compass_15.png` (difference 42.4)
-- tile (2, 11) : Pixel Perfection CE `compass_15.png` (difference 42.4)
-- tile (3, 11) : Pixel Perfection CE `compass_16.png` (difference 42.3)
-- tile (4, 11) : Pixel Perfection CE `compass_16.png` (difference 42.4)
-- tile (5, 11) : Pixel Perfection CE `compass_16.png` (difference 42.5)
-- tile (6, 11) : Pixel Perfection CE `compass_16.png` (difference 42.5)
+- tile (0, 11) compass animation frame 14: REFI Textures `textures/mcl_compass/mcl_compass_compass_02.png`
+- tile (1, 11) compass animation frame 15: REFI Textures `textures/mcl_compass/mcl_compass_compass_01.png`
+- tile (2, 11) compass animation frame 16: REFI Textures `textures/mcl_compass/mcl_compass_compass_00.png`
+- tile (3, 11) compass animation frame 17: REFI Textures `textures/mcl_compass/mcl_compass_compass_31.png`
+- tile (4, 11) compass animation frame 18: REFI Textures `textures/mcl_compass/mcl_compass_compass_30.png`
+- tile (5, 11) compass animation frame 19: REFI Textures `textures/mcl_compass/mcl_compass_compass_29.png`
+- tile (6, 11) compass animation frame 20: REFI Textures `textures/mcl_compass/mcl_compass_compass_28.png`
 - tile (13, 11) : VoxeLibre `textures/mcl_core_palette_water_alt.png` (difference 8.3)
 - tile (14, 11) light_gray_dye: Pixel Perfection CE `light_gray_dye.png` (difference 46.6)
 - tile (15, 11) white_dye: Pixel Perfection CE `white_dye.png` (difference 79.5)
-- tile (0, 12) : Pixel Perfection CE `compass_16.png` (difference 42.5)
-- tile (1, 12) : Pixel Perfection CE `compass_16.png` (difference 42.4)
-- tile (2, 12) : Pixel Perfection CE `compass_16.png` (difference 42.6)
-- tile (3, 12) : Pixel Perfection CE `compass_17.png` (difference 42.3)
-- tile (4, 12) : Pixel Perfection CE `compass_20.png` (difference 42.5)
-- tile (5, 12) : Pixel Perfection CE `compass_16.png` (difference 42.5)
-- tile (6, 12) : Pixel Perfection CE `compass_16.png` (difference 42.6)
+- tile (0, 12) compass animation frame 21: REFI Textures `textures/mcl_compass/mcl_compass_compass_27.png`
+- tile (1, 12) compass animation frame 22: REFI Textures `textures/mcl_compass/mcl_compass_compass_26.png`
+- tile (2, 12) compass animation frame 23: REFI Textures `textures/mcl_compass/mcl_compass_compass_25.png`
+- tile (3, 12) compass animation frame 24: REFI Textures `textures/mcl_compass/mcl_compass_compass_24.png`
+- tile (4, 12) compass animation frame 25: REFI Textures `textures/mcl_compass/mcl_compass_compass_23.png`
+- tile (5, 12) compass animation frame 26: REFI Textures `textures/mcl_compass/mcl_compass_compass_22.png`
+- tile (6, 12) compass animation frame 27: REFI Textures `textures/mcl_compass/mcl_compass_compass_21.png`
 - tile (13, 12) : VoxeLibre `textures/mcl_core_palette_water_alt.png` (difference 8.3)
 - tile (14, 12) : VoxeLibre `textures/mcl_core_palette_water_alt.png` (difference 8.3)
 - tile (15, 12) : VoxeLibre `textures/mcl_core_palette_water_alt.png` (difference 8.3)
-- tile (0, 13) : Pixel Perfection CE `compass_16.png` (difference 42.1)
-- tile (1, 13) : Pixel Perfection CE `compass_16.png` (difference 42.3)
-- tile (2, 13) : Pixel Perfection CE `compass_16.png` (difference 42.3)
-- tile (3, 13) : Pixel Perfection CE `compass_16.png` (difference 42.3)
+- tile (0, 13) compass animation frame 28: REFI Textures `textures/mcl_compass/mcl_compass_compass_20.png`
+- tile (1, 13) compass animation frame 29: REFI Textures `textures/mcl_compass/mcl_compass_compass_19.png`
+- tile (2, 13) compass animation frame 30: REFI Textures `textures/mcl_compass/mcl_compass_compass_18.png`
+- tile (3, 13) compass animation frame 31: REFI Textures `textures/mcl_compass/mcl_compass_compass_17.png`
 - tile (4, 13) Clock: Pixel Perfection CE `clock_00.png` (difference 57.6)
 - tile (5, 13) : Pixel Perfection CE `clock_02.png` (difference 56.2)
 - tile (6, 13) : Pixel Perfection CE `clock_05.png` (difference 57.3)
@@ -434,20 +436,20 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (15, 1): CavEX `placeholder (flat colours, no artwork)`
 - tile (3, 2) bookshelf: VoxeLibre `textures/mcl_books_bookshelf_top.png` (difference 29.6)
 - tile (4, 2) cobblestone_mossy, mossy_cobblestone: Earth & Ash `same tile` (difference 31.6)
-- tile (9, 2) chest_front_1, double_chest_front_left: Earth & Ash `same tile` (difference 22.9)
-- tile (10, 2) chest_front_2, double_chest_front_right: Earth & Ash `same tile` (difference 22.9)
-- tile (12, 2) furnace_front: Earth & Ash `same tile` (difference 37.1)
-- tile (13, 2) furnace_side: Earth & Ash `same tile` (difference 34.7)
+- tile (9, 2) chest_front_1, double_chest_front_left: LibreProg `textures/terrain/chest_top.png`, `chest_side.png`, `chest_front.png`, put together by hand from tiles (9, 1), (10, 1), (11, 1)
+- tile (10, 2) chest_front_2, double_chest_front_right: LibreProg `textures/terrain/chest_top.png`, `chest_side.png`, `chest_front.png`, put together by hand from tiles (9, 1), (10, 1), (11, 1)
+- tile (12, 2) furnace_front: REFI Textures `textures/blast_furnace_smoker/blast_furnace_front.png`
+- tile (13, 2) furnace_side: REFI Textures `textures/blast_furnace_smoker/blast_furnace_side.png`
 - tile (14, 2) dispenser_front: Earth & Ash `same tile` (difference 34.6)
 - tile (15, 2): CavEX `placeholder (flat colours, no artwork)`
 - tile (0, 3) particle_flame, sponge: Earth & Ash `same tile` (difference 28.9)
 - tile (6, 3) stonebrick: Pixel Perfection (Minetest) `default/default_stone.png` (difference 9.9)
 - tile (7, 3) deadbush: Earth & Ash `same tile` (difference 42.7)
 - tile (8, 3) fern: Earth & Ash `same tile` (difference 43.8)
-- tile (9, 3) chest_back_1, double_chest_back_left: Earth & Ash `same tile` (difference 21.8)
-- tile (10, 3) chest_back_2, double_chest_back_right: Earth & Ash `same tile` (difference 21.7)
-- tile (13, 3) furnace_front_lit, lit_furnace_front: Earth & Ash `same tile` (difference 49.8)
-- tile (14, 3) furnace_top: Earth & Ash `same tile` (difference 22.9)
+- tile (9, 3) chest_back_1, double_chest_back_left: LibreProg `textures/terrain/chest_top.png`, `chest_side.png`, `chest_front.png`, put together by hand from tiles (9, 1), (10, 1), (11, 1)
+- tile (10, 3) chest_back_2, double_chest_back_right: LibreProg `textures/terrain/chest_top.png`, `chest_side.png`, `chest_front.png`, put together by hand from tiles (9, 1), (10, 1), (11, 1)
+- tile (13, 3) furnace_front_lit, lit_furnace_front: REFI Textures `textures/blast_furnace_smoker/blast_furnace_front_on.png`, frame 2
+- tile (14, 3) furnace_top: REFI Textures `textures/blast_furnace_smoker/blast_furnace_top.png`
 - tile (15, 3) sapling_spruce, spruce_sapling: VoxeLibre `textures/mcl_core_sapling_spruce.png` (difference 24.5)
 - tile (1, 4) monster_spawner, spawner: Pixel Perfection CE `spawner.png` (difference 61.0)
 - tile (5, 4) cactus_top: Earth & Ash `same tile (chosen by hand)`
@@ -455,14 +457,14 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (7, 4) cactus_bottom: Earth & Ash `same tile (chosen by hand)`
 - tile (8, 4) clay: Earth & Ash `same tile` (difference 12.6)
 - tile (10, 4) jukbebox_side, noteblock: VoxeLibre `textures/mesecons_noteblock.png` (difference 24.6)
-- tile (11, 4) jukbebox_top, jukebox_top: VoxeLibre `textures/mcl_jukebox_side.png` (difference 25.8)
-- tile (12, 4) end_portal_frame_top: Pixel Perfection CE `end_portal_frame_top.png` (difference 50.7)
-- tile (13, 4) end_portal_frame_side: Pixel Perfection CE `end_portal_frame_side.png` (difference 67.2)
-- tile (14, 4) end_portal_frame_bottom, end_stone: VoxeLibre `textures/mcl_end_end_stone.png` (difference 20.0)
+- tile (11, 4) jukbebox_top, jukebox_top: VoxeLibre `textures/mcl_jukebox_top.png` (chosen by hand)
+- tile (12, 4) end_portal_frame_top: REFI Textures `textures/mcl_end/mcl_portals_endframe_top.png`
+- tile (13, 4) end_portal_frame_side: REFI Textures `textures/mcl_end/mcl_portals_endframe_side.png`
+- tile (14, 4) end_portal_frame_bottom, end_stone: REFI Textures `textures/mcl_end/mcl_end_end_stone.png`
 - tile (15, 4) birch_sapling, sapling_birch: VoxeLibre `textures/mcl_core_sapling_birch.png` (difference 50.2)
 - tile (0, 5) particle_heart, torch: OpenGameArt `assorted_textures_1/default_torch_on_floor_animated.png` (difference 2.7)
-- tile (1, 5) door_wood_top, wooden_door_top: Pixel Perfection CE `oak_door_top.png` (difference 36.7)
-- tile (2, 5) door_iron_top, iron_door_top: VoxeLibre `textures/mcl_doors_door_iron_upper.png` (difference 77.0)
+- tile (1, 5) door_wood_top, wooden_door_top: REFI Textures `skyfactory/protector/doors_wood_a.png`, mirrored
+- tile (2, 5) door_iron_top, iron_door_top: REFI Textures `skyfactory/protector/doors_steel_a.png`, mirrored
 - tile (3, 5) ladder: Earth & Ash `same tile` (difference 17.8)
 - tile (4, 5) trapdoor: Pixel Perfection CE `jungle_trapdoor.png` (difference 37.5)
 - tile (5, 5) iron_bars: Pixel Perfection CE `iron_bars.png` (difference 64.9)
@@ -477,15 +479,15 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (14, 5) crops_6, wheat_stage_6: Earth & Ash `same tile` (difference 62.1)
 - tile (15, 5) crops_7, wheat_stage_7: Earth & Ash `same tile` (difference 69.0)
 - tile (0, 6) lever, particle_drop_fall: VoxeLibre `textures/jeija_wall_lever.png` (difference 1.0)
-- tile (1, 6) door_wood_bottom, particle_drop_round, wooden_door_bottom: Pixel Perfection CE `oak_door_bottom.png` (difference 22.8)
-- tile (2, 6) door_iron_bottom, iron_door_bottom: VoxeLibre `textures/mcl_doors_door_iron_upper.png` (difference 48.4)
-- tile (3, 6) redstone_torch_lit, redstone_torch_on: Earth & Ash `same tile` (difference 7.2)
+- tile (1, 6) door_wood_bottom, particle_drop_round, wooden_door_bottom: REFI Textures `skyfactory/protector/doors_wood_b.png`, mirrored
+- tile (2, 6) door_iron_bottom, iron_door_bottom: REFI Textures `skyfactory/protector/doors_steel_b.png`, mirrored
+- tile (3, 6) redstone_torch_lit, redstone_torch_on: Earth & Ash `same tile`, edited by hand
 - tile (4, 6) brown_mushroom_block: VoxeLibre `textures/mcl_mushrooms_mushroom_block_skin_brown.png` (difference 21.7)
 - tile (5, 6) red_mushroom_block: Pixel Perfection CE `red_mushroom_block.png` (difference 33.1)
 - tile (7, 6) netherrack: Pixel Perfection CE `netherrack.png` (difference 26.6)
 - tile (8, 6) soul_sand, soulsand: Pixel Perfection CE `soul_sand.png` (difference 14.5)
-- tile (15, 6) : Pixel Perfection CE `structure_void.png` (difference 66.4)
-- tile (0, 7) rail_curved, rail_turn: Earth & Ash `same tile` (difference 36.7)
+- tile (15, 6) vine: REFI Textures `textures/mcl_lush_caves/mcl_lush_caves_cave_vines.png`, brightness changed by hand
+- tile (0, 7) rail_curved, rail_turn: Earth & Ash `same tile`, edited by hand
 - tile (3, 7) redstone_torch, redstone_torch_off: Earth & Ash `same tile` (difference 2.8)
 - tile (5, 7) birch_log_side, log_birch_side: Earth & Ash `same tile` (difference 36.2)
 - tile (9, 7) cake_top: Pixel Perfection CE `cake_top.png` (difference 22.4)
@@ -504,9 +506,9 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (10, 8) : VoxeLibre `textures/mcl_farming_pumpkin_stem_connected.png` (difference 22.9)
 - tile (11, 8) : Pixel Perfection CE `ghast_tear.png` (difference 24.9)
 - tile (12, 8) cake_item: Pixel Perfection CE `cake.png` (difference 43.2)
-- tile (13, 8) enchanting_top: Pixel Perfection CE `enchanting_table_top.png` (difference 37.4)
-- tile (14, 8) enchanting_side: VoxeLibre `textures/mcl_enchanting_table_side.png` (difference 30.0)
-- tile (15, 8) enchanting_bottom: Pixel Perfection CE `enchanting_table_bottom.png` (difference 40.6)
+- tile (13, 8) enchanting_top: REFI Textures `alternate_textures/texture_alts/diamonds/mcl_enchanting_table_top_alt.png`
+- tile (14, 8) enchanting_side: REFI Textures `alternate_textures/texture_alts/diamonds/mcl_enchanting_table_side_alt.png`
+- tile (15, 8) enchanting_bottom: Pixel Perfection CE `enchanting_table_bottom.png` (difference 40.6); unused, the table's bottom shows obsidian (5, 2)
 - tile (0, 9) cast_block_lapis, lapis_lazuli_block: Pixel Perfection CE `lapis_block.png` (difference 14.6)
 - tile (3, 9) redstone_repeater_on, repeater_on: Pixel Perfection CE `repeater_on.png` (difference 40.4)
 - tile (4, 9): CavEX `placeholder (flat colours, no artwork)`
@@ -523,10 +525,10 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (15, 9): CavEX `placeholder (flat colours, no artwork)`
 - tile (0, 10) lapis_lazuli_ore, ore_lapis: VoxeLibre `textures/mcl_core_lapis_ore.png` (difference 22.2)
 - tile (3, 10) powered_rail_off, rail_powered_off: Earth & Ash `same tile` (difference 39.2)
-- tile (4, 10) redstone dust: Earth & Ash `terrain.png tile (4, 10), arms cut to the tile's shape`
-- tile (5, 10) redstone dust: Earth & Ash `terrain.png tile (4, 10), arms cut to the tile's shape`
-- tile (6, 10) cauldron_bottom: VoxeLibre `textures/mcl_cauldrons_cauldron_bottom.png` (difference 29.1)
-- tile (7, 10) cauldron_top: Pixel Perfection CE `cauldron_top.png` (difference 41.0)
+- tile (4, 10) redstone dust: Pixel Perfection CE `block/redstone_dust_line0.png`, pieces cut out and put together by hand
+- tile (5, 10) redstone dust: Pixel Perfection CE `block/redstone_dust_line0.png`, pieces cut out and put together by hand
+- tile (6, 10) cauldron_bottom: VoxeLibre `textures/mcl_cauldrons_cauldron_bottom.png`, edited by hand
+- tile (7, 10) cauldron_top: Pixel Perfection CE `cauldron_top.png`, edited by hand
 - tile (8, 10) cauldron_side: Pixel Perfection CE `cauldron_side.png` (difference 45.5)
 - tile (9, 10) cauldron_inside: Pixel Perfection CE `hopper_inside.png` (difference 9.2)
 - tile (10, 10) ore_emerald: Pixel Perfection CE `emerald_ore.png` (difference 20.0)
@@ -536,10 +538,10 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (14, 10) brewing_stand: Pixel Perfection CE `brewing_stand.png` (difference 56.1)
 - tile (15, 10) brewing_stand_base: Pixel Perfection CE `brewing_stand_base.png` (difference 19.2)
 - tile (3, 11) powered_rail_on, rail_powered_on: Earth & Ash `same tile` (difference 44.3)
-- tile (4, 11) redstone dust: Earth & Ash `terrain.png tile (4, 10), arms cut to the tile's shape`
-- tile (5, 11) redstone dust: Earth & Ash `terrain.png tile (4, 10), arms cut to the tile's shape`
-- tile (6, 11) redstone_lamp: Pixel Perfection CE `redstone_lamp_on.png` (difference 26.0)
-- tile (7, 11) lit_redstone_lamp: VoxeLibre `textures/mesecons_piston_bottom.png` (difference 53.8)
+- tile (4, 11) redstone dust: Pixel Perfection CE `block/redstone_dust_line0.png`, pieces cut out and put together by hand
+- tile (5, 11) redstone dust: Pixel Perfection CE `block/redstone_dust_line0.png`, pieces cut out and put together by hand
+- tile (6, 11) redstone_lamp: Pixel Perfection CE `block/redstone_lamp.png`
+- tile (7, 11) lit_redstone_lamp: Pixel Perfection CE `block/redstone_lamp_on.png`
 - tile (8, 11): CavEX `placeholder (flat colours, no artwork)`
 - tile (9, 11): CavEX `placeholder (flat colours, no artwork)`
 - tile (10, 11): CavEX `placeholder (flat colours, no artwork)`
@@ -549,11 +551,11 @@ Where a CC BY-SA 4.0 part is used, the file containing it is shared under CC BY-
 - tile (14, 11): CavEX `placeholder (flat colours, no artwork)`
 - tile (15, 11): CavEX `placeholder (flat colours, no artwork)`
 - tile (3, 12) activator_rail, rail_detector: Earth & Ash `same tile` (difference 38.5)
-- tile (4, 12) ender_chest_top: Pixel Perfection (Minetest) `default/default_chest_inside.png` (difference 27.1)
-- tile (5, 12) ender_chest_side: Pixel Perfection CE `chest_minecart.png` (difference 47.8)
-- tile (6, 12) ender_chest_front: Pixel Perfection (Minetest) `default/default_chest_inside.png` (difference 44.3)
-- tile (7, 12) chest_top_1: Pixel Perfection (Minetest) `default/default_chest_inside.png` (difference 36.8)
-- tile (8, 12) chest_top_2: Pixel Perfection (Minetest) `default/default_chest_inside.png` (difference 36.9)
+- tile (4, 12) ender_chest_top: REFI Textures `textures/mcl_chests/mcl_chests_ender_chest_top.png`
+- tile (5, 12) ender_chest_side: REFI Textures `textures/mcl_chests/mcl_chests_ender_chest_left.png`
+- tile (6, 12) ender_chest_front: REFI Textures `textures/mcl_chests/mcl_chests_ender_chest_front.png`
+- tile (7, 12) chest_back_1, double_chest_back_left: LibreProg `textures/terrain/chest_top.png`, `chest_side.png`, `chest_front.png`, put together by hand from tiles (9, 1), (10, 1), (11, 1)
+- tile (8, 12) chest_back_1, double_chest_back_left: LibreProg `textures/terrain/chest_top.png`, `chest_side.png`, `chest_front.png`, put together by hand from tiles (9, 1), (10, 1), (11, 1)
 - tile (9, 12): CavEX `placeholder (flat colours, no artwork)`
 - tile (10, 12): CavEX `placeholder (flat colours, no artwork)`
 - tile (11, 12): CavEX `placeholder (flat colours, no artwork)`

@@ -55,6 +55,18 @@ export LIBOGC_INC := $(DEVKITPRO)/libogc/include
 export LIBOGC_LIB := $(DEVKITPRO)/libogc/lib/wii
 endif
 LIBOGC_LIBDIR     := $(LIBOGC_LIB)
+
+# wiiuse-bte (WPAD on bt-embedded and embedded-game-controller, see README):
+# when $(WIIUSE_BTE_DIR)/lib holds its libraries, they replace libogc's wiiuse
+# and bte. WIIUSE_BTE=0 builds with libogc's own ones anyway.
+WIIUSE_BTE_DIR ?= $(HOME)/wii-libs/wiiuse-bte
+ifeq ($(origin WIIUSE_BTE),undefined)
+WIIUSE_BTE := $(if $(wildcard $(WIIUSE_BTE_DIR)/lib/libwiiuse.a),1,0)
+endif
+ifeq ($(WIIUSE_BTE),1)
+WIIUSE_BTE_INCFLAGS := -I$(WIIUSE_BTE_DIR)/include
+WIIUSE_BTE_LIBS     := -lembedded-game-controller -lbt-embedded
+endif
 endif
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -111,7 +123,7 @@ INCLUDES	:=	source source/sound/mp3 \
 CPPFLAGS += -D__WII__ -DPLATFORM_WII
 CFLAGS   += -D__WII__ -DPLATFORM_WII
 
-CFLAGS += $(LIBOGC_INCFLAGS) -DBUILD_LIBOGC31
+CFLAGS += $(WIIUSE_BTE_INCFLAGS) $(LIBOGC_INCFLAGS) -DBUILD_LIBOGC31
 
 # SD-Trace-Log nach sd:/cavexlog.txt (Debug, synchron -> kann Races verstecken).
 #CFLAGS += -DSD_LOG
@@ -176,10 +188,13 @@ LDFLAGS += -Wl,--allow-multiple-definition
 # 2.12.0-Altlasten (ogc_crt0.o/system.o/system_asm.o) und KEIN eigenes
 # Linkerskript -- 3.1.0 braucht __gxregs/__stack_*/__intrstack_* nicht.
 # $(DEVKITPRO)/libogc/lib/wii zusaetzlich als Fallback (u.a. -lfat).
+ifeq ($(WIIUSE_BTE),1)
+LDFLAGS += -L$(WIIUSE_BTE_DIR)/lib
+endif
 LDFLAGS += -L$(LIBOGC_LIBDIR)
 LDFLAGS += -L$(DEVKITPRO)/libogc/lib/wii
 # --start-group fuer die wechselseitigen Abhaengigkeiten der Python-/libogc-Libs.
-LIBS    :=  -Wl,--start-group $(PY_LIBS) -lwiiuse -lbte -lmad -lasnd -lfat -logc -Wl,--end-group -lm
+LIBS    :=  -Wl,--start-group $(PY_LIBS) -lwiiuse -lbte $(WIIUSE_BTE_LIBS) -lmad -lasnd -lfat -logc -Wl,--end-group -lm
 
 #CAVEXFAT_LIB := $(abspath $(MAKEFILE_DIR)/libcavexfat.a)
 

@@ -75,6 +75,7 @@ struct tex_gfx texture_moon;
 struct tex_gfx texture_shadow;
 struct tex_gfx texture_water;
 struct tex_gfx texture_lava;
+struct tex_gfx texture_pumpkin_blur;
 
 struct tex_gfx texture_mob_char;
 
@@ -277,6 +278,8 @@ void tex_init() {
 	tex_gfx_load_file(&texture_shadow, "misc/shadow.png", TEX_FMT_IA4, false);
 	tex_gfx_load_file(&texture_water, "misc/water.png", TEX_FMT_RGBA16, false);
 	tex_gfx_load_file(&texture_lava, "misc/lava.png", TEX_FMT_RGBA16, false);
+	tex_gfx_load_file(&texture_pumpkin_blur, "misc/pumpkin.png", TEX_FMT_RGBA16,
+					  false);
 
 	tex_gfx_wrap_mode(&texture_water, true);
 	tex_gfx_wrap_mode(&texture_lava, true);

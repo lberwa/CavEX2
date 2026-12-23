@@ -110,6 +110,7 @@
 
 #define LAVA_ALPHA 0xBB
 #define WATER_ALPHA 0x80
+#define PUMPKIN_BLUR_SIZE 64 /* misc/pumpkin.png edge length */
 
 
 bool g_sdtrace = false;
@@ -403,6 +404,26 @@ static bool main_held_waterlily(void) {
 	return inventory_get_hotbar_item(
 		windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), &held)
 		&& held.id == BLOCK_WATERLILY;
+}
+
+/* true while the active player wears a carved pumpkin as helmet */
+static bool main_wearing_pumpkin(void) {
+	struct item_data helmet;
+	return gstate_windows()[WINDOWC_INVENTORY]
+		&& inventory_get_slot(
+			windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]),
+			INVENTORY_SLOT_ARMOR, &helmet)
+		&& helmet.id == BLOCK_PUMPKIN;
+}
+
+/* The view through the carved face, stretched over the player's view.
+ * Drawn before the HUD so hotbar and crosshair stay on top. */
+static void main_render_pumpkin_blur(int width, int height) {
+	if(!main_wearing_pumpkin())
+		return;
+	gfx_bind_texture(&texture_pumpkin_blur);
+	gutil_texquad_col(0, 0, 0, 0, PUMPKIN_BLUR_SIZE, PUMPKIN_BLUR_SIZE, width,
+					  height, 0xFF, 0xFF, 0xFF, 0xFF);
 }
 
 #ifdef PLATFORM_WII
@@ -1783,6 +1804,8 @@ int main(int argc, char **argv)
 											vp_w, vp_h, 0xFF, 0xFF, 0xFF,
 											LAVA_ALPHA);
 					}
+					if(render_world)
+						main_render_pumpkin_blur(vp_w, vp_h);
 
 					if(active_screen->render2D)
 						active_screen->render2D(active_screen, gui_w, gui_h);
@@ -1915,6 +1938,8 @@ int main(int argc, char **argv)
 										gfx_width(), gfx_height(), 0xFF, 0xFF, 0xFF,
 										LAVA_ALPHA);
 				}
+				if(render_world)
+					main_render_pumpkin_blur(gfx_width(), gfx_height());
 #ifdef SPLITSCREEN
 			}
 			gfx_viewport_reset();

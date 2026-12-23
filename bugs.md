@@ -236,7 +236,7 @@
 
 * stair visibility and placement bug
 
-
+* on nintendo DSi: gutil panorama -> render 3d
 
 * all player saves to level.dat
 
@@ -260,49 +260,14 @@
 
 * if you are in screen_craftingtable and the craftingtable was destroyed, the screen doesn't close
 
+* TNT -> entity
+
+* flint and steel doesn't take damage
+
+* you can't fire anything
 
 
-
-
-
-* diff metadata:
-  - torch
-  - chest
-  - stairs
-  - sign
-
-* not in b1.7.3:
-  - end-portal
-  - end-stone
-  - iron_chest
-  - 2d-tree
-  - record_13
-  - block_jukebox vs block_record_cat ?
-  - spawn eggs
 
 * save:
-  - chests
-  - furnace
-  - sign
   - entities:
     * Mobs
-    * Items
-    * ...
-
-* ids:
-  - item motor
-  - lapis lazui -- damage number
-  - kacao       -- damage number
-
-* item metadata:
-  - diamand = uint8=255 !!
-  - stone and stole
-  - bogen
-  - fishing_hook = uint8=255 !!
-  - armor
-  - collor/dye
-
-
-
-
-

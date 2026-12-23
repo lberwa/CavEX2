@@ -134,7 +134,6 @@ set(CAVEX_SOURCES
 				source/block/block_cobweb.c
 				source/block/block_command_block.c
 				source/block/block_ender_chest.c
-				source/block/block_gobweb.c
 				source/block/block_crops.c
 				source/block/block_dead_bush.c
 				source/block/block_dirt.c

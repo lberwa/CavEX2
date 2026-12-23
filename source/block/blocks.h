@@ -172,7 +172,6 @@ extern struct block block_sponge;
 extern struct block block_dispenser;
 extern struct block block_tnt;
 extern struct block block_cobweb;
-extern struct block block_gobweb;
 extern struct block block_fence;
 extern struct block block_brown_mushroom_block;
 extern struct block block_red_mushroom_block;

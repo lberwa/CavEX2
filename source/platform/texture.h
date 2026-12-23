@@ -121,6 +121,7 @@ extern struct tex_gfx texture_moon;
 extern struct tex_gfx texture_shadow;
 extern struct tex_gfx texture_water;
 extern struct tex_gfx texture_lava;
+extern struct tex_gfx texture_pumpkin_blur;
 
 extern struct tex_gfx texture_mob_char;
 

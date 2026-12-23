@@ -97,7 +97,11 @@ bool wooden_slab_on_item_place(struct server_local* s, struct item_data* it,
 		struct block_data blk;
 		struct block_info blk_info = *where;
 
-		if(on_side == SIDE_BOTTOM)
+		/* upper half: placed against a ceiling, or against the upper half
+		 * of a block's side (like stairs) */
+		if(on_side == SIDE_BOTTOM
+		   || (on_side != SIDE_TOP && s->placement_hit_valid
+			   && s->placement_hit_y - on->y >= 0.5F))
 			metadata |= 0x08;
 
 		blk = (struct block_data) {

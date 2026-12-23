@@ -39,7 +39,8 @@ static uint16_t getTextureIndex(struct block_info* this, enum side side) {
 	(void)this;
 	switch(side) {
 		case SIDE_TOP: return tex_atlas_lookup(TEXAT_ENCHANTING_TOP);
-		case SIDE_BOTTOM: return tex_atlas_lookup(TEXAT_ENCHANTING_BOTTOM);
+		/* the base of the table is obsidian */
+		case SIDE_BOTTOM: return tex_atlas_lookup(TEXAT_OBSIDIAN);
 		default: return tex_atlas_lookup(TEXAT_ENCHANTING_SIDE);
 	}
 }

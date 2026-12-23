@@ -1,8 +1,8 @@
 # CavEX2
 
-[Cave Explorer](https://github.com/xtreme8000/CavEX) by [xtreme8000](https://github.com/xtreme8000) is a Wii homebrew and PC game with the goal to recreate most of the core survival aspects up until Beta 1.7.3. 
+[Cave Explorer](https://github.com/xtreme8000/CavEX) by [xtreme8000](https://github.com/xtreme8000) is a Wii homebrew, DSi and PC game with the goal to recreate most of the core survival aspects up until Beta 1.7.3.
 
-*CavEX2* is a fork of [fCavEX](https://github.com/jilleb/fCavEX), by [jilleb](https://github.com/jilleb), with all kinds of changes and additions. Some additions may not be from the original game and some mechanics may be different - this fork is not aiming for a 1:1 recreation. Unlike the original CavEX, this CavEX does not aim for complete save compatibility - for instance, chests and signs use an incompatible saving system with static limits and some blocks may use metadata values differently. You can copy original Minecraft worlds into the saves folder and play them, but the world generator might not generate new terrain that matches the original world.
+*CavEX2* is a fork of [fCavEX](https://github.com/jilleb/fCavEX), by [jilleb](https://github.com/jilleb), with all kinds of changes and additions. Some additions may not be from the original game and some mechanics may be different - this fork is not aiming for a 1:1 recreation. You can copy original Minecraft worlds into the saves folder and play them, but the world generator might not generate new terrain that matches the original world.
 
 
 
@@ -42,9 +42,13 @@
 ### Planned features <span style="font-size: 16px; font-weight: normal;">*(in no particular order, not complete)*</span>
 
 * Block gravity: sand and gravel drop down when there's nothing underneath them to support
+
 * Additional controller support
+
 * add more mobs
+
 * All blocks from [blocks.txt](./blocks.txt)
+
 * General bug fixes
 
 -------------------------------
@@ -68,6 +72,34 @@ Channel boot code) and BSD-/zlib-/MIT-style licenses (libogc, LodePNG, cglm,
 M\*LIB, cubiomes, parson, cNBT, …). These are all GPLv3-compatible; their
 original copyright notices are retained in the respective source files and
 are summarized in the `NOTICE` file.
+
+
+
+## Texture Credits
+
+Textures are **not** covered by the project's GPLv3 license, except where
+noted. They come from freely licensed packs; every image and atlas tile is
+listed with its source in [`assets/TEXTURE_SOURCES.md`](assets/TEXTURE_SOURCES.md),
+the licence texts are in [`assets/licenses/`](assets/licenses/).
+Files that contain CC BY-SA 4.0 parts are shared under CC BY-SA 4.0 as well.
+
+| Source | License |
+|--------|---------|
+| [LibreProg](https://github.com/OpenBetaGroup/LibreProg) | [BSD 3-Clause](assets/licenses/LibreProg-BSD-3-Clause.txt) |
+| [REFI Textures](https://github.com/MysticTempest/REFI_Textures) by MysticTempest | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [Pixel Perfection CE](https://github.com/Athemis/PixelPerfectionCE) by XSSheep and contributors | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [Pixel Perfection (Minetest)](https://github.com/minetest-texture-packs/Pixel-Perfection) by Hugh "XSSheep" Rutland | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [VoxeLibre](https://git.minetest.land/VoxeLibre/VoxeLibre) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Earth & Ash (CaveWii project / CavEX ReCrafted) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| [Brycen's Modern GUI](https://modrinth.com/resourcepack/brycens-modern-gui) by BrycenPro15 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| [OpenGameArt "Assorted Minecraft style textures"](https://opengameart.org/node/154577) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Isabella II by Bonemouse (particles, via CavEX/fCavEX) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| CavEX / CaveWii project (own drawings, e.g. `misc/pumpkin.png`) | GPLv3 |
+| Homebrew Channel pointer by fail0verflow (as in the original CavEX) | GPLv2 |
+| WiiBrew controller button images (as in the original CavEX) | unknown |
+
+`tools/check_texture_sources.py` lists every texture tile changed since the
+last commit and whether its entry in `TEXTURE_SOURCES.md` was updated.
 
 
 

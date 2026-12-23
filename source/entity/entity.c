@@ -237,6 +237,15 @@ void entity_shadow(struct entity* e, struct AABB* a, mat4 view) {
 
 							if(a->y2 > bbox[k].y2
 							   && aabb_intersection(a, bbox + k)) {
+								// Clip the quad to the shadow's footprint so
+								// UVs stay within [0, 1]. Outside that range
+								// the clamped texture would smear its edge
+								// texels across the rest of the block.
+								bbox[k].x1 = fmaxf(bbox[k].x1, a->x1);
+								bbox[k].x2 = fminf(bbox[k].x2, a->x2);
+								bbox[k].z1 = fmaxf(bbox[k].z1, a->z1);
+								bbox[k].z2 = fminf(bbox[k].z2, a->z2);
+
 								float u1 = (bbox[k].x1 - a->x1) * du;
 								float u2 = (bbox[k].x2 - a->x1) * du;
 								float v1 = (bbox[k].z1 - a->z1) * dv;

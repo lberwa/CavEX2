@@ -125,7 +125,7 @@ static size_t getDroppedItem(struct block_info* this, struct item_data* it,
 		it->durability = 0;
 		it->count = 8;
 	}
-	return 8;
+	return 1; /* one stack of eight */
 }
 
 struct block block_ender_chest = {

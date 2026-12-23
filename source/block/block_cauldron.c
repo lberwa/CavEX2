@@ -54,9 +54,11 @@ getSideMask(struct block_info* this, enum side side, struct block_info* it) {
 	(void)this;
 	(void)side;
 	(void)it;
-	// Behave like a normal solid block for face culling to avoid z-fighting with
-	// neighbouring blocks (especially when rendering double-sided).
-	return face_occlusion_full();
+	/* The cauldron's faces have see-through parts (between the feet, the
+	 * open top), so it hides no neighbouring face: what is behind it is
+	 * drawn.  Its faces are single-sided, so a neighbour's face on the same
+	 * plane points the other way and does not z-fight with them. */
+	return face_occlusion_empty();
 }
 
 static uint16_t getTextureIndex(struct block_info* this, enum side side) {

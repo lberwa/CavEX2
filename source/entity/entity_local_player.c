@@ -171,6 +171,16 @@ static bool test_in_water(struct AABB* entity, struct block_info* blk_info) {
 	return aabb_intersection(entity, &bbox);
 }
 
+static bool test_in_web(struct AABB* entity, struct block_info* blk_info) {
+	if(blk_info->block->type != BLOCK_COBWEB)
+		return false;
+
+	struct AABB bbox;
+	aabb_setsize(&bbox, 1.0F, 1.0F, 1.0F);
+	aabb_translate(&bbox, blk_info->x, blk_info->y, blk_info->z);
+	return aabb_intersection(entity, &bbox);
+}
+
 static bool test_in_liquid(struct AABB* entity, struct block_info* blk_info) {
 	return test_in_water(entity, blk_info) || test_in_lava(entity, blk_info);
 }
@@ -631,6 +641,26 @@ static bool entity_tick(struct entity* e) {
 		}
 	}
 
+	/* Cobweb (as in b1.7.3): this tick's movement shrinks to a quarter
+	 * sideways and a twentieth vertically, and the momentum is lost. */
+	bool in_web = false;
+	if(!flying) {
+		struct AABB web_box = bbox;
+		aabb_translate(&web_box, e->pos[0], e->pos[1], e->pos[2]);
+		web_box.x1 += 0.001F;
+		web_box.y1 += 0.001F;
+		web_box.z1 += 0.001F;
+		web_box.x2 -= 0.001F;
+		web_box.y2 -= 0.001F;
+		web_box.z2 -= 0.001F;
+		in_web = entity_intersection(e, &web_box, test_in_web);
+	}
+	if(in_web) {
+		e->vel[0] *= 0.25F;
+		e->vel[1] *= 0.05F;
+		e->vel[2] *= 0.25F;
+	}
+
 	vec3 new_pos, new_vel;
 	glm_vec3_copy(e->pos, new_pos);
 	glm_vec3_copy(e->vel, new_vel);
@@ -728,6 +758,9 @@ static bool entity_tick(struct entity* e) {
 			}
 		}
 	}
+
+	if(in_web)
+		glm_vec3_zero(e->vel);
 
 	if(flying) {
 		e->vel[0] *= slipperiness * 0.91F;

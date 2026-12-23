@@ -81,10 +81,16 @@ static void screen_chest_reset(struct screen* s, int width, int height) {
 
 	slots_index = 0;
 
+	/* top of the 16x16 slot fields in the textures: gui/chest.png has them
+	 * at y 18 (chest), 85 (inventory) and 143 (hotbar), gui/dispenser.png
+	 * at 17, 84 and 142 */
+	const int storage_y = chest_is_dispenser[player] ? 17 : 18;
+	const int main_y = chest_is_dispenser[player] ? 84 : 85;
+
 	for(int k = 0; k < INVENTORY_SIZE_MAIN; k++) {
 		slots[slots_index++] = (struct inv_slot) {
 			.x = (8 + (k % INVENTORY_SIZE_HOTBAR) * 18) * scale,
-			.y = (84 + (k / INVENTORY_SIZE_HOTBAR) * 18) * scale,
+			.y = (main_y + (k / INVENTORY_SIZE_HOTBAR) * 18) * scale,
 			.slot = k + (chest_is_dispenser[player]
 													? DISPENSER_SLOT_MAIN : CHEST_SLOT_MAIN),
 		};
@@ -98,7 +104,7 @@ static void screen_chest_reset(struct screen* s, int width, int height) {
 
 		slots[slots_index++] = (struct inv_slot) {
 			.x = (8 + k * 18) * scale,
-			.y = (84 + 3 * 18 + 4) * scale,
+			.y = (main_y + 3 * 18 + 4) * scale,
 			.slot = k + (chest_is_dispenser[player]
 													? DISPENSER_SLOT_HOTBAR : CHEST_SLOT_HOTBAR),
 		};
@@ -110,7 +116,7 @@ static void screen_chest_reset(struct screen* s, int width, int height) {
 		slots[slots_index++] = (struct inv_slot) {
 			.x = (chest_is_dispenser[player] ? 62 + (k % 3) * 18
 										 : 8 + (k % INVENTORY_SIZE_HOTBAR) * 18) * scale,
-			.y = (16 + (k / (chest_is_dispenser[player] ? 3
+			.y = (storage_y + (k / (chest_is_dispenser[player] ? 3
 														: INVENTORY_SIZE_HOTBAR)) * 18) * scale,
 			.slot = k + (chest_is_dispenser[player]
 													? DISPENSER_SLOT_STORAGE : CHEST_SLOT_STORAGE),

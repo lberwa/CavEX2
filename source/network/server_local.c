@@ -2403,14 +2403,18 @@ void server_local_spawn_block_drops(struct server_local* s,
 
 	if(count > 0) {
 		struct item_data items[count];
+		memset(items, 0, sizeof(items));
 		blocks[blk_info->block->type]->getDroppedItem(blk_info, items,
 													  &s->rand_src, s);
 
+		/* a block that fills fewer entries than it counts must not spawn
+		 * empty item entities: collecting one fails the id != 0 check */
 		for(size_t k = 0; k < count; k++)
-			server_local_spawn_item((vec3) {blk_info->x + 0.5F,
-											blk_info->y + 0.5F,
-											blk_info->z + 0.5F},
-									items + k, false, s);
+			if(items[k].id != 0 && items[k].count > 0)
+				server_local_spawn_item((vec3) {blk_info->x + 0.5F,
+												blk_info->y + 0.5F,
+												blk_info->z + 0.5F},
+										items + k, false, s);
 	}
 }
 
@@ -4941,10 +4945,15 @@ static void server_local_process(struct server_rpc* call, void* user) {
 
 					/* every local player has a save of its own under its id; a
 					 * player new to this world keeps the defaults above */
-					for(int i = 0; i < player_count && i < SVOUT_LOCAL_SLOTS; i++)
+					for(int i = 0; i < player_count && i < SVOUT_LOCAL_SLOTS; i++) {
 						if(s->local_keys[i][0])
 							player_save_load(string_get_cstr(s->level_name),
 											 s->local_keys[i], s->players[i]);
+						/* the client always starts on hotbar slot 0; a saved
+						 * slot would make the server use another item than
+						 * the one the hotbar shows */
+						s->players[i]->inventory.hotbar_slot = 0;
+					}
 					dim = s->players[0]->dimension;
 					}
 
@@ -6053,6 +6062,18 @@ unload_done: ;
 				in_lava = true;
 		}
 
+		/* a cobweb catches the fall (b1.7.3): no damage when it brakes the
+		 * player, and none from the slow sinking inside it */
+		bool in_web = false;
+		for(int by = feet_y; by <= feet_y + 1; by++) {
+			struct block_data blk_body = {.type = BLOCK_AIR};
+			server_world_get_block(PWORLD(s, i), bx, by, bz, &blk_body);
+			if(blk_body.type == BLOCK_COBWEB)
+				in_web = true;
+		}
+		if(in_web)
+			player->fall_distance = 0.0f;
+
 		// landing check first, before fall_distance gets reset
 		bool falling = player->vel_y < -0.079f;
 		if(player->old_vel_y < -0.079f && player->vel_y >= -0.079f) {
@@ -6086,7 +6107,8 @@ unload_done: ;
 		}
 
 		// accumulate fall distance
-		if(player->creative || player->flying || in_water || on_climbable) {
+		if(player->creative || player->flying || in_water || on_climbable
+		   || in_web) {
 			player->fall_distance = 0.0f;
 		} else if(falling) {
 			player->fall_distance -= player->vel_y;

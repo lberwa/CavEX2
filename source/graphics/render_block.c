@@ -6307,10 +6307,13 @@ size_t render_block_furnace(struct displaylist* d, struct block_info* this,
 
 
 static struct displaylist block_cracks_dl;
+/* the same geometry with the block's own texture: marks its visible pixels */
+static struct displaylist block_cracks_mask_dl;
 static uint8_t block_cracks_light[24];
 
 void render_block_init() {
 	displaylist_init(&block_cracks_dl, 48, 3 * 2 + 2 * 2 + 1);
+	displaylist_init(&block_cracks_mask_dl, 48, 3 * 2 + 2 * 2 + 1);
 	memset(block_cracks_light, 0xFF, sizeof(block_cracks_light));
     for (int s = SIDE_TOP; s < SIDE_MAX; ++s) {
     }
@@ -6380,6 +6383,19 @@ void render_block_cracks(struct block_data* blk, mat4 view, w_coord_t x,
 			.z = z,
 		};
 
+		displaylist_reset(&block_cracks_mask_dl);
+
+		size_t mask_vertices = 0;
+		for(int k = 0; k < SIDE_MAX; k++) {
+			mask_vertices += b->renderBlock(&block_cracks_mask_dl, &local_info,
+											k, neighbours_info + k,
+											block_cracks_light, false);
+			if(b->renderBlockAlways)
+				mask_vertices += b->renderBlockAlways(
+					&block_cracks_mask_dl, &local_info, k, neighbours_info + k,
+					block_cracks_light, false);
+		}
+
 		uint16_t (*tmp)(struct block_info*, enum side) = b->getTextureIndex;
 		b->getTextureIndex = block_cracks_texture;
 
@@ -6405,21 +6421,32 @@ void render_block_cracks(struct block_data* blk, mat4 view, w_coord_t x,
 						 mv);
 		gfx_matrix_modelview(mv);
 
-		gfx_blending(MODE_BLEND3);
-		gfx_depth_func(MODE_EQUAL);
-
 		if(b->double_sided)
 			gfx_cull_func(MODE_NONE);
 
 		gfx_bind_texture_pixels(&texture_terrain);
 		/* The crack geometry is coplanar with the block surface.  GX is more
-		 * sensitive to the resulting depth tie than OpenGL, so an exact depth
-		 * comparison makes the overlay disappear or flicker depending on the
-		 * viewing angle.  Render it as a slightly closer overlay for this pass
-		 * only; the range is restored immediately afterwards. */
-		gfx_depth_func(MODE_LEQUAL);
+		 * sensitive to the depth tie with the chunk mesh than OpenGL, so an
+		 * exact comparison against it makes the overlay disappear or flicker
+		 * depending on the viewing angle.  Instead the block is drawn again,
+		 * slightly closer and into the depth buffer only; the alpha test
+		 * keeps its transparent pixels out (the empty part of a flower's
+		 * cross quads).  The cracks then match exactly that depth: same
+		 * vertices, same pass, so they land on the visible pixels only. */
 		gfx_depth_range(0.0F, 0.9995F);
+
+		gfx_blending(MODE_OFF);
+		gfx_alpha_test(true);
+		gfx_write_buffers(false, true, true);
+		gfx_depth_func(MODE_LEQUAL);
+		displaylist_render_immediate(&block_cracks_mask_dl, mask_vertices * 4);
+
+		gfx_write_buffers(true, false, true);
+		gfx_blending(MODE_BLEND3);
+		gfx_depth_func(MODE_EQUAL);
 		displaylist_render_immediate(&block_cracks_dl, vertices * 4);
+
+		gfx_write_buffers(true, true, true);
 		gfx_depth_range(0.0F, 1.0F);
 
 		if(b->double_sided)
