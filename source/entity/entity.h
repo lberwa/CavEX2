@@ -39,6 +39,7 @@ enum entity_type {
 	ENTITY_BOAT,
 	ENTITY_FISHING_HOOK,
 	ENTITY_REMOTE_PLAYER, /* another player (other console / network) */
+	ENTITY_PROJECTILE, /* thrown snowball/egg or shot arrow */
 };
 
 enum ai_state {
@@ -238,6 +239,14 @@ struct entity {
 			bool has_bite;          // bite triggered; catch_item is valid
 			struct item_data catch_item; // item awarded on reel-in
 		} fishing_hook;
+		/* orient[0] = yaw, orient[1] = pitch (radians), along the flight */
+		struct entity_projectile {
+			uint8_t kind;       /* enum projectile_kind */
+			uint32_t owner_id;  /* player slot + 1, 0 = none */
+			int age;            /* ticks since spawn, or since it stuck */
+			bool stuck;         /* an arrow in a block */
+			int stuck_block[3]; /* the block it sticks in */
+		} projectile;
 		struct entity_boat {
 			float yaw;			   // heading in radians (server-authoritative)
 			uint32_t passenger_id; // non-zero while a player is aboard
@@ -289,6 +298,11 @@ void entity_boat(uint32_t id, struct entity* e, bool server, void* world);
 // Fishing hook / bobber projectile entity.
 void entity_fishing_hook(uint32_t id, struct entity* e, bool server,
 						 void* world);
+
+// Thrown snowball/egg or shot arrow; kind is an enum projectile_kind
+// (projectile_physics.h).
+void entity_projectile(uint32_t id, struct entity* e, bool server, void* world,
+					   uint8_t kind);
 
 // Boat hull dimensions (blocks) and physics tuning. Shared between the server
 // tick and the render so the collision box and drawn box agree.

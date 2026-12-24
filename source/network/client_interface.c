@@ -110,6 +110,24 @@ static struct world* world_for_dim(enum world_dim dim) {
 	return (dim == WORLD_DIM_NETHER) ? &gstate.world_nether : &gstate.world;
 }
 
+/* a snowball or egg breaks: white crumbs (b1.7.3 "snowballpoof") */
+static void clin_projectile_break_particles(struct entity* e) {
+	bool egg = e->data.projectile.kind == PROJECTILE_EGG;
+	uint16_t tex = tex_atlas_lookup(TEXAT_SNOW);
+	for(int k = 0; k < 8; k++) {
+		vec3 vel = {
+			rand_gen_flt(&gstate.rand_src) - 0.5F,
+			rand_gen_flt(&gstate.rand_src) * 0.5F,
+			rand_gen_flt(&gstate.rand_src) - 0.5F,
+		};
+		glm_vec3_scale(vel, 0.15F, vel);
+		particle_add(e->pos, vel, tex, 0.05F,
+					 8.0F + rand_gen_flt(&gstate.rand_src) * 8.0F, true,
+					 255, egg ? 240 : 255, egg ? 215 : 255, false,
+					 TEXTURE_ATLAS_TERRAIN);
+	}
+}
+
 static bool clin_is_redstone_visual_block(uint8_t type) {
 	return type == BLOCK_REDSTONE_WIRE || type == BLOCK_REDSTONE_TORCH
 		   || type == BLOCK_REDSTONE_TORCH_LIT || type == BLOCK_REPEATER_OFF
@@ -1013,6 +1031,46 @@ void clin_process(struct client_rpc* call) {
 		        = call->payload.spawn_fishing_hook.owner_id;
 		} break;
 
+		case CRPC_SPAWN_PROJECTILE: {
+		    struct entity** e_ptr = dict_entity_safe_get(
+		        gstate.entities, call->payload.spawn_projectile.entity_id);
+		    /* a repeated spawn (late join snapshot) replaces the entity */
+		    if(*e_ptr)
+		        free(*e_ptr);
+		    *e_ptr = malloc(sizeof(struct entity));
+		    struct entity* e = *e_ptr;
+		    assert(e);
+		    entity_projectile(call->payload.spawn_projectile.entity_id, e,
+		                      false,
+		                      world_for_dim(
+		                          call->payload.spawn_projectile.dimension),
+		                      call->payload.spawn_projectile.kind);
+		    e->teleport(e, call->payload.spawn_projectile.pos);
+		    glm_vec3_copy(call->payload.spawn_projectile.vel, e->vel);
+		    e->orient[0] = call->payload.spawn_projectile.yaw;
+		    e->orient[1] = call->payload.spawn_projectile.pitch;
+		    glm_vec2_copy(e->orient, e->orient_old);
+		    e->data.projectile.owner_id
+		        = call->payload.spawn_projectile.owner_id;
+		    e->data.projectile.stuck = call->payload.spawn_projectile.stuck;
+		} break;
+
+		case CRPC_PROJECTILE_STATE: {
+		    struct entity** ep = dict_entity_get(
+		        gstate.entities, call->payload.projectile_state.entity_id);
+		    if(ep && *ep && (*ep)->type == ENTITY_PROJECTILE) {
+		        struct entity* e = *ep;
+		        glm_vec3_copy(call->payload.projectile_state.pos, e->pos);
+		        glm_vec3_copy(call->payload.projectile_state.pos, e->pos_old);
+		        glm_vec3_copy(call->payload.projectile_state.vel, e->vel);
+		        e->orient[0] = call->payload.projectile_state.yaw;
+		        e->orient[1] = call->payload.projectile_state.pitch;
+		        glm_vec2_copy(e->orient, e->orient_old);
+		        e->data.projectile.stuck = call->payload.projectile_state.stuck;
+		        e->on_ground = false;
+		    }
+		} break;
+
 		case CRPC_PICKUP_ITEM: {
 #ifdef SPLITSCREEN
 			struct entity* lp = gstate.local_players[pid];
@@ -1035,6 +1093,9 @@ void clin_process(struct client_rpc* call) {
 		case CRPC_ENTITY_DESTROY: {
 			struct entity** eptr = dict_entity_get(
 				gstate.entities, call->payload.entity_destroy.entity_id);
+			if(eptr && *eptr && (*eptr)->type == ENTITY_PROJECTILE
+			   && (*eptr)->data.projectile.kind != PROJECTILE_ARROW)
+				clin_projectile_break_particles(*eptr);
 			if(eptr) free(*eptr);
 			dict_entity_erase(gstate.entities,
 							  call->payload.entity_destroy.entity_id);

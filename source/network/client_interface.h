@@ -68,6 +68,8 @@ enum client_rpc_type {
 	CRPC_VEHICLE_STATE, /* boat/minecart driven by another player */
 	CRPC_PLAYER_SET_OXYGEN, /* server-side air supply for the bubble HUD */
 	CRPC_PLAYER_SKIN, /* skin of another player; bytes in the skin table */
+	CRPC_SPAWN_PROJECTILE, /* thrown snowball/egg or shot arrow appeared */
+	CRPC_PROJECTILE_STATE, /* an arrow stuck in a block or came loose */
 };
 
 /* entity ids of players (other players are shown as remote-player entities);
@@ -183,6 +185,23 @@ struct client_rpc {
 			vec3     pos;
 			float    vel_x, vel_y, vel_z;
 		} spawn_fishing_hook;
+		struct {
+			uint32_t entity_id;
+			uint8_t kind;      /* enum projectile_kind */
+			uint32_t owner_id; /* player slot + 1, 0 = none */
+			vec3 pos;
+			vec3 vel;
+			bool stuck;
+			float yaw, pitch; /* radians */
+			enum world_dim dimension;
+		} spawn_projectile;
+		struct {
+			uint32_t entity_id;
+			vec3 pos;
+			vec3 vel;
+			bool stuck;
+			float yaw, pitch; /* radians */
+		} projectile_state;
 		struct {
 			uint32_t entity_id;
 		} fishing_bite;

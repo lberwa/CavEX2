@@ -79,6 +79,8 @@ enum svout_route svout_route_of(const struct client_rpc* call) {
 		case CRPC_SPAWN_MINECART:
 		case CRPC_SPAWN_BOAT:
 		case CRPC_SPAWN_FISHING_HOOK:
+		case CRPC_SPAWN_PROJECTILE:
+		case CRPC_PROJECTILE_STATE:
 		case CRPC_FISHING_BITE: /* matched by hook entity id */
 		case CRPC_PLAYER_ANIMATION:
 		case CRPC_ENTITY_HURT:

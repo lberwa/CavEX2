@@ -720,6 +720,25 @@ bool proto_write_client_rpc(struct wire_buf* b, const struct client_rpc* c,
 		case CRPC_FISHING_BITE:
 			wire_u32(b, c->payload.fishing_bite.entity_id);
 			break;
+		case CRPC_SPAWN_PROJECTILE:
+			wire_u32(b, c->payload.spawn_projectile.entity_id);
+			wire_u8(b, c->payload.spawn_projectile.kind);
+			wire_u32(b, c->payload.spawn_projectile.owner_id);
+			w_vec3(b, c->payload.spawn_projectile.pos);
+			w_vec3(b, c->payload.spawn_projectile.vel);
+			wire_bool(b, c->payload.spawn_projectile.stuck);
+			wire_f32(b, c->payload.spawn_projectile.yaw);
+			wire_f32(b, c->payload.spawn_projectile.pitch);
+			w_dim(b, c->payload.spawn_projectile.dimension);
+			break;
+		case CRPC_PROJECTILE_STATE:
+			wire_u32(b, c->payload.projectile_state.entity_id);
+			w_vec3(b, c->payload.projectile_state.pos);
+			w_vec3(b, c->payload.projectile_state.vel);
+			wire_bool(b, c->payload.projectile_state.stuck);
+			wire_f32(b, c->payload.projectile_state.yaw);
+			wire_f32(b, c->payload.projectile_state.pitch);
+			break;
 		case CRPC_SPAWN_POINT:
 			wire_i32(b, c->payload.spawn_point.x);
 			wire_i32(b, c->payload.spawn_point.z);
@@ -941,6 +960,25 @@ enum proto_result proto_read_client_rpc(struct wire_reader* r,
 			break;
 		case CRPC_FISHING_BITE:
 			c->payload.fishing_bite.entity_id = wire_get_u32(r);
+			break;
+		case CRPC_SPAWN_PROJECTILE:
+			c->payload.spawn_projectile.entity_id = wire_get_u32(r);
+			c->payload.spawn_projectile.kind = wire_get_u8(r);
+			c->payload.spawn_projectile.owner_id = wire_get_u32(r);
+			r_vec3(r, c->payload.spawn_projectile.pos);
+			r_vec3(r, c->payload.spawn_projectile.vel);
+			c->payload.spawn_projectile.stuck = wire_get_bool(r);
+			c->payload.spawn_projectile.yaw = wire_get_f32(r);
+			c->payload.spawn_projectile.pitch = wire_get_f32(r);
+			c->payload.spawn_projectile.dimension = r_dim(r);
+			break;
+		case CRPC_PROJECTILE_STATE:
+			c->payload.projectile_state.entity_id = wire_get_u32(r);
+			r_vec3(r, c->payload.projectile_state.pos);
+			r_vec3(r, c->payload.projectile_state.vel);
+			c->payload.projectile_state.stuck = wire_get_bool(r);
+			c->payload.projectile_state.yaw = wire_get_f32(r);
+			c->payload.projectile_state.pitch = wire_get_f32(r);
 			break;
 		case CRPC_SPAWN_POINT:
 			c->payload.spawn_point.x = wire_get_i32(r);

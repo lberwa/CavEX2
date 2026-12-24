@@ -20,6 +20,7 @@
 #ifndef SERVER_LOCAL
 #define SERVER_LOCAL
 
+#include "../entity/projectile_physics.h"
 #include "../m-lib/m-string.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -439,6 +440,10 @@ void server_local_sound(int player_id, enum sound_event_kind kind, uint16_t id,
 						const float* pos, float volume);
 /* Start the red hit flash of an entity on the client(s). */
 void server_local_entity_hurt(uint32_t entity_id);
+/* damage + hurt flash + knockback away from `from` + death handling of a
+ * mob (melee and arrows); damage 0 only knocks back. pid: the hitting player */
+void server_local_hit_mob(struct server_local* s, struct entity* e,
+						  short damage, const vec3 from, int pid);
 /* Start the death animation of an entity on the client(s). */
 void server_local_entity_death(uint32_t entity_id);
 /* Spawn a particle effect on the client(s). Never blocks. */
@@ -465,8 +470,15 @@ void server_local_load_portal_registry(struct server_local* s);
 struct entity* server_local_spawn_minecart(vec3 pos, struct server_local* s);
 struct entity* server_local_spawn_boat(vec3 pos, float yaw,
                                        struct server_local* s);
+/* a thrown snowball/egg or shot arrow from pos along the player's look (rx =
+ * yaw, ry = pitch, degrees, as for the fishing hook); owner_id = player
+ * slot + 1 */
+struct entity* server_local_spawn_projectile(vec3 pos, float rx, float ry,
+											 enum projectile_kind kind,
+											 uint32_t owner_id,
+											 struct server_local* s);
 // Cast a fishing hook from pos in the direction given by the player look
-// angles rx (pitch, degrees) and ry (yaw, degrees). owner_id must be
+// angles rx (yaw, degrees) and ry (pitch, degrees). owner_id must be
 // (player_entity_id + 1) to avoid the id=0 sentinel clash.
 struct entity* server_local_spawn_fishing_hook(vec3 pos, float rx, float ry,
                                                uint32_t owner_id,

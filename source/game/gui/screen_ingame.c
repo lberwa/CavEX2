@@ -348,6 +348,58 @@ static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 	gfx_depth_range(0.0F, 1.0F);
 }
 
+/* Blocks whose right-click does something with any item in hand (b1.7.3
+ * blockActivated returns true): open, toggle, sleep, eat. Using a snowball,
+ * egg or bow on any other block throws or shoots instead. onRightClick is no
+ * guide: grass, dirt, TNT ... have one that only reacts to certain items. */
+static bool block_activates_on_use(uint8_t type) {
+	switch(type) {
+		case BLOCK_DISPENSER:
+		case BLOCK_NOTEBLOCK:
+		case BLOCK_BED:
+		case BLOCK_CHEST:
+		case BLOCK_WORKBENCH:
+		case BLOCK_FURNACE:
+		case 62: /* lit furnace */
+		case BLOCK_DOOR_WOOD:
+		case BLOCK_LEVER:
+		case BLOCK_STONE_BUTTON:
+		case BLOCK_JUKEBOX:
+		case 92: /* cake */
+		case BLOCK_REPEATER_OFF:
+		case BLOCK_REPEATER_ON:
+		case BLOCK_TRAP_DOOR:
+		case BLOCK_FENCE_GATE:
+		case BLOCK_ENCHANTING_TABLE:
+		case BLOCK_BREWING_STAND:
+		case BLOCK_ENDER_CHEST:
+			return true;
+		default:
+			return false;
+	}
+}
+
+/* snowball, egg or bow in hand: "use" throws or shoots */
+static bool held_launches_projectile(void) {
+	struct item_data held;
+	if(!inventory_get_hotbar_item(
+		   windowc_get_latest(gstate_windows()[WINDOWC_INVENTORY]), &held))
+		return false;
+	return held.id == ITEM_SNOW_BALL || held.id == ITEM_EGG
+		|| held.id == ITEM_BOW;
+}
+
+/* "use" the held item although a block or entity is targeted: the server
+ * decides (SRPC_ITEM_USE), the arm swings */
+static void use_held_item_at_target(void) {
+	svin_rpc_try_send(&(struct server_rpc) {
+		RPC_PLAYER_ID(gstate_active_player())
+		.type = SRPC_ITEM_USE,
+	});
+	gstate.held_item_animation.punch.start = time_get();
+	gstate.held_item_animation.punch.place = false;
+}
+
 	static void screen_ingame_update_player(struct screen* s, float dt) {
 		int player = gstate_active_player();
 		bool creative_mode = gstate.local_player
@@ -432,6 +484,20 @@ static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 				// Ignore floating item pickups: allow block interaction "through" them.
 				if(e && e->type == ENTITY_ITEM) {
 					// fall through
+				} else if(e && held_launches_projectile()) {
+					/* b1.7.3: the entity's own action first (enter a
+					 * minecart), otherwise throw / shoot at it */
+					struct item_data held;
+					bool acted = false;
+					if(e->onRightClick
+					   && inventory_get_hotbar_item(
+						   windowc_get_latest(
+							   gstate_windows()[WINDOWC_INVENTORY]),
+						   &held))
+						acted = e->onRightClick(e, &held);
+					if(!acted)
+						use_held_item_at_target();
+					return;
 				} else if(e) {
 				if (e->onRightClick) {
 					struct item_data held;
@@ -454,6 +520,19 @@ static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 	    }
 	}
 
+
+	// snowball, egg, bow on a block without its own right-click action
+	// (chests, doors, ... still open): throw / shoot instead of placing
+	if(gstate.camera_hit.hit && input_pressed(IB_ACTION2, gstate_active_player())
+	   && !gstate.digging.active && held_launches_projectile()) {
+		struct block_data target = world_get_block(
+			gstate_player_world(gstate_active_player()), gstate.camera_hit.x,
+			gstate.camera_hit.y, gstate.camera_hit.z);
+		if(!block_activates_on_use(target.type)) {
+			use_held_item_at_target();
+			return;
+		}
+	}
 
 	// block place
 	if(gstate.camera_hit.hit && input_pressed(IB_ACTION2, gstate_active_player())
@@ -489,13 +568,13 @@ static void screen_ingame_render3D_scene(struct screen* s, mat4 view) {
 		}
 	}
 
-	// item use with no target (right- OR left-click in the air), e.g. drinking
-	// milk to get an empty bucket back. Only fires when neither a block nor an
-	// entity is under the crosshair, so it never interferes with placing, mining
-	// or interaction (those all require a target).
+	// item use with no target ("use" in the air), e.g. drinking milk to get an
+	// empty bucket back, casting the rod, throwing a snowball. Only fires when
+	// neither a block nor an entity is under the crosshair, so it never
+	// interferes with placing, mining or interaction (those all require a
+	// target). The attack button never uses an item (b1.7.3).
 	if(!gstate.camera_hit.hit && !gstate.camera_hit.entity_hit
-	   && (input_pressed(IB_ACTION2, gstate_active_player())
-		   || input_pressed(IB_ACTION1, gstate_active_player()))
+	   && input_pressed(IB_ACTION2, gstate_active_player())
 	   && !gstate.digging.active) {
 		struct item_data held;
 		if(inventory_get_hotbar_item(

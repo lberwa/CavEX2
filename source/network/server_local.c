@@ -2233,8 +2233,8 @@ struct entity* server_local_spawn_fishing_hook(vec3 pos, float rx, float ry,
     entity_fishing_hook(entity_id, e, true, AWORLD(s));
     e->teleport(e, pos);
 
-    // Throw in the direction the player is looking. rx = pitch (degrees,
-    // positive = down), ry = yaw (degrees). Matches server_local_spawn_item.
+    // Throw in the direction the player is looking. rx = yaw (degrees),
+    // ry = pitch (degrees, positive = down). Matches server_local_spawn_item.
     float rxr = glm_rad(-rx);
     float ryr = glm_rad(ry + 90.0f);
     float speed = 0.5f;
@@ -2255,6 +2255,49 @@ struct entity* server_local_spawn_fishing_hook(vec3 pos, float rx, float ry,
     });
 
     return e;
+}
+
+struct entity* server_local_spawn_projectile(vec3 pos, float rx, float ry,
+											 enum projectile_kind kind,
+											 uint32_t owner_id,
+											 struct server_local* s) {
+	uint32_t entity_id = entity_gen_id(s->entities);
+	struct entity** e_ptr = dict_entity_safe_get(s->entities, entity_id);
+	*e_ptr = malloc(sizeof(struct entity));
+	struct entity* e = *e_ptr;
+	assert(e);
+
+	entity_projectile(entity_id, e, true, AWORLD(s), (uint8_t)kind);
+	e->teleport(e, pos);
+
+	/* the look direction, same math as server_local_spawn_fishing_hook */
+	float rxr = glm_rad(-rx);
+	float ryr = glm_rad(ry + 90.0f);
+	float speed = projectile_speed(kind);
+	e->vel[0] = sinf(rxr) * sinf(ryr) * speed;
+	e->vel[1] = cosf(ryr) * speed;
+	e->vel[2] = cosf(rxr) * sinf(ryr) * speed;
+	float horizontal = sqrtf(e->vel[0] * e->vel[0] + e->vel[2] * e->vel[2]);
+	e->orient[0] = atan2f(e->vel[0], e->vel[2]);
+	e->orient[1] = atan2f(e->vel[1], horizontal);
+	glm_vec2_copy(e->orient, e->orient_old);
+
+	e->data.projectile.owner_id = owner_id;
+
+	svout_rpc_send(&(struct client_rpc) {
+		.type = CRPC_SPAWN_PROJECTILE,
+		.payload.spawn_projectile.entity_id = e->id,
+		.payload.spawn_projectile.kind = (uint8_t)kind,
+		.payload.spawn_projectile.owner_id = owner_id,
+		.payload.spawn_projectile.pos = {pos[0], pos[1], pos[2]},
+		.payload.spawn_projectile.vel = {e->vel[0], e->vel[1], e->vel[2]},
+		.payload.spawn_projectile.stuck = false,
+		.payload.spawn_projectile.yaw = e->orient[0],
+		.payload.spawn_projectile.pitch = e->orient[1],
+		.payload.spawn_projectile.dimension = server_local_entity_dim(s, e),
+	});
+
+	return e;
 }
 
 struct entity* server_local_spawn_boat(vec3 pos, float yaw,
@@ -3017,6 +3060,102 @@ void server_local_particles(enum particle_event_kind kind, const float* pos,
 	svout_rpc_try_send(&call);
 }
 
+/* A mob hit by a player's attack or projectile: damage, red hit flash, a
+ * hop away from `from` (pigs, sheep, creepers) and, when it dies, the flee /
+ * death fuse handling. damage 0 (a snowball) only knocks back. pid is the
+ * player who hit it. */
+void server_local_hit_mob(struct server_local* s, struct entity* e,
+						  short damage, const vec3 from, int pid) {
+	assert(s && e && e->type == ENTITY_MONSTER);
+
+	e->health -= damage;
+	if(damage > 0)
+		server_local_entity_hurt(e->id);
+
+	if(e->health > 0
+	   && (e->data.monster.id == ANIMAIL_PIG
+		   || e->data.monster.id == ANIMAIL_SHEEP
+		   || e->data.monster.id == MONSTER_CREEPER)) {
+		float kx = e->pos[0] - from[0];
+		float kz = e->pos[2] - from[2];
+		float len = sqrtf(kx * kx + kz * kz);
+		if(len < 0.001f) {
+			kx = 1.0f;
+			kz = 0.0f;
+			len = 1.0f;
+		}
+		e->vel[0] = kx / len * KNOCKBACK_SPEED;
+		e->vel[2] = kz / len * KNOCKBACK_SPEED;
+		e->vel[1] = KNOCKBACK_HOP_VELOCITY;
+		e->data.monster.knockback_time = KNOCKBACK_TICKS;
+	}
+
+	if(e->health <= 0) {
+		if(e->data.monster.id == ANIMAIL_PIG
+		   || e->data.monster.id == ANIMAIL_SHEEP) {
+			e->data.monster.flee_time = 100;
+			e->data.monster.flee_player_id = pid;
+		}
+		bool starting_creeper_fuse = e->data.monster.id == MONSTER_CREEPER
+			&& e->data.monster.fuse < 0;
+		e->data.monster.fuse = e->data.monster.id == MONSTER_CREEPER ? 52 : 30;
+		if(starting_creeper_fuse)
+			server_local_sound(pid, SOUND_EVENT_PCM, pcm_fuse, e->pos, 1.0F);
+		e->ai_state = AI_FUSE;
+	}
+}
+
+/* "use" with a snowball, egg or bow (b1.7.3): throw one / shoot an arrow
+ * from the eye along the look. Survival uses up the snowball/egg and one
+ * arrow (none: the bow does nothing); creative uses nothing and the bow
+ * always shoots. */
+static void server_local_launch_projectile(struct server_local* s, int pid,
+										   uint16_t item_id) {
+	struct server_player* player = s->players[pid];
+	struct inventory* inv = &player->inventory;
+	enum projectile_kind kind = item_id == ITEM_BOW ? PROJECTILE_ARROW
+		: (item_id == ITEM_EGG ? PROJECTILE_EGG : PROJECTILE_SNOWBALL);
+
+	size_t used_slot = 0; /* 0: nothing used */
+	if(!player->creative) {
+		if(item_id == ITEM_BOW) {
+			/* the hotbar first, then the rest (b1.7.3 inventory order) */
+			for(size_t k = 0; k < INVENTORY_SIZE - INVENTORY_SLOT_MAIN
+				&& !used_slot; k++) {
+				size_t slot = INVENTORY_SLOT_HOTBAR + k;
+				if(slot >= INVENTORY_SIZE)
+					slot -= INVENTORY_SIZE - INVENTORY_SLOT_MAIN;
+				if(inv->items[slot].id == ITEM_ARROW
+				   && inv->items[slot].count > 0)
+					used_slot = slot;
+			}
+			if(!used_slot)
+				return;
+		} else {
+			used_slot = inventory_get_hotbar(inv) + INVENTORY_SLOT_HOTBAR;
+		}
+		inventory_consume(inv, used_slot);
+		svout_rpc_send(&(struct client_rpc) {
+			CRPC_PLAYER_ID(pid)
+			.type = CRPC_INVENTORY_SLOT,
+			.payload.inventory_slot.window = WINDOWC_INVENTORY,
+			.payload.inventory_slot.slot = used_slot,
+			.payload.inventory_slot.item = inv->items[used_slot],
+		});
+	}
+
+	/* from the eye, a little ahead so it starts in front of the face */
+	float rxr = glm_rad(-player->rx);
+	float ryr = glm_rad(player->ry + 90.0f);
+	vec3 pos = {
+		(float)player->x + sinf(rxr) * sinf(ryr) * 0.3F,
+		(float)player->y + cosf(ryr) * 0.3F,
+		(float)player->z + cosf(rxr) * sinf(ryr) * 0.3F,
+	};
+	server_local_spawn_projectile(pos, player->rx, player->ry, kind,
+								  (uint32_t)pid + 1, s);
+}
+
 enum world_dim server_local_entity_dim(const struct server_local* s,
 									   const struct entity* e) {
 	return e->world == &s->worlds[WDIM_IDX(WORLD_DIM_NETHER)]
@@ -3348,6 +3487,19 @@ static void server_local_entity_snapshot(struct server_local* s, int slot) {
 				call.payload.spawn_boat.entity_id = e->id;
 				glm_vec3_copy(e->pos, call.payload.spawn_boat.pos);
 				call.payload.spawn_boat.yaw = e->data.boat.yaw;
+				break;
+			case ENTITY_PROJECTILE:
+				call.type = CRPC_SPAWN_PROJECTILE;
+				call.payload.spawn_projectile.entity_id = e->id;
+				call.payload.spawn_projectile.kind = e->data.projectile.kind;
+				call.payload.spawn_projectile.owner_id
+					= e->data.projectile.owner_id;
+				glm_vec3_copy(e->pos, call.payload.spawn_projectile.pos);
+				glm_vec3_copy(e->vel, call.payload.spawn_projectile.vel);
+				call.payload.spawn_projectile.stuck = e->data.projectile.stuck;
+				call.payload.spawn_projectile.yaw = e->orient[0];
+				call.payload.spawn_projectile.pitch = e->orient[1];
+				call.payload.spawn_projectile.dimension = dim;
 				break;
 			default:
 				continue; /* fishing hooks etc. are short-lived */
@@ -4519,29 +4671,14 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		    struct entity *e = *ptr;
 		    server_local_sound(pid, SOUND_EVENT_PCM, pcm_successful_hit,
 		                       NULL, 1.0F);
-		    e->health -= 5;    // damage per hit
 		    if (e->type == ENTITY_MONSTER) {
-		      // Start the red hit flash on the client copy of this entity.
-		      server_local_entity_hurt(id);
-
-		      // Hop away from the attacker (non-lethal hits only).
-		      if (e->health > 0
-		          && (e->data.monster.id == ANIMAIL_PIG
-		              || e->data.monster.id == ANIMAIL_SHEEP
-		              || e->data.monster.id == MONSTER_CREEPER)) {
-		        float kx = e->pos[0] - (float)s->players[pid]->x;
-		        float kz = e->pos[2] - (float)s->players[pid]->z;
-		        float len = sqrtf(kx * kx + kz * kz);
-		        if (len < 0.001f) {
-		          kx = 1.0f;
-		          kz = 0.0f;
-		          len = 1.0f;
-		        }
-		        e->vel[0] = kx / len * KNOCKBACK_SPEED;
-		        e->vel[2] = kz / len * KNOCKBACK_SPEED;
-		        e->vel[1] = KNOCKBACK_HOP_VELOCITY;
-		        e->data.monster.knockback_time = KNOCKBACK_TICKS;
-		      }
+		      server_local_hit_mob(
+		          s, e, 5,
+		          (vec3) {(float)s->players[pid]->x, (float)s->players[pid]->y,
+		                  (float)s->players[pid]->z},
+		          pid);
+		    } else {
+		      e->health -= 5;    // damage per hit
 		    }
 		    if (e->health <= 0) {
 		      if (e->type == ENTITY_MINECART) {
@@ -4556,21 +4693,6 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		        vec3 pos = { cp[0], cp[1], cp[2] };
 		        server_local_spawn_item(pos, &e->drop_item, true, s);
 		        e->delay_destroy = 0;
-			  } else if (e->type == ENTITY_MONSTER) {
-				if(e->data.monster.id == ANIMAIL_PIG
-				   || e->data.monster.id == ANIMAIL_SHEEP) {
-					e->data.monster.flee_time = 100;
-					e->data.monster.flee_player_id = pid;
-				}
-				bool starting_creeper_fuse =
-					e->data.monster.id == MONSTER_CREEPER
-					&& e->data.monster.fuse < 0;
-			        e->data.monster.fuse = e->data.monster.id == MONSTER_CREEPER
-					? 52 : 30;
-				if(starting_creeper_fuse)
-					server_local_sound(pid, SOUND_EVENT_PCM, pcm_fuse,
-									   e->pos, 1.0F);
-			        e->ai_state = AI_FUSE;
 		      }
 		    }
 		  }
@@ -4746,6 +4868,9 @@ static void server_local_process(struct server_rpc* call, void* user) {
 		      // Reduce rod durability by 1 on each cast or reel-in.
 		      // If it breaks, clear the hotbar slot.
 		      server_local_damage_held_item(player, pid, 1);
+		    } else if(it_data.id == ITEM_SNOW_BALL || it_data.id == ITEM_EGG
+		              || it_data.id == ITEM_BOW) {
+		      server_local_launch_projectile(s, pid, it_data.id);
 		    }
 		  }
 		} break;

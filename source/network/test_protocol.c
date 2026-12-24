@@ -327,9 +327,11 @@ static void fill_chunk(struct client_rpc* c, uint8_t* buf) {
 }
 
 static void test_client_rpcs(void) {
-	for(int type = 0; type <= CRPC_PLAYER_SET_OXYGEN; type++) {
+	for(int type = 0; type <= CRPC_PROJECTILE_STATE; type++) {
 		if(type == CRPC_CHUNK)
 			continue; /* holds pointers, tested separately */
+		if(type == CRPC_PLAYER_SKIN)
+			continue; /* bytes in the skin table, tested separately */
 		for(int round = 0; round < 8; round++) {
 			struct client_rpc c;
 			memset(&c, 0, sizeof(c));
@@ -927,6 +929,70 @@ static void test_skin_table_limits(void) {
 		  "oversize parts accepted");
 }
 
+/* a projectile keeps its kind, owner, motion, stuck state and orientation */
+static void test_projectile_rpcs(void) {
+	struct client_rpc in, out;
+	struct wire_buf b;
+	struct wire_reader r;
+	uint16_t id;
+
+	memset(&in, 0, sizeof(in));
+	in.type = CRPC_SPAWN_PROJECTILE;
+	in.payload.spawn_projectile.entity_id = 77;
+	in.payload.spawn_projectile.kind = 2;
+	in.payload.spawn_projectile.owner_id = 3;
+	in.payload.spawn_projectile.pos[0] = 1.5F;
+	in.payload.spawn_projectile.pos[1] = 70.25F;
+	in.payload.spawn_projectile.pos[2] = -4.0F;
+	in.payload.spawn_projectile.vel[0] = 0.5F;
+	in.payload.spawn_projectile.vel[1] = -0.25F;
+	in.payload.spawn_projectile.vel[2] = 2.0F;
+	in.payload.spawn_projectile.stuck = true;
+	in.payload.spawn_projectile.yaw = 1.25F;
+	in.payload.spawn_projectile.pitch = -0.5F;
+	in.payload.spawn_projectile.dimension = WORLD_DIM_NETHER;
+	wire_init(&b);
+	proto_write_client_rpc(&b, &in, 1);
+	wire_reader_init(&r, b.data, b.len);
+	CHECK(proto_read_client_rpc(&r, &out, &id, NULL, NULL) == PROTO_OK
+			  && out.type == CRPC_SPAWN_PROJECTILE,
+		  "spawn_projectile: decode");
+	CHECK(out.payload.spawn_projectile.entity_id == 77
+			  && out.payload.spawn_projectile.kind == 2
+			  && out.payload.spawn_projectile.owner_id == 3
+			  && out.payload.spawn_projectile.pos[1] == 70.25F
+			  && out.payload.spawn_projectile.vel[2] == 2.0F
+			  && out.payload.spawn_projectile.stuck
+			  && out.payload.spawn_projectile.yaw == 1.25F
+			  && out.payload.spawn_projectile.pitch == -0.5F
+			  && out.payload.spawn_projectile.dimension == WORLD_DIM_NETHER,
+		  "spawn_projectile: fields");
+	wire_free(&b);
+
+	memset(&in, 0, sizeof(in));
+	in.type = CRPC_PROJECTILE_STATE;
+	in.payload.projectile_state.entity_id = 78;
+	in.payload.projectile_state.pos[0] = 3.0F;
+	in.payload.projectile_state.vel[1] = -0.1F;
+	in.payload.projectile_state.stuck = false;
+	in.payload.projectile_state.yaw = 0.75F;
+	in.payload.projectile_state.pitch = 0.125F;
+	wire_init(&b);
+	proto_write_client_rpc(&b, &in, 1);
+	wire_reader_init(&r, b.data, b.len);
+	CHECK(proto_read_client_rpc(&r, &out, &id, NULL, NULL) == PROTO_OK
+			  && out.type == CRPC_PROJECTILE_STATE,
+		  "projectile_state: decode");
+	CHECK(out.payload.projectile_state.entity_id == 78
+			  && out.payload.projectile_state.pos[0] == 3.0F
+			  && out.payload.projectile_state.vel[1] == -0.1F
+			  && !out.payload.projectile_state.stuck
+			  && out.payload.projectile_state.yaw == 0.75F
+			  && out.payload.projectile_state.pitch == 0.125F,
+		  "projectile_state: fields");
+	wire_free(&b);
+}
+
 int main(void) {
 	skin_table_init();
 	printf("skins\n");
@@ -945,6 +1011,7 @@ int main(void) {
 	test_server_rpcs();
 	printf("client rpcs\n");
 	test_client_rpcs();
+	test_projectile_rpcs();
 	printf("loopback\n");
 	test_loopback();
 

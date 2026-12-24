@@ -530,8 +530,14 @@ void entities_client_render(dict_entity_t dict, struct camera* c,
 		}
 		if(e->render
 		   && glm_vec3_distance2(e->pos, (vec3) {c->x, c->y, c->z})
-			   < glm_pow2(32.0F))
+			   < glm_pow2(32.0F)) {
+			/* The mob, minecart and boat models switch lighting on only
+			 * after drawing; an entity drawn before them (an item, an arrow)
+			 * leaves it off, and the shader then takes the colour from an
+			 * unset vertex attribute: the mob came out plain red. */
+			gfx_lighting(true);
 			e->render(e, c->view, tick_delta);
+		}
 		dict_entity_next(it);
 	}
 }
@@ -605,7 +611,9 @@ raycast_entity(dict_entity_t *entities,
     while (!dict_entity_end_p(it)) {
         struct entity *e = dict_entity_ref(it)->value;
 
-        if(!e || e == ignore) {
+        /* the crosshair passes through projectiles (a stuck arrow must not
+         * hide the block it sticks in) */
+        if(!e || e == ignore || e->type == ENTITY_PROJECTILE) {
             dict_entity_next(it);
             continue;
         }

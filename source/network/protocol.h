@@ -39,8 +39,9 @@
 #define PROTO_MAGIC 0x43415658u /* "CAVX" */
 /* 2: console id in HELLO and in the LAN announcement
  * 3: CRPC_PLAYER_SET_OXYGEN
- * 5: items with 16-bit damage and the enchantment */
-#define PROTO_VERSION 5
+ * 5: items with 16-bit damage and the enchantment
+ * 6: thrown and shot projectiles (CRPC_SPAWN_PROJECTILE, CRPC_PROJECTILE_STATE) */
+#define PROTO_VERSION 6
 #define PROTO_DEFAULT_PORT 25566
 /* upper bound for a single frame (a compressed chunk is far below this) */
 #define PROTO_MAX_FRAME (512u * 1024u)
