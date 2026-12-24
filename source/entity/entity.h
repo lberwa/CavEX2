@@ -138,6 +138,7 @@ struct entity {
 			bool was_in_water;
 			int water_splash_cooldown;
 			int oxygen; // set by the server via CRPC_PLAYER_SET_OXYGEN
+			int hurt_time; // client ticks left of the red hit flash
 #ifdef SPLITSCREEN
 			uint8_t player_index;
 #endif
@@ -157,6 +158,7 @@ struct entity {
 			ptime_t punch_start;
 			bool punch_active;
 			bool punch_place;
+			int hurt_time; /* client ticks left of the red hit flash */
 			/* riding: vehicle entity id + 1 (0 = on foot); the model is
 			 * glued to the vehicle so both move in sync */
 			uint32_t vehicle_id;

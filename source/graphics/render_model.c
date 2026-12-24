@@ -22,6 +22,12 @@
 
 #include "render_model.h"
 
+static float model_hurt = 0.0F;
+
+void render_model_set_hurt(float amount) {
+	model_hurt = glm_clamp(amount, 0.0F, 1.0F);
+}
+
 void render_model_box(mat4 view, vec3 position, vec3 pivot, vec3 rotation,
 					  ivec2 origin, ivec3 box, float padding, bool mirror,
 					  float brightness) {
@@ -49,7 +55,9 @@ void render_model_box(mat4 view, vec3 position, vec3 pivot, vec3 rotation,
 	glm_mat4_mul(view, model, modelview);
 	gfx_matrix_modelview(modelview);
 
-	uint8_t light = roundf(brightness * 0xFF);
+	/* the same tint as the hit flash in the shader (vertex.shader) */
+	uint8_t lr = roundf(fminf(brightness + model_hurt * 0.43F, 1.0F) * 0xFF);
+	uint8_t lg = roundf(brightness * (1.0F - model_hurt * 0.75F) * 0xFF);
 
 	// top, bottom, back, front, right, left
 	gfx_draw_quads(
@@ -74,23 +82,23 @@ void render_model_box(mat4 view, vec3 position, vec3 pivot, vec3 rotation,
 			0,		box[2], box[1], 0,		0,		box[1],
 		},
 		(uint8_t[]) {
-			light, light, light, 0xFF, light, light, light, 0xFF,
-			light, light, light, 0xFF, light, light, light, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
 
-			light, light, light, 0xFF, light, light, light, 0xFF,
-			light, light, light, 0xFF, light, light, light, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
 
-			light, light, light, 0xFF, light, light, light, 0xFF,
-			light, light, light, 0xFF, light, light, light, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
 
-			light, light, light, 0xFF, light, light, light, 0xFF,
-			light, light, light, 0xFF, light, light, light, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
 
-			light, light, light, 0xFF, light, light, light, 0xFF,
-			light, light, light, 0xFF, light, light, light, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
 
-			light, light, light, 0xFF, light, light, light, 0xFF,
-			light, light, light, 0xFF, light, light, light, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
+			lr, lg, lg, 0xFF, lr, lg, lg, 0xFF,
 		},
 		(uint16_t[]) {
 			(mirror ? (origin[0] + box[0]) : origin[0]) * sw,

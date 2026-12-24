@@ -26,6 +26,9 @@
 void render_model_box(mat4 view, vec3 position, vec3 pivot, vec3 rotation,
 					  ivec2 origin, ivec3 box, float padding, bool mirror,
 					  float brightness);
+/* red hit flash of the boxes drawn next (0 = none, 1 = full), like
+ * gfx_hurt_flash for the lit mob models; the player model is drawn unlit */
+void render_model_set_hurt(float amount);
 /* skin: texture of the player, NULL = the default skin (mob/char.png) */
 /* skin NULL: the default skin; mii (SKIN_MII_LEN bytes) not NULL: a round
  * Mii where the platform can draw one, else the skin */

@@ -2837,6 +2837,33 @@ static bool guard_block_in_reach(struct server_local* s, int pid, int x, int y,
 						  GUARD_DIG_REACH_TOL);
 }
 
+/* A player hit by another player or a projectile: the same hop as a hit
+ * mob (KNOCKBACK_SPEED away along (dx, dz), KNOCKBACK_HOP_VELOCITY up).
+ * Call it before the damage; a lethal hit (or creative, which takes none)
+ * pushes nobody, the player would be pushed at the respawn point. */
+void server_local_knock_back_player(struct server_local* s, int pid,
+									float dx, float dz, short damage) {
+	if(pid < 0 || pid >= s->players_cap)
+		return;
+	struct server_player* p = s->players[pid];
+	if(p->creative || p->health - damage <= 0)
+		return;
+	float len = sqrtf(dx * dx + dz * dz);
+	if(len < 0.001f) {
+		dx = 1.0f;
+		dz = 0.0f;
+		len = 1.0f;
+	}
+	float push[3] = {dx / len * KNOCKBACK_SPEED, KNOCKBACK_HOP_VELOCITY,
+					 dz / len * KNOCKBACK_SPEED};
+	server_local_guard_knockback(s, pid, push);
+	svout_rpc_send(&(struct client_rpc) {
+		CRPC_PLAYER_ID(pid)
+		.type = CRPC_PLAYER_KNOCKBACK,
+		.payload.player_knockback.vel = {push[0], push[1], push[2]},
+	});
+}
+
 void server_local_set_player_health(struct server_local* s, int player_id, short new_health) {
 	if(player_id < 0 || player_id >= s->players_cap)
 		player_id = 0;
@@ -2847,6 +2874,9 @@ void server_local_set_player_health(struct server_local* s, int player_id, short
 		static const enum pcm_sound hits[] = {pcm_mob_hit1, pcm_mob_hit2, pcm_mob_hit3};
 		server_local_sound(player_id, SOUND_EVENT_PCM, hits[rand() % 3],
 						   NULL, 1.0F);
+		/* red hit flash of this player's model on the other screens, like a
+		 * mob's (the own client flashes on CRPC_PLAYER_SET_HEALTH) */
+		server_local_entity_hurt(PLAYER_ENTITY_ID(player_id));
 	}
 	player->health = new_health;
 	if (player->health > MAX_PLAYER_HEALTH) player->health = MAX_PLAYER_HEALTH;
@@ -4899,10 +4929,13 @@ static void server_local_process(struct server_rpc* call, void* user) {
 					= inventory_get_hotbar_item(&player->inventory, &weapon_data)
 					? item_get(&weapon_data) : NULL;
 				// tool_attack_damage() is in half hearts.
-				server_local_set_player_health(
-					s, target_pid,
-					target->health
-						- tool_attack_damage(weapon) * HEALTH_PER_HEART / 2);
+				short damage
+					= tool_attack_damage(weapon) * HEALTH_PER_HEART / 2;
+				server_local_knock_back_player(
+					s, target_pid, (float)(target->x - player->x),
+					(float)(target->z - player->z), damage);
+				server_local_set_player_health(s, target_pid,
+											   target->health - damage);
 				server_local_damage_held_item(player, pid,
 											  tool_wear_on_attack(weapon));
 			}

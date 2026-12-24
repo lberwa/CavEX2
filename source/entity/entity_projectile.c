@@ -47,9 +47,6 @@
 
 /* a stuck arrow is collected by a player this close (feet to eye line) */
 #define PROJECTILE_PICKUP_RANGE 1.0F
-/* push on a player hit by a projectile (blocks/tick) */
-#define PROJECTILE_PUSH_SPEED 0.4F
-#define PROJECTILE_PUSH_LIFT 0.2F
 /* arrow damage: mob health scale (a melee hit is 5) / player hearts */
 #define ARROW_MOB_DAMAGE 4
 #define ARROW_PLAYER_HEARTS 2
@@ -167,21 +164,13 @@ static void player_box(struct server_player* p, struct AABB* out) {
 static void projectile_hit_player(struct entity* e, struct server_local* s,
 								  int pid) {
 	struct server_player* p = s->players[pid];
-	if(e->data.projectile.kind == PROJECTILE_ARROW)
-		server_local_set_player_health(
-			s, pid, p->health - ARROW_PLAYER_HEARTS * HEALTH_PER_HEART);
-
-	float hd = sqrtf(e->vel[0] * e->vel[0] + e->vel[2] * e->vel[2]);
-	float hx = hd > 0.01F ? e->vel[0] / hd : 0.0F;
-	float hz = hd > 0.01F ? e->vel[2] / hd : 0.0F;
-	float push[3] = {hx * PROJECTILE_PUSH_SPEED, PROJECTILE_PUSH_LIFT,
-					 hz * PROJECTILE_PUSH_SPEED};
-	server_local_guard_knockback(s, pid, push);
-	svout_rpc_send(&(struct client_rpc) {
-		CRPC_PLAYER_ID(pid)
-		.type = CRPC_PLAYER_KNOCKBACK,
-		.payload.player_knockback.vel = {push[0], push[1], push[2]},
-	});
+	short damage = e->data.projectile.kind == PROJECTILE_ARROW ?
+		ARROW_PLAYER_HEARTS * HEALTH_PER_HEART :
+		0;
+	/* the same hop as a hit mob, along the flight */
+	server_local_knock_back_player(s, pid, e->vel[0], e->vel[2], damage);
+	if(damage > 0)
+		server_local_set_player_health(s, pid, p->health - damage);
 }
 
 static void projectile_hit_mob(struct entity* e, struct server_local* s,

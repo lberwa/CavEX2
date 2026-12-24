@@ -497,6 +497,10 @@ void server_local_spawn_block_drops(struct server_local* s,
 									struct block_info* blk_info);
 void server_local_send_inv_changes(uint8_t player_id, set_inv_slot_t changes,
 								   struct inventory* inv, uint8_t window);
+/* the knockback hop of a player hit by a player or projectile, away along
+ * (dx, dz); none for a lethal hit or a creative player. Before the damage. */
+void server_local_knock_back_player(struct server_local* s, int pid,
+									float dx, float dz, short damage);
 void server_local_set_player_health(struct server_local* s, int player_id, short new_health);
 /* server guard: the server moved player pid itself / pushed it */
 void server_local_guard_reset(struct server_local* s, int pid);

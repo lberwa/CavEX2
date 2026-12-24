@@ -915,6 +915,9 @@ void clin_process(struct client_rpc* call) {
 				gstate.entities, call->payload.entity_hurt.entity_id);
 			if(eptr && *eptr && (*eptr)->type == ENTITY_MONSTER)
 				(*eptr)->data.monster.hurt_time = HURT_FLASH_TICKS;
+			/* another player's model (players are hurt by entity id too) */
+			if(eptr && *eptr && (*eptr)->type == ENTITY_REMOTE_PLAYER)
+				(*eptr)->data.remote_player.hurt_time = HURT_FLASH_TICKS;
 		} break;
 		case CRPC_SPAWN_ITEM: {
 			struct entity** e_ptr = dict_entity_safe_get(
@@ -1114,8 +1117,12 @@ void clin_process(struct client_rpc* call) {
 #else
 			struct entity* lp = gstate.local_player;
 #endif
-			if(lp)
+			if(lp) {
+				/* lost health: the own model flashes red (third person) */
+				if(call->payload.player_set_health.health < lp->health)
+					lp->data.local_player.hurt_time = HURT_FLASH_TICKS;
 				lp->health = call->payload.player_set_health.health;
+			}
 		}
 		break;
 		case CRPC_PLAYER_SET_FOOD:

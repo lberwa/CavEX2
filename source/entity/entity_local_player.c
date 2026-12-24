@@ -282,11 +282,14 @@ static void entity_render(struct entity* e, mat4 view, float td) {
 	}
 
 	gfx_lighting(false);
+	render_model_set_hurt((float)e->data.local_player.hurt_time
+						  / (float)HURT_FLASH_TICKS);
 	render_model_player(mv, clin_skin_local(player_index),
 						clin_mii_local(player_index), head_pitch,
 						glm_deg(head_yaw), foot_angle,
 	                    arm_angle, held_ptr, helmet_ptr, chest_ptr, legs_ptr,
 	                    boots_ptr);
+	render_model_set_hurt(0.0F);
 	gfx_lighting(true);
 
 	struct AABB shadow_bb;
@@ -310,6 +313,8 @@ static bool onLeftClick(struct entity* e) {
 
 static bool entity_tick(struct entity* e) {
 	assert(e);
+	if(e->data.local_player.hurt_time > 0)
+		e->data.local_player.hurt_time--;
 #ifdef SPLITSCREEN
 	int player_index = e->data.local_player.player_index;
 #else
@@ -920,4 +925,5 @@ bool entity_local_player_block_collide(vec3 pos, struct block_info* blk_info) {
 		e->data.local_player.was_in_water = false;
 		e->data.local_player.water_splash_cooldown = 0;
 		e->data.local_player.oxygen = MAX_OXYGEN;
+		e->data.local_player.hurt_time = 0;
 	}

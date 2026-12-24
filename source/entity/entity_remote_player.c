@@ -83,6 +83,8 @@ static bool tick_client(struct entity* e) {
 		return true;
 
 	struct entity_remote_player* rp = &e->data.remote_player;
+	if(rp->hurt_time > 0)
+		rp->hurt_time--;
 	glm_vec3_copy(e->pos, e->pos_old);
 	glm_vec2_copy(e->orient, e->orient_old);
 	struct entity* v = riding_vehicle(e);
@@ -172,11 +174,13 @@ static void render(struct entity* e, mat4 view, float td) {
 		armor[i] = rp->armor[i].id ? &rp->armor[i] : NULL;
 
 	gfx_lighting(false);
+	render_model_set_hurt((float)rp->hurt_time / (float)HURT_FLASH_TICKS);
 	render_model_player(mv, clin_skin_remote(rp->slot),
 						clin_mii_remote(rp->slot), head_pitch,
 						glm_deg(head_yaw), foot_angle,
 						arm_angle, held, armor[0], armor[1], armor[2],
 						armor[3]);
+	render_model_set_hurt(0.0F);
 	gfx_lighting(true);
 
 	struct AABB shadow_bb;
